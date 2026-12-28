@@ -2,6 +2,8 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::str::FromStr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, DeviceId, FromSample, I24, SampleFormat, SizedSample, StreamConfig};
@@ -48,11 +50,31 @@ pub enum OutputError {
     Panicked,
 }
 
+/// Amostras cortadas em cada saída física, por passarem de 0 dBFS ou serem inválidas. Só a callback
+/// escreve.
+#[derive(Debug)]
+pub struct ClipCounters(Box<[AtomicU64]>);
+
+impl ClipCounters {
+    pub fn new(channels: u16) -> Self {
+        Self((0..channels.max(1)).map(|_| AtomicU64::new(0)).collect())
+    }
+
+    pub fn channels(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn totals(&self) -> Vec<u64> {
+        self.0.iter().map(|n| n.load(Ordering::Relaxed)).collect()
+    }
+}
+
 /// Saída aberta. Descartar este valor fecha o dispositivo.
 pub struct OpenOutput {
     pub info: OutputInfo,
     /// Erros relatados pelo dispositivo, às vezes a partir da callback.
     pub errors: Consumer<cpal::Error>,
+    pub clips: Arc<ClipCounters>,
     _stream: cpal::Stream,
 }
 
@@ -74,11 +96,13 @@ fn try_open(request: &OutputRequest, renderer: Renderer) -> Result<OpenOutput, O
             .buffer_frames
             .map_or(BufferSize::Default, BufferSize::Fixed),
     };
+    let clips = Arc::new(ClipCounters::new(config.channels));
+    let callback = Callback::new(renderer, Arc::clone(&clips));
     let (stream, errors) = match native.sample_format() {
-        SampleFormat::I16 => build::<i16>(&device, config, renderer),
-        SampleFormat::I24 => build::<I24>(&device, config, renderer),
-        SampleFormat::I32 => build::<i32>(&device, config, renderer),
-        SampleFormat::F32 => build::<f32>(&device, config, renderer),
+        SampleFormat::I16 => build::<i16>(&device, config, callback),
+        SampleFormat::I24 => build::<I24>(&device, config, callback),
+        SampleFormat::I32 => build::<i32>(&device, config, callback),
+        SampleFormat::F32 => build::<f32>(&device, config, callback),
         format => return Err(OutputError::Format(format)),
     }?;
     // Única chamada: pausar o stream faria o ASIO repetir o último buffer.
@@ -95,6 +119,7 @@ fn try_open(request: &OutputRequest, renderer: Renderer) -> Result<OpenOutput, O
             sample_format: native.sample_format().to_string(),
         },
         errors,
+        clips,
         _stream: stream,
     })
 }
@@ -102,10 +127,9 @@ fn try_open(request: &OutputRequest, renderer: Renderer) -> Result<OpenOutput, O
 fn build<T: SizedSample + FromSample<f32>>(
     device: &cpal::Device,
     config: StreamConfig,
-    renderer: Renderer,
+    mut callback: Callback,
 ) -> Result<(cpal::Stream, Consumer<cpal::Error>), cpal::Error> {
     let (mut error_sender, errors) = RingBuffer::new(ERROR_QUEUE);
-    let mut callback = Callback::new(renderer, config.channels);
     let stream = device.build_output_stream(
         config,
         move |out: &mut [T], _| callback.fill(out),
@@ -120,29 +144,35 @@ fn build<T: SizedSample + FromSample<f32>>(
 
 struct Callback {
     renderer: Renderer,
-    channels: usize,
+    clips: Arc<ClipCounters>,
     block: Vec<f32>,
 }
 
 impl Callback {
-    fn new(renderer: Renderer, channels: u16) -> Self {
-        let channels = usize::from(channels.max(1));
+    fn new(renderer: Renderer, clips: Arc<ClipCounters>) -> Self {
+        let block = vec![0.0; BLOCK_FRAMES * clips.channels()];
         Self {
             renderer,
-            channels,
-            block: vec![0.0; BLOCK_FRAMES * channels],
+            clips,
+            block,
         }
     }
 
     fn fill<T: FromSample<f32>>(&mut self, out: &mut [T]) {
+        let channels = self.clips.channels();
         self.renderer.take_commands();
         for out in out.chunks_mut(self.block.len()) {
             let Some(block) = self.block.get_mut(..out.len()) else {
                 return;
             };
-            self.renderer.process(block, self.channels);
-            for (out, sample) in out.iter_mut().zip(block) {
-                *out = to_device(*sample);
+            self.renderer.process(block, channels);
+            for (out, frame) in out.chunks_mut(channels).zip(block.chunks(channels)) {
+                for ((out, &sample), clipped) in out.iter_mut().zip(frame).zip(&self.clips.0) {
+                    if !(-1.0..=1.0).contains(&sample) {
+                        clipped.store(clipped.load(Ordering::Relaxed) + 1, Ordering::Relaxed);
+                    }
+                    *out = to_device(sample);
+                }
             }
         }
     }
@@ -161,22 +191,33 @@ fn to_device<T: FromSample<f32>>(sample: f32) -> T {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     use super::*;
     use crate::audio::engine::Engine;
     use crate::audio::engine::clock::TransportState;
+    use crate::audio::engine::mixer::{OutputRoute, TrackSettings};
     use crate::audio::loader::{Song, Stem};
 
-    fn mono(sample_rate: u32, samples: Vec<f32>) -> Arc<Song> {
+    fn track(output: OutputRoute) -> TrackSettings {
+        TrackSettings {
+            gain: 1.0,
+            muted: false,
+            solo: false,
+            output,
+        }
+    }
+
+    /// Uma pista mono para cada lista de amostras.
+    fn song(sample_rate: u32, tracks: Vec<Vec<f32>>) -> Arc<Song> {
+        let stem = |samples| Stem {
+            name: String::new(),
+            channels: vec![samples],
+            unknown_delay: false,
+        };
         Arc::new(Song {
             sample_rate,
-            stems: vec![Stem {
-                name: String::new(),
-                channels: vec![samples],
-                unknown_delay: false,
-            }],
+            stems: tracks.into_iter().map(stem).collect(),
             rejected_files: Vec::new(),
         })
     }
@@ -206,12 +247,14 @@ mod tests {
     fn callbacks_larger_than_the_block_are_filled_completely() {
         let engine = Engine::default();
         let (renderer, commands, _retired) = engine.prepare(48_000);
-        engine.connect(commands, 48_000);
+        let clips = Arc::new(ClipCounters::new(3));
+        engine.connect(commands, 48_000, Arc::clone(&clips));
+        let quiet = song(48_000, vec![vec![0.25; 10_000]]);
         engine
-            .cue(mono(48_000, vec![0.25; 10_000]))
+            .cue(quiet, &[track(OutputRoute::Pair(0))])
             .expect("preparar");
         engine.play().expect("tocar");
-        let mut callback = Callback::new(renderer, 3);
+        let mut callback = Callback::new(renderer, clips);
         let frames = BLOCK_FRAMES * 3 + 7;
         let mut out = vec![9_i16; frames * 3];
 
@@ -222,12 +265,36 @@ mod tests {
         assert_eq!(engine.status().position_frames, frames as u64);
     }
 
+    #[test]
+    fn loud_sums_are_limited_and_counted_per_output() {
+        let engine = Engine::default();
+        let (renderer, commands, _retired) = engine.prepare(48_000);
+        let clips = Arc::new(ClipCounters::new(4));
+        engine.connect(commands, 48_000, Arc::clone(&clips));
+        let values = [0.75, 0.75, 1.0, f32::MAX, f32::MAX];
+        let loud = song(48_000, values.map(|value| vec![value; 1000]).to_vec());
+        let outputs = [0, 0, 1, 2, 2].map(|channel| track(OutputRoute::Mono(channel)));
+        engine.cue(loud, &outputs).expect("preparar");
+        engine.play().expect("tocar");
+        let mut out = [9_i16; 400];
+
+        Callback::new(renderer, clips).fill(&mut out);
+
+        // A soma infinita vira silêncio, sem afetar as outras saídas.
+        assert!(
+            out.chunks(4)
+                .all(|frame| *frame == [i16::MAX, i16::MAX, 0, 0])
+        );
+        assert_eq!(engine.mixer_status().clipped_samples, [100, 0, 100, 0]);
+    }
+
     /// Teste de estabilidade com uma interface real. Não roda na bateria automática:
     ///
     /// `cargo test --release -- --ignored --nocapture soak`
     ///
     /// Variáveis: `STAGELOCK_DEVICE` (ID, ex.: `asio:DUO-CAPTURE EX`), `STAGELOCK_MINUTES`,
-    /// `STAGELOCK_RATE` e `STAGELOCK_BUFFER`. Toca um tom de 440 Hz bem baixo (-50 dBFS).
+    /// `STAGELOCK_RATE` e `STAGELOCK_BUFFER`. Toca um tom bem baixo (-50 dBFS) em cada saída, até a 8ª:
+    /// 440 Hz na primeira e 110 Hz a mais em cada uma das seguintes.
     #[test]
     #[ignore = "exige uma interface de áudio"]
     fn soak_on_real_hardware() {
@@ -242,18 +309,25 @@ mod tests {
         let duration =
             Duration::from_secs(u64::from(number("STAGELOCK_MINUTES").unwrap_or(30)) * 60);
         let rate = f64::from(request.sample_rate);
-        let tone = |seconds: usize| {
-            let step = std::f64::consts::TAU * 440.0 / rate;
-            let frames = seconds * request.sample_rate as usize;
-            let samples = (0..frames).map(|i| ((i as f64 * step).sin() * 0.003) as f32);
-            mono(request.sample_rate, samples.collect())
-        };
-        let songs = [tone(60), tone(45)];
 
         let engine = Engine::default();
         let mut output = engine.open_output(&request).expect("abrir a saída");
         println!("{:?}", output.device.info);
-        engine.cue(Arc::clone(&songs[0])).expect("preparar");
+        let tracks = output.device.info.channels.min(8);
+        let tones = |seconds: usize| {
+            let frames = seconds * request.sample_rate as usize;
+            let tone = |track: u16| {
+                let step = std::f64::consts::TAU * (440.0 + 110.0 * f64::from(track)) / rate;
+                let samples = (0..frames).map(|i| ((i as f64 * step).sin() * 0.003) as f32);
+                samples.collect()
+            };
+            song(request.sample_rate, (0..tracks).map(tone).collect())
+        };
+        let songs = [tones(60), tones(45)];
+        let direct: Vec<_> = (0..tracks).map(|i| track(OutputRoute::Mono(i))).collect();
+        engine
+            .cue(Arc::clone(&songs[0]), &direct)
+            .expect("preparar");
         engine.play().expect("tocar");
 
         // A partida do driver não conta na medida da taxa.
@@ -262,7 +336,8 @@ mod tests {
         let first_frame = engine.status().device_frames;
         let (mut last_frame, mut last_advance) = (first_frame, start);
         let mut longest_stall = Duration::ZERO;
-        let (mut errors, mut actions) = (0, 0_u32);
+        let (mut errors, mut actions, mut mixer_actions) = (0, 0_u32, 0_u32);
+        let mut next_mixer_action = start;
         let mut next_action = start;
         let mut next_report = start;
         while start.elapsed() < duration {
@@ -285,6 +360,26 @@ mod tests {
             }
             output.drop_retired_songs();
 
+            // Ritmo de um fader sendo arrastado, com mute, solo e troca de saída de tempos em tempos.
+            if now >= next_mixer_action {
+                next_mixer_action += Duration::from_millis(20);
+                let index = (mixer_actions / 100 % u32::from(tracks)) as u16;
+                let phase = mixer_actions % 100;
+                let settings = TrackSettings {
+                    gain: phase as f32 / 99.0,
+                    muted: (40..50).contains(&phase),
+                    solo: (60..70).contains(&phase),
+                    output: OutputRoute::Mono(if (80..90).contains(&phase) {
+                        (index + 1) % tracks
+                    } else {
+                        index
+                    }),
+                };
+                engine
+                    .set_track(usize::from(index), settings)
+                    .expect("ajuste do mixer");
+                mixer_actions += 1;
+            }
             if now >= next_action {
                 next_action += Duration::from_millis(1700);
                 match actions % 6 {
@@ -293,7 +388,7 @@ mod tests {
                     1 => engine.pause(),
                     2 | 5 => engine.play(),
                     3 => engine.stop(),
-                    _ => engine.cue(Arc::clone(&songs[actions as usize / 6 % 2])),
+                    _ => engine.cue(Arc::clone(&songs[actions as usize / 6 % 2]), &direct),
                 }
                 .expect("comando de transporte");
                 actions += 1;
@@ -309,8 +404,10 @@ mod tests {
         let ppm = (measured / rate - 1.0) * 1e6;
         println!(
             "{elapsed:.0} s, taxa medida {measured:.2} Hz ({ppm:+.0} ppm), maior intervalo sem \
-             avanço {longest_stall:?}, {actions} comandos, {errors} erros"
+             avanço {longest_stall:?}, {actions} comandos, {mixer_actions} ajustes, {errors} erros"
         );
+        let clipped = engine.mixer_status().clipped_samples;
+        assert!(clipped.iter().all(|&n| n == 0), "clipping: {clipped:?}");
         engine.stop().expect("parar");
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(engine.status().state, TransportState::Stopped);

@@ -26,7 +26,7 @@
   - Manter `AtomicU64` de frames entregues (Master Clock, monotônico) e a posição do transporte, separados.
   - Implementar Play / Pause / Stop / Seek com fades curtos, sem cliques, e converter para o formato nativo do dispositivo.
 
-- [ ] **1.4b Mixer e Roteamento de Saídas:**
+- [x] **1.4b Mixer e Roteamento de Saídas:**
   - Por pista: volume (`f32` linear/dB suavizado), mute/solo e roteamento explícito para qualquer par estéreo ou saída mono física (ex: VS L/R nas saídas 1-2, Guia na saída 3, Click na saída 4).
   - Proteger a saída contra clipping e valores inválidos (NaN/infinito). Testar a mixagem para N canais sem hardware.
 

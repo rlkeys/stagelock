@@ -5,8 +5,9 @@ use std::path::PathBuf;
 use audio::EngineInfo;
 use audio::control::AudioControl;
 use audio::device::DeviceList;
+use audio::engine::mixer::TrackSettings;
 use audio::engine::output::{OutputInfo, OutputRequest};
-use audio::engine::{Engine, TransportStatus};
+use audio::engine::{Engine, MixerStatus, TransportStatus};
 use audio::loader::library::SongLibrary;
 use audio::loader::{LoadProgress, SongSummary};
 use tauri::ipc::Channel;
@@ -73,11 +74,32 @@ async fn close_output(audio: State<'_, AudioControl>) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-/// Coloca no motor a última música carregada, parada no início.
+/// Coloca no motor a última música carregada, parada no início. `tracks` segue a ordem dos stems.
 #[tauri::command]
-fn cue_song(library: State<'_, SongLibrary>, engine: State<'_, Engine>) -> Result<(), String> {
+fn cue_song(
+    library: State<'_, SongLibrary>,
+    engine: State<'_, Engine>,
+    tracks: Vec<TrackSettings>,
+) -> Result<(), String> {
     let song = library.current().ok_or("nenhuma música foi carregada")?;
-    engine.cue(song).map_err(|error| error.to_string())
+    engine.cue(song, &tracks).map_err(|error| error.to_string())
+}
+
+/// Altera volume, mute, solo e saída de uma pista. Pode ser chamado a cada movimento do fader.
+#[tauri::command]
+fn set_track(
+    engine: State<'_, Engine>,
+    index: usize,
+    settings: TrackSettings,
+) -> Result<(), String> {
+    engine
+        .set_track(index, settings)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn mixer_status(engine: State<'_, Engine>) -> MixerStatus {
+    engine.mixer_status()
 }
 
 #[tauri::command]
@@ -127,6 +149,8 @@ pub fn run() {
             open_output,
             close_output,
             cue_song,
+            set_track,
+            mixer_status,
             play,
             pause,
             stop,

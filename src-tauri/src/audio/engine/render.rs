@@ -8,7 +8,7 @@ use std::sync::Arc;
 use rtrb::{Consumer, Producer};
 
 use super::clock::{EngineClock, TransportState};
-use crate::audio::loader::Song;
+use super::mixer::Deck;
 
 const FADE_MS: u32 = 5;
 /// Uma troca pode devolver a música que esperava o fade e, depois, a que estava tocando.
@@ -19,20 +19,20 @@ pub enum Command {
     Pause,
     Stop,
     Seek(u64),
-    Cue(Arc<Song>),
+    Cue(Box<Deck>),
 }
 
 pub struct Renderer {
     commands: Consumer<Command>,
     /// Músicas substituídas, para serem desalocadas fora da callback.
-    retired: Producer<Arc<Song>>,
+    retired: Producer<Box<Deck>>,
     clock: Arc<EngineClock>,
-    song: Option<Arc<Song>>,
+    deck: Option<Box<Deck>>,
     state: TransportState,
     /// Próximo frame a ser lido.
     position: u64,
     /// Troca e salto que esperam o fade de saída terminar.
-    next_song: Option<Arc<Song>>,
+    next_deck: Option<Box<Deck>>,
     jump: Option<u64>,
     /// Ganho do fade, de 0 a `fade_frames`. Inteiro para não acumular erro.
     gain: u32,
@@ -42,26 +42,26 @@ pub struct Renderer {
 impl Renderer {
     pub fn new(
         commands: Consumer<Command>,
-        retired: Producer<Arc<Song>>,
+        retired: Producer<Box<Deck>>,
         clock: Arc<EngineClock>,
-        song: Option<Arc<Song>>,
+        deck: Option<Box<Deck>>,
         sample_rate: u32,
     ) -> Self {
         Self {
             commands,
             retired,
             clock,
-            song,
+            deck,
             state: TransportState::Stopped,
             position: 0,
-            next_song: None,
+            next_deck: None,
             jump: None,
             gain: 0,
             fade_frames: (sample_rate * FADE_MS / 1000).max(1),
         }
     }
 
-    /// Aplica os comandos pendentes. Chamar uma vez no início de cada callback.
+    /// Aplica os comandos pendentes e lê os ajustes do mixer. Chamar uma vez no início de cada callback.
     pub fn take_commands(&mut self) {
         while let Ok(command) = self.commands.peek() {
             if matches!(command, Command::Cue(_)) && self.retired.slots() < RETIRED_PER_CUE {
@@ -72,7 +72,7 @@ impl Renderer {
                 break;
             };
             match command {
-                Command::Play if self.song.is_some() || self.next_song.is_some() => {
+                Command::Play if self.deck.is_some() || self.next_deck.is_some() => {
                     self.state = TransportState::Playing;
                 }
                 Command::Pause if self.state == TransportState::Playing => {
@@ -84,17 +84,20 @@ impl Renderer {
                     self.jump = Some(0);
                 }
                 Command::Seek(frame) => {
-                    let song = self.next_song.as_ref().or(self.song.as_ref());
-                    self.jump = Some(frame.min(song.map_or(0, |song| song.frames() as u64)));
+                    let deck = self.next_deck.as_ref().or(self.deck.as_ref());
+                    self.jump = Some(frame.min(deck.map_or(0, |deck| deck.song.frames() as u64)));
                 }
-                Command::Cue(song) => {
+                Command::Cue(deck) => {
                     self.state = TransportState::Stopped;
                     self.jump = Some(0);
-                    if let Some(unused) = self.next_song.replace(song) {
+                    if let Some(unused) = self.next_deck.replace(deck) {
                         self.retire(unused);
                     }
                 }
             }
+        }
+        for deck in [&mut self.deck, &mut self.next_deck].into_iter().flatten() {
+            deck.read_controls();
         }
     }
 
@@ -127,12 +130,14 @@ impl Renderer {
     }
 
     fn song_frames(&self) -> u64 {
-        self.song.as_ref().map_or(0, |song| song.frames() as u64)
+        self.deck
+            .as_ref()
+            .map_or(0, |deck| deck.song.frames() as u64)
     }
 
     /// Se a música deve soar. Do contrário, o que estiver soando está em fade de saída.
     fn is_sounding(&self) -> bool {
-        self.state == TransportState::Playing && self.jump.is_none() && self.next_song.is_none()
+        self.state == TransportState::Playing && self.jump.is_none() && self.next_deck.is_none()
     }
 
     /// Conclui o que só pode acontecer em silêncio e trata o fim da música.
@@ -141,13 +146,16 @@ impl Renderer {
             self.gain = 0;
         }
         if self.gain == 0 {
-            if let Some(song) = self.next_song.take()
-                && let Some(old) = self.song.replace(song)
+            if let Some(deck) = self.next_deck.take()
+                && let Some(old) = self.deck.replace(deck)
             {
                 self.retire(old);
             }
             if let Some(position) = self.jump.take() {
                 self.position = position;
+            }
+            if let Some(deck) = &mut self.deck {
+                deck.skip_ramps();
             }
         }
         if !self.is_sounding() {
@@ -177,30 +185,10 @@ impl Renderer {
             .min(usize::try_from(left).unwrap_or(usize::MAX))
     }
 
-    /// Soma os stems nas duas primeiras saídas; mono vai para as duas.
-    fn mix(&self, run: &mut [f32], channels: usize) {
-        let Some(song) = &self.song else {
-            return;
-        };
-        let start = usize::try_from(self.position).unwrap_or(usize::MAX);
-        for stem in &song.stems {
-            let Some(left) = stem.channels.first() else {
-                continue;
-            };
-            let right = stem.channels.get(1).unwrap_or(left);
-            // Um stem mais curto que a música já pode ter terminado.
-            let left = left.get(start..).unwrap_or_default();
-            let right = right.get(start..).unwrap_or_default();
-            for ((frame, l), r) in run.chunks_exact_mut(channels).zip(left).zip(right) {
-                match frame {
-                    [out] => *out += (l + r) * 0.5,
-                    [out_left, out_right, ..] => {
-                        *out_left += l;
-                        *out_right += r;
-                    }
-                    [] => {}
-                }
-            }
+    fn mix(&mut self, run: &mut [f32], channels: usize) {
+        if let Some(deck) = &mut self.deck {
+            let start = usize::try_from(self.position).unwrap_or(usize::MAX);
+            deck.mix(start, run, channels);
         }
     }
 
@@ -222,10 +210,10 @@ impl Renderer {
         }
     }
 
-    fn retire(&mut self, song: Arc<Song>) {
-        if let Err(rtrb::PushError::Full(song)) = self.retired.push(song) {
+    fn retire(&mut self, deck: Box<Deck>) {
+        if let Err(rtrb::PushError::Full(deck)) = self.retired.push(deck) {
             // `take_commands` garante o espaço. Se isso falhasse, vazar seria melhor que desalocar.
-            std::mem::forget(song);
+            std::mem::forget(deck);
         }
     }
 }
@@ -235,7 +223,8 @@ mod tests {
     use rtrb::RingBuffer;
 
     use super::*;
-    use crate::audio::loader::Stem;
+    use crate::audio::engine::mixer::{MixControls, OutputRoute, TrackSettings};
+    use crate::audio::loader::{Song, Stem};
     use TransportState::{Paused, Playing, Stopped};
 
     const RATE: u32 = 48_000;
@@ -256,6 +245,19 @@ mod tests {
         })
     }
 
+    const DEFAULT: TrackSettings = TrackSettings {
+        gain: 1.0,
+        muted: false,
+        solo: false,
+        output: OutputRoute::Pair(0),
+    };
+
+    /// Todas as pistas nas saídas 1-2, sem alterar o volume.
+    fn deck(song: Arc<Song>) -> Box<Deck> {
+        let controls = MixControls::new(&vec![DEFAULT; song.stems.len()]);
+        Box::new(Deck::new(song, Arc::new(controls)))
+    }
+
     fn constant(value: f32, frames: usize) -> Arc<Song> {
         song(vec![vec![vec![value; frames]]])
     }
@@ -267,7 +269,7 @@ mod tests {
 
     struct Rig {
         commands: Producer<Command>,
-        retired: Consumer<Arc<Song>>,
+        retired: Consumer<Box<Deck>>,
         clock: Arc<EngineClock>,
         renderer: Renderer,
     }
@@ -281,7 +283,8 @@ mod tests {
             let (commands, consumer) = RingBuffer::new(16);
             let (producer, retired) = RingBuffer::new(capacity);
             let clock = Arc::new(EngineClock::default());
-            let renderer = Renderer::new(consumer, producer, Arc::clone(&clock), song, RATE);
+            let renderer =
+                Renderer::new(consumer, producer, Arc::clone(&clock), song.map(deck), RATE);
             Self {
                 commands,
                 retired,
@@ -487,13 +490,13 @@ mod tests {
         let mut rig = Rig::new(Some(Arc::clone(&old)));
         rig.send(Command::Play);
         rig.run(1000);
-        rig.send(Command::Cue(constant(0.5, 10_000)));
+        rig.send(Command::Cue(deck(constant(0.5, 10_000))));
         let out = rig.run(1000);
 
         assert!(largest_step(&out) <= 1.01 / FADE as f32);
         assert_eq!(rig.clock.transport(), (Stopped, 0));
         let retired = rig.retired.pop().expect("música devolvida");
-        assert!(Arc::ptr_eq(&retired, &old));
+        assert!(Arc::ptr_eq(&retired.song, &old));
 
         rig.send(Command::Play);
         assert_eq!(rig.run(2), [0.5, 0.5]);
@@ -506,7 +509,7 @@ mod tests {
         rig.send(Command::Play);
         rig.run(1000);
         for song in &songs[1..] {
-            rig.send(Command::Cue(Arc::clone(song)));
+            rig.send(Command::Cue(deck(Arc::clone(song))));
         }
         rig.run(10);
         rig.run(1000);
@@ -519,6 +522,90 @@ mod tests {
         while rig.retired.pop().is_ok() {}
         let owners: Vec<_> = songs.iter().map(Arc::strong_count).collect();
         assert_eq!(owners, [1, 1, 1, 2]);
+    }
+
+    #[test]
+    fn mixer_changes_do_not_depend_on_the_block_size() {
+        let render = |block: usize| {
+            let song = song(vec![vec![vec![0.7; 9000]], vec![vec![0.2; 9000]]]);
+            let controls = Arc::new(MixControls::new(&[DEFAULT; 2]));
+            let mut rig = Rig::new(None);
+            rig.send(Command::Cue(Box::new(Deck::new(
+                song,
+                Arc::clone(&controls),
+            ))));
+            rig.send(Command::Play);
+            let mut out = Vec::new();
+            for (track, settings, frames) in [
+                (0, DEFAULT, 300),
+                (
+                    0,
+                    TrackSettings {
+                        gain: 0.3,
+                        ..DEFAULT
+                    },
+                    200,
+                ),
+                (
+                    1,
+                    TrackSettings {
+                        solo: true,
+                        ..DEFAULT
+                    },
+                    900,
+                ),
+                (
+                    1,
+                    TrackSettings {
+                        output: OutputRoute::Mono(1),
+                        ..DEFAULT
+                    },
+                    1500,
+                ),
+            ] {
+                controls.set(track, settings);
+                rig.renderer.take_commands();
+                let mut segment = vec![0.0; frames * 2];
+                for chunk in segment.chunks_mut(block * 2) {
+                    rig.renderer.process(chunk, 2);
+                }
+                out.extend(segment);
+            }
+            out
+        };
+
+        let reference = render(1);
+        for block in [64, 441, 4096] {
+            assert!(render(block) == reference, "bloco de {block} frames");
+        }
+    }
+
+    #[test]
+    fn a_mute_made_in_silence_leaks_nothing_on_play() {
+        let song = constant(1.0, 10_000);
+        let controls = Arc::new(MixControls::new(&[DEFAULT]));
+        let mut rig = Rig::new(None);
+        rig.send(Command::Cue(Box::new(Deck::new(
+            song,
+            Arc::clone(&controls),
+        ))));
+        rig.run(10);
+        controls.set(
+            0,
+            TrackSettings {
+                muted: true,
+                ..DEFAULT
+            },
+        );
+        rig.send(Command::Play);
+        assert_eq!(rig.run(1000), [0.0; 1000]);
+
+        rig.send(Command::Pause);
+        rig.run(1000);
+        controls.set(0, DEFAULT);
+        rig.send(Command::Play);
+        // Só resta o fade do transporte.
+        assert_eq!(rig.run(FADE)[FADE - 1], 1.0);
     }
 
     #[test]

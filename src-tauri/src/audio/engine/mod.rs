@@ -4,6 +4,7 @@
 //! `audio-control`, que pode ficar segundos ocupada listando dispositivos.
 
 pub mod clock;
+pub mod mixer;
 pub mod output;
 mod render;
 
@@ -14,7 +15,8 @@ use serde::Serialize;
 
 use super::loader::Song;
 use clock::{EngineClock, TransportState};
-use output::{OpenOutput, OutputError, OutputRequest};
+use mixer::{Deck, MAX_GAIN, MixControls, TrackSettings};
+use output::{ClipCounters, OpenOutput, OutputError, OutputRequest};
 use render::{Command, Renderer};
 
 const COMMAND_QUEUE: usize = 64;
@@ -30,6 +32,14 @@ pub enum EngineError {
         "a música foi carregada em {song} Hz, mas a saída está em {output} Hz; carregue-a novamente"
     )]
     SampleRate { song: u32, output: u32 },
+    #[error("a música tem {expected} pistas, mas foram informados ajustes para {given}")]
+    TrackCount { expected: usize, given: usize },
+    #[error("a pista {} não existe", .0 + 1)]
+    NoTrack(usize),
+    #[error("volume inválido na pista {}", .0 + 1)]
+    Gain(usize),
+    #[error("a saída escolhida para a pista {} não existe nesta interface", .0 + 1)]
+    Route(usize),
     #[error("a saída de áudio não está respondendo")]
     NotResponding,
     #[error("pare a reprodução antes de trocar ou fechar a saída de áudio")]
@@ -49,6 +59,24 @@ pub struct TransportStatus {
     pub song_frames: Option<u64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackStatus {
+    pub name: String,
+    pub settings: TrackSettings,
+    /// Falso se a saída escolhida não existe na interface aberta: a pista fica em silêncio.
+    pub output_available: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MixerStatus {
+    /// Vazio sem música preparada.
+    pub tracks: Vec<TrackStatus>,
+    /// Amostras cortadas em cada saída física desde que a interface foi aberta.
+    pub clipped_samples: Vec<u64>,
+}
+
 /// Controle do motor, compartilhado entre os comandos da UI e a `audio-control`.
 #[derive(Clone, Default)]
 pub struct Engine(Arc<Shared>);
@@ -63,12 +91,28 @@ struct Shared {
 #[derive(Default)]
 struct Control {
     output: Option<Link>,
-    song: Option<Arc<Song>>,
+    cued: Option<Cued>,
+}
+
+struct Cued {
+    song: Arc<Song>,
+    /// Compartilhado com a callback.
+    controls: Arc<MixControls>,
+}
+
+impl Cued {
+    fn deck(&self) -> Box<Deck> {
+        Box::new(Deck::new(
+            Arc::clone(&self.song),
+            Arc::clone(&self.controls),
+        ))
+    }
 }
 
 struct Link {
     commands: Producer<Command>,
     sample_rate: u32,
+    clips: Arc<ClipCounters>,
 }
 
 impl Link {
@@ -83,7 +127,7 @@ impl Link {
 pub struct ActiveOutput {
     pub device: OpenOutput,
     /// Músicas substituídas pela callback.
-    retired: Consumer<Arc<Song>>,
+    retired: Consumer<Box<Deck>>,
 }
 
 impl ActiveOutput {
@@ -106,7 +150,7 @@ impl Engine {
     pub fn open_output(&self, request: &OutputRequest) -> Result<ActiveOutput, OutputError> {
         let (renderer, commands, retired) = self.prepare(request.sample_rate);
         let device = output::open(request, renderer)?;
-        self.connect(commands, request.sample_rate);
+        self.connect(commands, request.sample_rate, Arc::clone(&device.clips));
         Ok(ActiveOutput { device, retired })
     }
 
@@ -117,26 +161,30 @@ impl Engine {
         self.0.clock.set_transport(TransportState::Stopped, 0);
     }
 
-    /// Cria o processamento de uma nova saída, com a música atual se ela servir para a taxa.
-    fn prepare(&self, sample_rate: u32) -> (Renderer, Producer<Command>, Consumer<Arc<Song>>) {
+    /// Cria o processamento de uma nova saída, com a música atual e seus ajustes, se ela servir para a
+    /// taxa.
+    fn prepare(&self, sample_rate: u32) -> (Renderer, Producer<Command>, Consumer<Box<Deck>>) {
         let (commands, command_receiver) = RingBuffer::new(COMMAND_QUEUE);
         let (retired_sender, retired) = RingBuffer::new(RETIRED_QUEUE);
         let mut control = self.control();
-        control.song.take_if(|song| song.sample_rate != sample_rate);
+        control
+            .cued
+            .take_if(|cued| cued.song.sample_rate != sample_rate);
         let renderer = Renderer::new(
             command_receiver,
             retired_sender,
             Arc::clone(&self.0.clock),
-            control.song.clone(),
+            control.cued.as_ref().map(Cued::deck),
             sample_rate,
         );
         (renderer, commands, retired)
     }
 
-    fn connect(&self, commands: Producer<Command>, sample_rate: u32) {
+    fn connect(&self, commands: Producer<Command>, sample_rate: u32, clips: Arc<ClipCounters>) {
         self.control().output = Some(Link {
             commands,
             sample_rate,
+            clips,
         });
     }
 
@@ -152,7 +200,9 @@ impl Engine {
     }
 
     /// Coloca a música no motor, parada no início. Se outra estiver tocando, ela sai com um fade.
-    pub fn cue(&self, song: Arc<Song>) -> Result<(), EngineError> {
+    ///
+    /// Exige os ajustes de todas as pistas: a guia e o click nunca passam por uma saída padrão.
+    pub fn cue(&self, song: Arc<Song>, tracks: &[TrackSettings]) -> Result<(), EngineError> {
         let mut control = self.control();
         let output = control.output.as_mut().ok_or(EngineError::NoOutput)?;
         if song.sample_rate != output.sample_rate {
@@ -161,9 +211,59 @@ impl Engine {
                 output: output.sample_rate,
             });
         }
-        output.send(Command::Cue(Arc::clone(&song)))?;
-        control.song = Some(song);
+        if tracks.len() != song.stems.len() {
+            return Err(EngineError::TrackCount {
+                expected: song.stems.len(),
+                given: tracks.len(),
+            });
+        }
+        for (index, track) in tracks.iter().enumerate() {
+            check_gain(index, track)?;
+            check_route(index, track, output.clips.channels())?;
+        }
+        let cued = Cued {
+            song,
+            controls: Arc::new(MixControls::new(tracks)),
+        };
+        output.send(Command::Cue(cued.deck()))?;
+        control.cued = Some(cued);
         Ok(())
+    }
+
+    /// Altera os ajustes de uma pista da música preparada, em qualquer estado do transporte.
+    pub fn set_track(&self, index: usize, settings: TrackSettings) -> Result<(), EngineError> {
+        let control = self.control();
+        let output = control.output.as_ref().ok_or(EngineError::NoOutput)?;
+        let cued = control.cued.as_ref().ok_or(EngineError::NoSong)?;
+        let current = cued
+            .controls
+            .get(index)
+            .ok_or(EngineError::NoTrack(index))?;
+        check_gain(index, &settings)?;
+        // Após trocar de interface, a saída atual pode não existir; o volume ainda pode mudar.
+        if settings.output != current.output {
+            check_route(index, &settings, output.clips.channels())?;
+        }
+        cued.controls.set(index, settings);
+        Ok(())
+    }
+
+    pub fn mixer_status(&self) -> MixerStatus {
+        let control = self.control();
+        let clips = control.output.as_ref().map(|output| &output.clips);
+        let channels = clips.map_or(0, |clips| clips.channels());
+        let tracks = control.cued.iter().flat_map(|cued| {
+            let stems = cued.song.stems.iter().zip(cued.controls.iter());
+            stems.map(|(stem, settings)| TrackStatus {
+                name: stem.name.clone(),
+                settings,
+                output_available: settings.output.exists_on(channels),
+            })
+        });
+        MixerStatus {
+            tracks: tracks.collect(),
+            clipped_samples: clips.map(|clips| clips.totals()).unwrap_or_default(),
+        }
     }
 
     pub fn play(&self) -> Result<(), EngineError> {
@@ -185,7 +285,7 @@ impl Engine {
 
     fn send_with_song(&self, command: Command) -> Result<(), EngineError> {
         let mut control = self.control();
-        let has_song = control.song.is_some();
+        let has_song = control.cued.is_some();
         let output = control.output.as_mut().ok_or(EngineError::NoOutput)?;
         if !has_song {
             return Err(EngineError::NoSong);
@@ -201,13 +301,31 @@ impl Engine {
             position_frames,
             device_frames: self.0.clock.device_frames(),
             sample_rate: control.output.as_ref().map(|output| output.sample_rate),
-            song_frames: control.song.as_ref().map(|song| song.frames() as u64),
+            song_frames: control.cued.as_ref().map(|cued| cued.song.frames() as u64),
         }
+    }
+}
+
+fn check_gain(index: usize, track: &TrackSettings) -> Result<(), EngineError> {
+    // NaN também fica fora do intervalo.
+    if (0.0..=MAX_GAIN).contains(&track.gain) {
+        Ok(())
+    } else {
+        Err(EngineError::Gain(index))
+    }
+}
+
+fn check_route(index: usize, track: &TrackSettings, channels: usize) -> Result<(), EngineError> {
+    if track.output.is_valid() && track.output.exists_on(channels) {
+        Ok(())
+    } else {
+        Err(EngineError::Route(index))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::mixer::OutputRoute::{self, Mono, Pair};
     use super::*;
     use crate::audio::loader::Stem;
 
@@ -223,23 +341,41 @@ mod tests {
         })
     }
 
+    fn track(output: OutputRoute) -> TrackSettings {
+        TrackSettings {
+            gain: 1.0,
+            muted: false,
+            solo: false,
+            output,
+        }
+    }
+
+    fn clips(channels: u16) -> Arc<ClipCounters> {
+        Arc::new(ClipCounters::new(channels))
+    }
+
     #[test]
     fn explains_why_a_command_was_refused() {
         let engine = Engine::default();
         assert_eq!(engine.play(), Err(EngineError::NoOutput));
-        assert_eq!(engine.cue(song(48_000)), Err(EngineError::NoOutput));
+        assert_eq!(
+            engine.cue(song(48_000), &[track(Pair(0))]),
+            Err(EngineError::NoOutput)
+        );
 
         let (_renderer, commands, _retired) = engine.prepare(48_000);
-        engine.connect(commands, 48_000);
+        engine.connect(commands, 48_000, clips(2));
         assert_eq!(engine.play(), Err(EngineError::NoSong));
         assert_eq!(
-            engine.cue(song(44_100)),
+            engine.cue(song(44_100), &[track(Pair(0))]),
             Err(EngineError::SampleRate {
                 song: 44_100,
                 output: 48_000
             })
         );
-        engine.cue(song(48_000)).expect("preparar");
+        engine
+            .cue(song(48_000), &[track(Pair(0))])
+            .expect("preparar");
         for _ in 1..COMMAND_QUEUE {
             engine.play().expect("fila com espaço");
         }
@@ -250,8 +386,10 @@ mod tests {
     fn the_output_cannot_be_replaced_while_playing_unless_forced() {
         let engine = Engine::default();
         let (mut renderer, commands, _retired) = engine.prepare(48_000);
-        engine.connect(commands, 48_000);
-        engine.cue(song(48_000)).expect("preparar");
+        engine.connect(commands, 48_000, clips(2));
+        engine
+            .cue(song(48_000), &[track(Pair(0))])
+            .expect("preparar");
         engine.play().expect("tocar");
         renderer.take_commands();
         renderer.process(&mut [0.0; 20], 2);
@@ -266,12 +404,14 @@ mod tests {
     fn a_new_output_keeps_the_song_and_the_clock_if_the_rate_matches() {
         let engine = Engine::default();
         let (mut renderer, commands, _retired) = engine.prepare(48_000);
-        engine.connect(commands, 48_000);
-        engine.cue(song(48_000)).expect("preparar");
+        engine.connect(commands, 48_000, clips(2));
+        engine
+            .cue(song(48_000), &[track(Pair(0))])
+            .expect("preparar");
         renderer.process(&mut [0.0; 20], 2);
 
         let (mut renderer, commands, _retired) = engine.prepare(48_000);
-        engine.connect(commands, 48_000);
+        engine.connect(commands, 48_000, clips(2));
         engine.play().expect("tocar");
         let mut out = [0.0; 20];
         renderer.take_commands();
@@ -281,5 +421,83 @@ mod tests {
 
         let _other_rate = engine.prepare(44_100);
         assert_eq!(engine.status().song_frames, None);
+    }
+
+    #[test]
+    fn invalid_mixer_settings_are_refused_and_change_nothing() {
+        let engine = Engine::default();
+        assert_eq!(
+            engine.set_track(0, track(Mono(0))),
+            Err(EngineError::NoOutput)
+        );
+        let (_renderer, commands, _retired) = engine.prepare(48_000);
+        engine.connect(commands, 48_000, clips(4));
+        assert_eq!(
+            engine.set_track(0, track(Mono(0))),
+            Err(EngineError::NoSong)
+        );
+        assert_eq!(
+            engine.cue(song(48_000), &[]),
+            Err(EngineError::TrackCount {
+                expected: 1,
+                given: 0
+            })
+        );
+        assert_eq!(
+            engine.cue(song(48_000), &[track(Mono(4))]),
+            Err(EngineError::Route(0))
+        );
+        assert_eq!(engine.mixer_status().tracks, []);
+
+        engine
+            .cue(song(48_000), &[track(Pair(2))])
+            .expect("preparar");
+        let before = engine.mixer_status();
+        for gain in [-0.1, MAX_GAIN + 0.1, f32::NAN, f32::INFINITY] {
+            let settings = TrackSettings {
+                gain,
+                ..track(Pair(2))
+            };
+            assert_eq!(engine.set_track(0, settings), Err(EngineError::Gain(0)));
+        }
+        for output in [Mono(4), Pair(1), Pair(4)] {
+            assert_eq!(
+                engine.set_track(0, track(output)),
+                Err(EngineError::Route(0))
+            );
+        }
+        assert_eq!(
+            engine.set_track(1, track(Mono(0))),
+            Err(EngineError::NoTrack(1))
+        );
+        assert_eq!(engine.mixer_status(), before);
+    }
+
+    #[test]
+    fn settings_survive_a_smaller_interface_and_missing_outputs_stay_silent() {
+        let engine = Engine::default();
+        let (_renderer, commands, _retired) = engine.prepare(48_000);
+        engine.connect(commands, 48_000, clips(4));
+        engine
+            .cue(song(48_000), &[track(Mono(3))])
+            .expect("preparar");
+        assert!(engine.mixer_status().tracks[0].output_available);
+
+        let (mut renderer, commands, _retired) = engine.prepare(48_000);
+        engine.connect(commands, 48_000, clips(2));
+        let quieter = TrackSettings {
+            gain: 0.5,
+            ..track(Mono(3))
+        };
+        engine.set_track(0, quieter).expect("mudar só o volume");
+        let status = engine.mixer_status();
+        assert_eq!(status.tracks[0].settings, quieter);
+        assert!(!status.tracks[0].output_available);
+
+        engine.play().expect("tocar");
+        let mut out = [9.0; 20];
+        renderer.take_commands();
+        renderer.process(&mut out, 2);
+        assert_eq!(out, [0.0; 20]);
     }
 }
