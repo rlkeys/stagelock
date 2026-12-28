@@ -68,7 +68,7 @@
   - Desconectar a interface durante a reprodução: o app não pode fechar e o Tom de Vida deve cessar.
   - Registrar interface, driver, buffer e resultado. A Fase 2 só começa após a aprovação.
 
-> **Limite de hardware:** a DUO-CAPTURE EX tem 2 saídas. Validar as saídas 3-4 exige uma interface maior ou, provisoriamente, o ASIO4ALL agregando placas.
+> **Saídas 3-4:** a DUO-CAPTURE EX tem 2 saídas. O ASIO4ALL abriu com 16 e rodou 1 minuto sem erros (2026-12-28). Falta confirmar de ouvido, até a 1.7, que cada saída toca no conector certo.
 
 ---
 ## Próximas fases (detalhadas após a aprovação da 1.7)
