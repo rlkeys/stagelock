@@ -36,7 +36,7 @@ Só adicione dependências quando a tarefa atual precisar delas.
    - **Relógio do dispositivo:** monotônico, nunca volta.
    - **Posição do transporte:** derivada do relógio, muda com seek/stop.
    - UI e Vídeo compensam a latência de saída. `StreamInstant` do `cpal` serve no máximo para estimar latência, nunca como relógio.
-6. **Uma única thread `audio-control`**, viva até o fim do app, faz todo acesso ao `cpal` (enumerar, abrir, fechar). Comandos Tauri conversam com ela por canal; nunca chame `cpal` diretamente de um comando.
+6. **Uma única thread `audio-control`**, viva até o fim do app, faz todo acesso ao `cpal` (enumerar, abrir, fechar). Comandos Tauri conversam com ela por canal; nunca chame `cpal` diretamente de um comando. **Listar drivers ASIO** é a exceção: cada um é consultado via `asio-sys` em um processo auxiliar (`--asio-probe`), comandado por essa thread, para que um driver com defeito não trave nem derrube o app.
 7. **Um dispositivo de saída por engine.** Duas interfaces têm relógios distintos e derivam entre si. Não crie, pause ou destrua streams durante a reprodução: play/pause/stop são estados internos do motor.
 8. **Tom de Vida** independe de volume, mute, solo e transporte, e **silencia** quando o watchdog detecta falha: silêncio é o que aciona o chaveamento para o reserva.
 9. `panic = "unwind"` em release: um panic na UI não pode derrubar o áudio.

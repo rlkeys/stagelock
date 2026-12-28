@@ -8,7 +8,7 @@
   - Expor comando `engine_info` e testar que ASIO e WASAPI foram compilados no Windows.
   - Garantir que as verificações do `CLAUDE.md`, a janela de desenvolvimento e o build release rodem sem erros.
 
-- [ ] **1.2 Enumeração de Dispositivos e Saídas Multicanal:**
+- [x] **1.2 Enumeração de Dispositivos e Saídas Multicanal:**
   - Criar a thread permanente `audio-control`, dona de todo acesso ao `cpal`.
   - Criar módulo `audio::device` para listar interfaces (ASIO/WASAPI no Windows, CoreAudio no macOS) com ID estável, máximo de canais de saída, sample rates e tamanhos de buffer suportados.
   - Expor comando Tauri `list_audio_devices`. Um driver com defeito não pode impedir a listagem dos demais, e drivers ASIO não são reenumerados com um stream aberto.
@@ -22,6 +22,7 @@
 - [ ] **1.4a Engine de Playback: Callback, Relógio e Transporte:**
   - Adicionar `rtrb` (compilação no Windows já validada).
   - Criar módulo `audio::engine` usando `cpal` e `rtrb`, com o processamento separado do dispositivo para ser testável sem hardware.
+  - Abrir o driver ASIO escolhido pelo nome, sem carregar os anteriores da lista (o `cpal` 0.18.2 os carrega ao procurar um dispositivo; prever um pequeno patch), e informar à `audio-control` quando houver stream ASIO aberto.
   - Manter `AtomicU64` de frames entregues (Master Clock, monotônico) e a posição do transporte, separados.
   - Implementar Play / Pause / Stop / Seek com fades curtos, sem cliques, e converter para o formato nativo do dispositivo.
 

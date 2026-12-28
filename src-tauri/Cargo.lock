@@ -2592,6 +2592,7 @@ dependencies = [
 name = "rl-stagelock"
 version = "0.1.0"
 dependencies = [
+ "asio-sys",
  "cpal",
  "hound",
  "serde",

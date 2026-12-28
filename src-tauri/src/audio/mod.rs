@@ -1,5 +1,10 @@
 //! Motor de áudio.
 
+#[cfg(windows)]
+pub mod asio_probe;
+pub mod control;
+pub mod device;
+
 use serde::Serialize;
 
 /// Informações estáticas do motor, exibidas pela UI.

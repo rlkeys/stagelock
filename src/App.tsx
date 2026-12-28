@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { AudioDevices } from "./AudioDevices.tsx";
 import { type EngineInfo, fetchEngineInfo } from "./engine.ts";
 
 type Status =
@@ -18,6 +19,7 @@ export function App() {
     <main className="flex min-h-screen flex-col gap-10 bg-black p-10 text-white">
       <h1 className="font-bold text-4xl">StageLock</h1>
       <EngineStatus status={status} />
+      <AudioDevices />
     </main>
   );
 }
