@@ -236,8 +236,6 @@ fn is_playable(format: &AsioSampleType) -> bool {
             | ASIOSTInt32LSB
             | ASIOSTFloat32MSB
             | ASIOSTFloat32LSB
-            | ASIOSTFloat64MSB
-            | ASIOSTFloat64LSB
     )
 }
 

@@ -44,6 +44,8 @@ Só adicione dependências quando a tarefa atual precisar delas.
 
 ### Limitações conhecidas do `cpal` 0.18.2 (revisar a cada atualização)
 - O backend ASIO usa `Mutex` internamente. É a única exceção tolerada à regra 2; a regra 7 evita a disputa por esses locks.
+- Procurar um dispositivo ASIO pelo ID carrega todos os drivers anteriores da lista. Mitigação: cópia do `cpal` em `src-tauri/vendor/cpal` com um pequeno patch, descrito em `src-tauri/vendor/README.md`. Ao atualizar o `cpal`, reaplique ou remova o patch.
+- `Stream::pause` no ASIO deixa de preencher os buffers do driver. Chame `play` uma única vez, ao abrir; pausa é estado do motor.
 - WASAPI funciona só em modo compartilhado, limitado aos canais do mixer do Windows (em geral 2). Multicanal no Windows exige ASIO.
 - [#1393](https://github.com/RustAudio/cpal/issues/1393): timestamps ASIO podem disparar e estourar após ~10 min. Mitigação: regra 5 e `overflow-checks = false` para o `cpal` em dev.
 - [#1302](https://github.com/RustAudio/cpal/issues/1302): enumerar WASAPI em threads de vida curta pode derrubar o processo. Mitigação: regra 6.
@@ -65,4 +67,5 @@ Só adicione dependências quando a tarefa atual precisar delas.
   - Em `src-tauri`: `cargo fmt --check`, `cargo check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
   - Na raiz: `pnpm check`, `pnpm test`, `pnpm build`.
 - Testes automatizados não podem exigir hardware de áudio. O que depende de hardware entra no roteiro de teste manual.
+- Teste de estabilidade com uma interface real (`soak_on_real_hardware`, em `audio/engine/output.rs`): `STAGELOCK_DEVICE="asio:<driver>" STAGELOCK_MINUTES=30 cargo test --release -- --ignored --nocapture soak`. Rode-o ao mexer na callback ou atualizar o `cpal`.
 - Ao concluir uma tarefa e passar nos testes, pare e reporte o que foi feito e como testar manualmente.

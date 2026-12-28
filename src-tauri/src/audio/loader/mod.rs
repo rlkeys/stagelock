@@ -71,10 +71,15 @@ impl Stem {
 }
 
 impl Song {
+    /// Duração do stem mais longo.
+    pub fn frames(&self) -> usize {
+        self.stems.iter().map(Stem::frames).max().unwrap_or(0)
+    }
+
     pub fn summary(&self) -> SongSummary {
         SongSummary {
             sample_rate: self.sample_rate,
-            frames: self.stems.iter().map(Stem::frames).max().unwrap_or(0),
+            frames: self.frames(),
             stems: self
                 .stems
                 .iter()

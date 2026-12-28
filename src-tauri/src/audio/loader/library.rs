@@ -43,6 +43,11 @@ impl SongLibrary {
         Ok(summary)
     }
 
+    /// Última música carregada por completo.
+    pub fn current(&self) -> Option<Arc<Song>> {
+        lock(&self.0.song).clone()
+    }
+
     pub fn cancel(&self) {
         lock(&self.0.cancel).store(true, Ordering::Relaxed);
     }
@@ -59,10 +64,6 @@ mod tests {
         dir
     }
 
-    fn current(library: &SongLibrary) -> Option<Arc<Song>> {
-        lock(&library.0.song).clone()
-    }
-
     #[test]
     fn a_failed_load_keeps_the_current_song() {
         let library = SongLibrary::default();
@@ -70,14 +71,14 @@ mod tests {
         library
             .load(folder.path(), 48_000, |_| {})
             .expect("carregar");
-        let before = current(&library).expect("música carregada");
+        let before = library.current().expect("música carregada");
 
         let empty = TempDir::new();
         assert!(library.load(empty.path(), 48_000, |_| {}).is_err());
 
         assert!(Arc::ptr_eq(
             &before,
-            &current(&library).expect("música mantida")
+            &library.current().expect("música mantida")
         ));
     }
 
@@ -89,7 +90,7 @@ mod tests {
         let result = library.load(folder.path(), 48_000, |_| library.cancel());
 
         assert!(matches!(result, Err(LoadError::Cancelled)), "{result:?}");
-        assert!(current(&library).is_none());
+        assert!(library.current().is_none());
         assert!(library.load(folder.path(), 48_000, |_| {}).is_ok());
     }
 
@@ -118,6 +119,6 @@ mod tests {
             .join()
             .expect("thread");
         assert_eq!(second.expect("carregar").sample_rate, 44_100);
-        assert_eq!(current(&library).expect("música").sample_rate, 44_100);
+        assert_eq!(library.current().expect("música").sample_rate, 44_100);
     }
 }

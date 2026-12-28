@@ -4,6 +4,7 @@
 pub mod asio_probe;
 pub mod control;
 pub mod device;
+pub mod engine;
 pub mod loader;
 
 use serde::Serialize;

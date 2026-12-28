@@ -17,6 +17,7 @@ tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
 cpal = "0.18.2"
+rtrb = "0.4.1"
 rubato = "5.2.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -33,6 +34,10 @@ cpal = { version = "0.18.2", features = ["asio", "realtime"] }
 
 [dev-dependencies]
 hound = "3.5.1"
+
+# Cópia do 0.18.2 que abre um driver ASIO pelo nome sem carregar os demais. Ver vendor/README.md.
+[patch.crates-io]
+cpal = { path = "vendor/cpal" }
 
 # Crates de áudio precisam ser utilizáveis também em debug. Não use package."*":
 # ele otimizaria também proc-macros e build scripts, multiplicando o tempo de compilação.
