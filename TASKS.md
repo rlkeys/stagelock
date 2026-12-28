@@ -13,11 +13,11 @@
   - Criar módulo `audio::device` para listar interfaces (ASIO/WASAPI no Windows, CoreAudio no macOS) com ID estável, máximo de canais de saída, sample rates e tamanhos de buffer suportados.
   - Expor comando Tauri `list_audio_devices`. Um driver com defeito não pode impedir a listagem dos demais, e drivers ASIO não são reenumerados com um stream aberto.
 
-- [ ] **1.3 Carregamento e Pré-decodificação de Stems (WAV/FLAC/MP3 -> PCM f32):**
-  - Adicionar `symphonia` (`wav`, `pcm`, `flac`, `mp3`) e `rubato`, com `opt-level = 3` por crate em dev (compilação no Windows já validada).
+- [x] **1.3 Carregamento e Pré-decodificação de Stems (WAV/AIFF/FLAC/MP3 -> PCM f32):**
+  - Adicionar `symphonia` (`wav`, `aiff`, `pcm`, `flac`, `mp3`) e `rubato`, com `opt-level = 3` por crate em dev (compilação no Windows já validada).
   - Criar módulo `audio::loader` que lê os arquivos de uma pasta/música, converte para `f32` planar na taxa de amostragem alvo (resampling com `rubato`) e armazena em buffers imutáveis prontos para leitura zero-alocação.
   - Calcular a memória necessária antes de carregar e recusar com erro claro se exceder o orçamento. Informar progresso e permitir cancelamento.
-  - Escrever testes unitários: WAV 16/24/32-bit e float, mono e estéreo, FLAC, MP3, arquivos corrompidos, duração após resampling e alinhamento entre stems.
+  - Escrever testes unitários: WAV 16/24/32-bit e float, mono e estéreo, AIFF, FLAC, MP3, arquivos corrompidos, duração após resampling e alinhamento entre stems.
 
 - [ ] **1.4a Engine de Playback: Callback, Relógio e Transporte:**
   - Adicionar `rtrb` (compilação no Windows já validada).

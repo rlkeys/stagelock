@@ -17,8 +17,11 @@ tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
 cpal = "0.18.2"
+rubato = "5.2.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+symphonia = { version = "0.6.1", default-features = false, features = ["wav", "aiff", "pcm", "flac", "mp3", "id3v1", "id3v2", "opt-simd"] }
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 tauri = { version = "2.13.1", features = [] }
 thiserror = "2.0.26"
 tracing = "0.1.45"
@@ -35,6 +38,17 @@ hound = "3.5.1"
 # ele otimizaria também proc-macros e build scripts, multiplicando o tempo de compilação.
 [profile.dev.package]
 cpal = { opt-level = 3, overflow-checks = false } # overflow: evita panic por RustAudio/cpal#1393
+audioadapter-buffers = { opt-level = 3 }
+realfft = { opt-level = 3 }
+# O código genérico do rubato e do rustfft é compilado aqui; sem isto, o resampling fica ~14x mais lento.
+rl-stagelock = { opt-level = 2 }
+rubato = { opt-level = 3 }
+rustfft = { opt-level = 3 }
+symphonia-bundle-flac = { opt-level = 3 }
+symphonia-bundle-mp3 = { opt-level = 3 }
+symphonia-codec-pcm = { opt-level = 3 }
+symphonia-core = { opt-level = 3 }
+symphonia-format-riff = { opt-level = 3 }
 
 [profile.release]
 codegen-units = 1

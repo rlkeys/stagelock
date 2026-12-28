@@ -3,7 +3,7 @@
 ## 1. Visão Geral do Projeto
 Aplicativo desktop leve, gratuito, de código aberto (**GPLv3**) e de ultra-baixa latência para execução de shows ao vivo.
 Funcionalidades centrais:
-- Reprodução multicanal sincronizada de stems de áudio (VS, Guias, Click) em WAV, FLAC e MP3, sem suporte a plugins VST ou edição destrutiva.
+- Reprodução multicanal sincronizada de stems de áudio (VS, Guias, Click) em WAV, AIFF, FLAC e MP3, sem suporte a plugins VST ou edição destrutiva.
 - Gerador de Click (metrônomo) sintetizado em tempo real com mapa de andamento (BPM e fórmulas de compasso) por música.
 - Reprodução de vídeo em janela secundária (telão) rigorosamente travada (*slaved*) ao relógio de samples do áudio.
 - Redundância de palco (Master/Slave entre dois computadores via OSC/MIDI) e emissão contínua de Tom de Vida (1 kHz) para interfaces de chaveamento automático (ex: PlayAUDIO12, Radial SW8 ou setups com duas interfaces).
@@ -16,8 +16,9 @@ Versões mínimas verificadas em 2026-12-27. `Cargo.lock` e `pnpm-lock.yaml` sã
 - **Backend / Core Engine:** Rust 1.101.0 (fixado em `rust-toolchain.toml`), Edition 2024.
 - **Shell do app:** Tauri 2.13 (não usar a 3.0 enquanto for alpha).
 - **Áudio Real-Time:** `cpal` 0.18.2: ASIO e WASAPI no Windows (features `asio` + `realtime`), CoreAudio no macOS.
-- **Decodificação:** `symphonia` 0.6 (WAV/FLAC/MP3), sempre prévia e em memória. `hound` apenas em testes, para gerar WAVs.
+- **Decodificação:** `symphonia` 0.6 (WAV/AIFF/FLAC/MP3), sempre prévia e em memória. `hound` apenas em testes, para gerar WAVs.
 - **Resampling:** `rubato` 5, sempre offline (no carregamento).
+- **RAM disponível:** `sysinfo` 0.40 (só a feature `system`), para o orçamento de memória do carregamento.
 - **Comunicação Lock-Free:** `rtrb` 0.4 (SPSC) e `std::sync::atomic`.
 - **Erros e logs:** `thiserror` 2 e `tracing` (nunca na callback de áudio).
 - **Vídeo (Fase 2):** `libmpv` em janela nativa própria, fora do WebView, com decodificação por hardware (D3D11VA / VideoToolbox). A crate de bindings será escolhida em um spike no início da fase.
