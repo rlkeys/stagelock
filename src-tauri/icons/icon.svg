@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#23262F"/><stop offset="1" stop-color="#0C0D12"/></linearGradient>
+    <linearGradient id="played" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFC53D"/><stop offset="1" stop-color="#FF9114"/></linearGradient>
+  </defs>
+  <rect x="32" y="32" width="960" height="960" rx="216" fill="url(#bg)"/>
+  <rect x="222" y="316" width="580" height="80" rx="40" fill="#454B5A"/>
+  <path d="M512 316H262a40 40 0 0 0 0 80H512z" fill="url(#played)"/>
+  <rect x="222" y="452" width="580" height="80" rx="40" fill="#454B5A"/>
+  <path d="M512 452H262a40 40 0 0 0 0 80H512z" fill="url(#played)"/>
+  <rect x="222" y="588" width="580" height="80" rx="40" fill="#454B5A"/>
+  <path d="M512 588H262a40 40 0 0 0 0 80H512z" fill="url(#played)"/>
+  <rect x="222" y="724" width="580" height="80" rx="40" fill="#454B5A"/>
+  <path d="M512 724H262a40 40 0 0 0 0 80H512z" fill="url(#played)"/>
+  <rect x="490" y="200" width="44" height="652" rx="22" fill="#F4F5F7"/>
+  <path d="M428 164h168a20 20 0 0 1 15 33l-84 96a20 20 0 0 1-30 0l-84-96a20 20 0 0 1 15-33z" fill="#F4F5F7"/>
+</svg>
