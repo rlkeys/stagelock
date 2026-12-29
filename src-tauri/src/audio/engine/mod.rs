@@ -8,6 +8,7 @@ pub mod health;
 pub mod mixer;
 pub mod output;
 mod render;
+pub mod timeline;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -19,8 +20,9 @@ use clock::{EngineClock, TransportState};
 use health::{HealthStatus, OutputStats};
 use mixer::{Deck, MAX_GAIN, MixControls, TrackSettings};
 use output::{OpenOutput, OutputError};
-use render::Command;
 pub use render::Renderer;
+use render::{Command, Retired};
+use timeline::Timeline;
 
 const COMMAND_QUEUE: usize = 64;
 const RETIRED_QUEUE: usize = 8;
@@ -101,6 +103,8 @@ struct Cued {
     song: Arc<Song>,
     /// Compartilhado com a callback.
     controls: Arc<MixControls>,
+    /// Compartilhada com a callback.
+    timeline: Arc<Timeline>,
 }
 
 impl Cued {
@@ -108,6 +112,7 @@ impl Cued {
         Box::new(Deck::new(
             Arc::clone(&self.song),
             Arc::clone(&self.controls),
+            Arc::clone(&self.timeline),
         ))
     }
 }
@@ -130,7 +135,7 @@ impl Link {
 pub struct ActiveOutput {
     pub device: OpenOutput,
     /// Músicas substituídas pela callback.
-    retired: Consumer<Box<Deck>>,
+    retired: Consumer<Retired>,
 }
 
 impl ActiveOutput {
@@ -170,7 +175,8 @@ impl Engine {
     /// Fecha um dispositivo que falhou. A música que tocava fica pausada onde parou.
     pub fn close_lost_output(&self, output: ActiveOutput) {
         drop(output);
-        if let (TransportState::Playing, position) = self.0.clock.transport() {
+        let (state, position) = self.0.clock.transport();
+        if state.is_running() {
             self.0.clock.set_transport(TransportState::Paused, position);
         }
     }
@@ -182,7 +188,7 @@ impl Engine {
 
     /// Cria o processamento de uma nova saída, com a música atual e seus ajustes, se ela servir para a
     /// taxa. A posição deixada por uma saída que falhou é mantida.
-    fn prepare(&self, sample_rate: u32) -> (Renderer, Producer<Command>, Consumer<Box<Deck>>) {
+    fn prepare(&self, sample_rate: u32) -> (Renderer, Producer<Command>, Consumer<Retired>) {
         let (commands, command_receiver) = RingBuffer::new(COMMAND_QUEUE);
         let (retired_sender, retired) = RingBuffer::new(RETIRED_QUEUE);
         let mut control = self.control();
@@ -219,7 +225,7 @@ impl Engine {
     /// o app esteja encerrando (`force`).
     pub fn disconnect(&self, force: bool) -> Result<(), EngineError> {
         let mut control = self.control();
-        if !force && self.0.clock.transport().0 == TransportState::Playing {
+        if !force && self.0.clock.transport().0.is_running() {
             return Err(EngineError::Playing);
         }
         control.output = None;
@@ -251,6 +257,7 @@ impl Engine {
         let cued = Cued {
             song,
             controls: Arc::new(MixControls::new(tracks)),
+            timeline: Arc::default(),
         };
         output.send(Command::Cue(cued.deck()))?;
         control.cued = Some(cued);

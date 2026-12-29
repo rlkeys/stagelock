@@ -1,5 +1,11 @@
 # TASKS.md — Roteiro de Construção (Fase 1: Core Audio Engine)
 
+> **Diferencial do produto: Resgate do Cantor.** Corrigir ao vivo, sem quebrar o tempo da banda, quando o cantor perde uma entrada. Aparece em várias tarefas (1.4d, 1.5, 1.6 e Fase 4) e merece ideias novas e testes com músicas e pessoas reais.
+> - **Segurar:** ainda não entrou; repetir os compassos atuais até liberar.
+> - **Voltar:** entrou atrasado; voltar compassos ou ir para uma marcação.
+> - **Avançar:** entrou adiantado ou pulou uma parte; ir para a marcação onde ele está.
+> - O salto ocorre no fim do compasso atual, com emenda sem clique, e o click segue no tempo.
+
 ## Fase 1: Motor de Áudio Multicanal e Relógio Mestre
 - [x] **1.1 Setup Inicial do Projeto Tauri v2 + Rust:**
   - Instalar a toolchain (Rust, LLVM 21.x, SDK do ASIO) fora do disco C:.
@@ -45,6 +51,8 @@
   - Pré-carregar quantas músicas couberem no orçamento de RAM, não só a próxima: uma vinheta curta não dá tempo de carregar a seguinte. Se a próxima não estiver pronta, parar em silêncio e avisar, sem engasgar.
   - Ações presas a uma posição da música, executadas pela callback no frame exato, sem comando manual nem MIDI: **parar** e **repetir um trecho** (número fixo de vezes ou até o operador liberar, saindo no fim do trecho). A emenda da repetição não pode gerar clique.
   - Reordenar, inserir ou remover músicas da fila sem afetar a que está tocando.
+  - Marcações com nome em cada música (ex.: refrão, final), guardadas com as ações. Pular para uma delas, tocando ou não, sem clique.
+  - Base do Resgate do Cantor: **salto agendado** (ao chegar em um frame, ir para outro) e **repetição criada durante a música**, ambos com a emenda sem clique.
   - Testar sem hardware: emendas e repetições no frame exato com qualquer tamanho de bloco.
 
 - [ ] **1.5 Gerador de Click Sintetizado e Tom de Vida (1 kHz):**
@@ -52,6 +60,7 @@
   - Som de click personalizado, opcional: um arquivo para o tempo forte e outro para o fraco, convertidos para a taxa do dispositivo e carregados na memória antes do Play. Se faltar ou estiver com defeito, avisar e usar o som sintetizado.
   - Cada música tem o próprio mapa, com a posição do primeiro tempo (a gravação pode ter silêncio ou anacruse antes dele). Os stems nunca são esticados: é o click que se ajusta a eles.
   - O mapa aceita mudanças imediatas e graduais de andamento (acelerando/ralentando) dentro da mesma música.
+  - Resgate do Cantor: a partir do mapa, encontrar o fim do compasso atual e o destino equivalente do salto, para que o tempo forte caia no lugar certo.
   - Calcular cada batida a partir da posição absoluta, sem acumular erro de arredondamento.
   - O click segue a posição da música: continua no tempo após seek, repetição de trecho e emenda entre músicas.
   - Adicionar canal dedicado opcional para **Tom de Vida (senoide contínua de 1 kHz)**, roteável para qualquer saída física, independente do transporte e do mixer, silenciado por watchdog em caso de falha.
@@ -59,6 +68,7 @@
 
 - [ ] **1.6 Interface Mínima de Teste da Fase 1 (Bancada de Áudio):**
   - Criar uma tela funcional para selecionar a interface de áudio, carregar 3 ou 4 arquivos de teste, rotear cada um para saídas físicas diferentes, ajustar volumes, ativar o Click (BPM) e o Tom de Vida, e testar Play / Pause / Stop / Seek sem engasgos.
+  - Resgate do Cantor: botões simples de Segurar, Voltar e Avançar, para experimentar com uma música real e medir o tempo entre o aperto e a correção.
   - Exibir medidores de nível, contador de xruns, latência e posição.
   - Avisar o operador para não abrir o painel do driver durante o show: cada confirmação corta o som por cerca de 1 s e deixa a música pausada (no painel da Roland, Aplicar e OK contam como duas).
   - Nenhuma operação (carregar, listar, abrir interface) pode congelar a tela. Travar ou recarregar a UI de propósito não pode interromper o áudio.
@@ -80,6 +90,9 @@
 - **Fase 4 — Setlist & UI de Palco:** inclui o pré-carregamento da próxima música.
   - O show é uma setlist, não uma linha do tempo única: trocar a ordem ou inserir músicas é arrastar um item.
   - Cada música tem sua linha do tempo, com marcadores de ações (parar, repetir trecho) e envelope de andamento editável, ajustados à grade de compassos.
+  - Botões e atalhos para pular direto a uma marcação (refrão, final), na hora ou no fim do compasso atual, para não quebrar o tempo da banda (depende do mapa da 1.5).
+  - Resgate do Cantor: botões definitivos, atalhos e pedal. Ideias a avaliar: voz na guia avisando a banda ("voltando ao verso") e desfazer uma correção errada.
+  - Ideia sem compromisso: ação de salto automático para uma marcação.
   - O tamanho do show não pode ser limitado pela RAM: só ficam na memória a música ativa e as próximas que couberem.
   - Conferência do show inteiro ao abrir a setlist: arquivos ausentes, corrompidos ou não suportados, e músicas que não cabem na memória, avisados antes do palco.
   - Mudança de ordem ao vivo: medir o tempo de carregar uma música fora da sequência e, se for alto, guardar em disco uma versão já convertida.

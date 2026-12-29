@@ -10,6 +10,8 @@ pub enum TransportState {
     Stopped,
     Playing,
     Paused,
+    /// A música terminou e a próxima começa sozinha após um silêncio.
+    Waiting,
 }
 
 const STATE_BITS: u32 = 2;
@@ -23,6 +25,13 @@ pub struct EngineClock {
     transport: AtomicU64,
 }
 
+impl TransportState {
+    /// Se há som, ou ele voltará sem comando do operador.
+    pub fn is_running(self) -> bool {
+        matches!(self, Self::Playing | Self::Waiting)
+    }
+}
+
 impl EngineClock {
     pub fn device_frames(&self) -> u64 {
         self.device_frames.load(Ordering::Acquire)
@@ -33,6 +42,7 @@ impl EngineClock {
         let state = match packed & ((1 << STATE_BITS) - 1) {
             1 => TransportState::Playing,
             2 => TransportState::Paused,
+            3 => TransportState::Waiting,
             _ => TransportState::Stopped,
         };
         (state, packed >> STATE_BITS)
@@ -47,6 +57,7 @@ impl EngineClock {
             TransportState::Stopped => 0,
             TransportState::Playing => 1,
             TransportState::Paused => 2,
+            TransportState::Waiting => 3,
         };
         self.transport
             .store((position << STATE_BITS) | state, Ordering::Release);
@@ -67,6 +78,7 @@ mod tests {
         for state in [
             TransportState::Playing,
             TransportState::Paused,
+            TransportState::Waiting,
             TransportState::Stopped,
         ] {
             clock.set_transport(state, position);

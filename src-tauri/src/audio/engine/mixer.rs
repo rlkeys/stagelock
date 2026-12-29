@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
+use super::timeline::{Repeat, Timeline};
 use crate::audio::loader::{Song, Stem};
 
 /// Cerca de +6 dB.
@@ -120,20 +121,50 @@ impl MixControls {
     }
 }
 
+/// Volta ao início de um trecho repetido. Ao fim dele, o som que antecede o início já substituiu o
+/// que tocava: o primeiro ataque do trecho soa inteiro e a duração não muda.
+#[derive(Debug, Clone, Copy)]
+pub struct Crossfade {
+    pub repeat: Repeat,
+    /// Duração, contada até o fim do trecho.
+    pub frames: u32,
+}
+
+impl Crossfade {
+    /// Depende só da posição, e não do tamanho dos blocos.
+    fn sample(&self, channel: &[f32], position: usize) -> f32 {
+        let at = |frame: Option<u64>| {
+            let frame = frame.and_then(|frame| usize::try_from(frame).ok());
+            let sample = frame.and_then(|frame| channel.get(frame));
+            sample.copied().unwrap_or(0.0)
+        };
+        let position = position as u64;
+        let left = self.repeat.end.saturating_sub(position);
+        let weight = (u64::from(self.frames) + 1).saturating_sub(left) as f32 / self.frames as f32;
+        let incoming = at(self.repeat.start.checked_sub(left));
+        at(Some(position)) * (1.0 - weight) + incoming * weight
+    }
+}
+
 /// Música preparada para a callback, com o estado da mixagem. Criar e descartar fora dela.
 pub struct Deck {
     pub song: Arc<Song>,
+    pub timeline: Arc<Timeline>,
+    /// Duração da música.
+    pub frames: u64,
     controls: Arc<MixControls>,
     tracks: Vec<TrackMix>,
     ramp_frames: u32,
 }
 
 impl Deck {
-    pub fn new(song: Arc<Song>, controls: Arc<MixControls>) -> Self {
+    pub fn new(song: Arc<Song>, controls: Arc<MixControls>, timeline: Arc<Timeline>) -> Self {
         let tracks = controls.iter().map(TrackMix::new).collect();
         let ramp_frames = (song.sample_rate * RAMP_MS / 1000).max(1);
         let mut deck = Self {
+            frames: song.frames() as u64,
             song,
+            timeline,
             controls,
             tracks,
             ramp_frames,
@@ -162,10 +193,16 @@ impl Deck {
     }
 
     /// Soma as pistas em `run`, intercalado em `channels` canais, a partir do frame `start` da
-    /// música.
-    pub fn mix(&mut self, start: usize, run: &mut [f32], channels: usize) {
+    /// música. O trecho não pode ultrapassar o fim do crossfade, se houver.
+    pub fn mix(
+        &mut self,
+        start: usize,
+        run: &mut [f32],
+        channels: usize,
+        crossfade: Option<Crossfade>,
+    ) {
         for (track, stem) in self.tracks.iter_mut().zip(&self.song.stems) {
-            track.mix(stem, start, run, channels, self.ramp_frames);
+            track.mix(stem, start, run, channels, crossfade, self.ramp_frames);
         }
     }
 }
@@ -226,6 +263,7 @@ impl TrackMix {
         mut start: usize,
         mut run: &mut [f32],
         channels: usize,
+        crossfade: Option<Crossfade>,
         ramp_frames: u32,
     ) {
         while !run.is_empty() {
@@ -241,7 +279,7 @@ impl TrackMix {
             let Some((segment, tail)) = run.split_at_mut_checked(frames * channels) else {
                 return;
             };
-            self.add(stem, start, segment, channels);
+            self.add(stem, start, segment, channels, crossfade);
             if self.remaining > 0 {
                 self.remaining = self.remaining.saturating_sub(frames as u32);
                 self.gain = self.gain_at(self.remaining);
@@ -261,7 +299,14 @@ impl TrackMix {
     }
 
     /// Soma um trecho que não ultrapassa o fim da rampa.
-    fn add(&self, stem: &Stem, start: usize, segment: &mut [f32], channels: usize) {
+    fn add(
+        &self,
+        stem: &Stem,
+        start: usize,
+        segment: &mut [f32],
+        channels: usize,
+        crossfade: Option<Crossfade>,
+    ) {
         // Uma saída que o dispositivo não tem fica em silêncio: desviar a guia ou o click para
         // outra poderia mandá-los ao público.
         if !self.output.exists_on(channels) || (self.remaining == 0 && self.gain == 0.0) {
@@ -271,12 +316,33 @@ impl TrackMix {
             return;
         };
         let right = stem.channels.get(1).unwrap_or(left);
+        if let Some(crossfade) = crossfade {
+            let samples = (start..).map(|position| {
+                (
+                    crossfade.sample(left, position),
+                    crossfade.sample(right, position),
+                )
+            });
+            self.write(segment, channels, samples);
+            return;
+        }
         // Um stem mais curto que a música já pode ter terminado.
         let left = left.get(start..).unwrap_or_default();
         let right = right.get(start..).unwrap_or_default();
+        let samples = left.iter().copied().zip(right.iter().copied());
+        self.write(segment, channels, samples);
+    }
+
+    /// Soma as amostras (esquerda, direita) nas saídas da pista, com o ganho dela.
+    fn write(
+        &self,
+        segment: &mut [f32],
+        channels: usize,
+        samples: impl Iterator<Item = (f32, f32)>,
+    ) {
         let mut remaining = self.remaining;
-        let frames = segment.chunks_exact_mut(channels).zip(left).zip(right);
-        let frames = frames.map(|((frame, left), right)| {
+        let frames = segment.chunks_exact_mut(channels).zip(samples);
+        let frames = frames.map(|(frame, (left, right))| {
             remaining = remaining.saturating_sub(1);
             let gain = self.gain_at(remaining);
             (frame, left * gain, right * gain)
@@ -332,13 +398,17 @@ mod tests {
             rejected_files: Vec::new(),
         };
         let settings: Vec<_> = tracks.iter().map(|(_, settings)| *settings).collect();
-        Deck::new(Arc::new(song), Arc::new(MixControls::new(&settings)))
+        Deck::new(
+            Arc::new(song),
+            Arc::new(MixControls::new(&settings)),
+            Arc::default(),
+        )
     }
 
     fn render(deck: &mut Deck, frames: usize, channels: usize) -> Vec<f32> {
         let mut out = vec![0.0; frames * channels];
         deck.read_controls();
-        deck.mix(0, &mut out, channels);
+        deck.mix(0, &mut out, channels, None);
         out
     }
 
