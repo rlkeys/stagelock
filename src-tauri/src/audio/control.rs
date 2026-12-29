@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cpal::{ErrorKind, HostId};
+use cpal::ErrorKind;
+#[cfg(windows)]
+use cpal::HostId;
 use serde::Serialize;
 
 use super::EngineInfo;

@@ -1,0 +1,18 @@
+name: Idea
+description: Something StageLock could do or do better
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: You may write in English or Portuguese. Pode escrever em português.
+  - type: textarea
+    id: situation
+    attributes:
+      label: The situation on stage
+      description: What happens at the show and how you deal with it today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea

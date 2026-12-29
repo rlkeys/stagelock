@@ -13,7 +13,7 @@
   - Initialize the Tauri v2 structure with a Rust backend and a React + TypeScript + Tailwind frontend.
   - Set up the base dependencies in `Cargo.toml`: `cpal` (with ASIO), `serde`, `serde_json`, `thiserror`, `tracing` and `hound` (tests only).
   - Expose the `engine_info` command and test that ASIO and WASAPI were compiled in on Windows.
-  - Make sure the checks in `CLAUDE.md`, the development window and the release build run without errors.
+  - Make sure the checks in `CONTRIBUTING.md`, the development window and the release build run without errors.
 
 - [x] **1.2 Device Enumeration and Multichannel Outputs:**
   - Create the permanent `audio-control` thread, owner of all `cpal` access.
@@ -41,7 +41,7 @@
   - Handle device loss and `StreamInvalidated` with controlled recovery. Count xruns.
   - Validate the processing with `assert_no_alloc` in the tests (RTSan does not support Windows).
   - Reproduce [#1432](https://github.com/RustAudio/cpal/issues/1432) (changing the buffer in the ASIO panel with the stream open) and fix it in the `cpal` copy. (Fixed and validated on the DUO-CAPTURE EX. The original failure was not reproduced with the old version, to avoid corrupting memory on purpose.)
-  - Assess removing the `Mutex` from the ASIO callback in `cpal` and `asio-sys`. Offer the fixes upstream. (Assessed: keep the `Mutex`, see `CLAUDE.md`. Fix for #1432 submitted on 2026-12-29: [PR #1489](https://github.com/RustAudio/cpal/pull/1489).)
+  - Assess removing the `Mutex` from the ASIO callback in `cpal` and `asio-sys`. Offer the fixes upstream. (Assessed: keep the `Mutex`, see `docs/architecture.md`. Fix for #1432 submitted on 2026-12-29: [PR #1489](https://github.com/RustAudio/cpal/pull/1489).)
   - **Performance:** measure the time of each callback against the buffer deadline (worst case and average), without allocating or blocking. Goal: worst case below 50% of the deadline with 12 stereo stems and the interface's smallest stable buffer.
   - **Hangs:** a driver that does not respond when opening or closing must not freeze the UI or leave commands waiting forever; reply with an error after a time limit.
   - **Load during the show:** load the next song, with many stems and resampling, while the current one plays, without xruns or running out of memory.

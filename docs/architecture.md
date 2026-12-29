@@ -1,0 +1,58 @@
+# Architecture
+
+How StageLock is built and the decisions that are not obvious from the code. The rules every change must follow are in the [contributing guide](../CONTRIBUTING.md); the roadmap is in [TASKS.md](../TASKS.md).
+
+## Overview
+
+- **`src/`**: the UI, in React. It sends commands and polls the status; it never takes part in producing audio.
+- **`src-tauri/src/lib.rs`**: the commands the UI can call.
+- **`src-tauri/src/message.rs`**: errors and warnings for the operator, as codes the UI translates.
+- **`src-tauri/src/audio/`**:
+  - `control.rs`: the `audio-control` thread, which owns the devices, opens the output and recovers it when it is lost.
+  - `device.rs`, `asio_probe.rs`: listing of the interfaces.
+  - `loader/`: reads, decodes and resamples the stems into memory.
+  - `sequence.rs`: order of the show, settings of each song and preloading.
+  - `click/`: tempo map and click sounds.
+  - `engine/`: transport, clock, mixer, timeline and life tone. `engine/render.rs` is what runs in the audio callback.
+  - `watchdog.rs`: silences the life tone when the engine fails.
+  - `awake.rs`: keeps the screen on while the output is open.
+
+## Sequence and timeline
+- **While a song is playing, jumps, markers and corrections always wait for the bar.** Only Stop and Pause are immediate.
+- A song that is not ready is never skipped, and nothing starts by itself after a stop caused by it.
+- Tracks are bound to outputs by **file name**, never by index: a missing file would send the guide to the audience.
+- The callback advances through the queue by itself. The `Engine` only finds out later (`Control::sync`), so commands about a song carry its `SongId`.
+- The click is a `Deck` track computed only from the song position (`audio/click`), with no state of its own. The map becomes a table of beats outside the callback.
+- BPM is always quarter notes per minute. A tempo change may be on any beat; a time signature change, only at the start of a bar. In gradual changes, the BPM varies equally every second, as in REAPER (`gradual_changes_match_reaper`).
+- With a tempo map, `hold_bars`, `jump_bars` and `go_to_marker` without `at` act at the end of the current bar and land on a downbeat.
+- Lock order: sequence, then engine. Never the reverse.
+
+## Tech stack
+Minimum versions checked on 2026-12-27. `Cargo.lock` and `pnpm-lock.yaml` are always committed.
+
+- **Backend / Core Engine:** Rust 1.101.0 (pinned in `rust-toolchain.toml`), Edition 2024.
+- **App shell:** Tauri 2.13 (do not use 3.0 while it is alpha).
+- **Real-time audio:** `cpal` 0.18.2: ASIO and WASAPI on Windows (features `asio` + `realtime`), CoreAudio on macOS.
+- **Decoding:** `symphonia` 0.6 (WAV/AIFF/FLAC/MP3), always ahead of time and in memory. `hound` only in tests, to generate WAVs.
+- **Resampling:** `rubato` 5, always offline (while loading).
+- **Available RAM:** `sysinfo` 0.40 (only the `system` feature), for the loading memory budget.
+- **Lock-free communication:** `rtrb` 0.4 (SPSC) and `std::sync::atomic`.
+- **Errors and logs:** `thiserror` 2 and `tracing` (never in the audio callback).
+- **Video (Phase 2):** `libmpv` in its own native window, outside the WebView, with hardware decoding (D3D11VA / VideoToolbox). The bindings crate will be chosen in a spike at the start of the phase.
+- **Windows APIs:** `windows-sys` 0.61, to lower the loading priority and keep the screen on.
+- **Real-time tests:** `assert_no_alloc` 1.1 (tests only, without the default feature, which disables it in release). The allocator is in `src/test_alloc.rs`.
+- **Network / Sync (Phase 3):** `rosc` 0.11 (OSC over UDP) and `midir` 0.11 (MIDI I/O).
+- **Frontend / UI:** React 19, TypeScript 7, Vite 8, Tailwind CSS 4 (`@tailwindcss/vite`), Vitest 5, pnpm 12. High-contrast interface for the stage.
+- **JS lint / formatting:** Biome 2 (`typescript-eslint` does not support TypeScript 7 yet).
+
+Only add dependencies when the current task needs them.
+
+## Known limitations of `cpal` 0.18.2 (review on every update)
+- The ASIO backend uses `Mutex` internally. It is the only tolerated exception to rule 2 (see the real-time audio rules in the [contributing guide](../CONTRIBUTING.md)). Assessed in task 1.4c: with the stream open and the fix for #1432, only opening and closing contend for those locks, and rule 7 prevents both during playback. It is not worth vendoring `asio-sys` too; reassess when a `cpal` version ships the new ASIO host (feature `asio-new`, [PR #1331](https://github.com/RustAudio/cpal/pull/1331), already merged into `master`).
+- Looking up an ASIO device by ID loads every driver listed before it. Mitigation: a copy of `cpal` in `src-tauri/vendor/cpal` with a small patch, described in `src-tauri/vendor/README.md`. When updating `cpal`, reapply or remove the patch.
+- `Stream::pause` on ASIO stops filling the driver buffers. Call `play` only once, on opening; pause is an engine state.
+- WASAPI only works in shared mode, limited to the channels of the Windows mixer (usually 2). Multichannel on Windows requires ASIO.
+- [#1393](https://github.com/RustAudio/cpal/issues/1393): ASIO timestamps may run away and overflow after ~10 min. Mitigation: rule 5 and `overflow-checks = false` for `cpal` in dev.
+- [#1302](https://github.com/RustAudio/cpal/issues/1302): enumerating WASAPI in short-lived threads may crash the process. Mitigation: rule 6.
+- [#1432](https://github.com/RustAudio/cpal/issues/1432): changing the buffer in the ASIO panel with the stream open could crash the process. Fixed in the `cpal` copy and submitted upstream ([PR #1489](https://github.com/RustAudio/cpal/pull/1489)): the output is reopened and the song stays paused where it stopped.
+- A disconnected interface may stop calling the callback without reporting an error. Mitigation: `audio-control` considers the output lost if the clock stands still for 1 s.

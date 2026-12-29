@@ -1,0 +1,38 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: You may write in English or Portuguese. Pode escrever em português.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: StageLock version or commit
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system
+      placeholder: Windows 11, macOS 15...
+    validations:
+      required: true
+  - type: input
+    id: interface
+    attributes:
+      label: Audio interface, driver and buffer size
+      placeholder: DUO-CAPTURE EX, ASIO, 240 frames
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Text shown in the terminal, if you ran StageLock from it. Check that it has no private data.
+      render: text

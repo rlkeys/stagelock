@@ -32,7 +32,7 @@ impl Message {
         self
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     pub fn code(&self) -> &'static str {
         self.code
     }

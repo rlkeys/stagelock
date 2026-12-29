@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm test
+      - run: pnpm build
+
+  backend:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: src-tauri
+    steps:
+      - uses: actions/checkout@v7
+
+      # The -I flags are needed until cpal releases RustAudio/cpal#1468.
+      - name: Set up the ASIO SDK
+        if: runner.os == 'Windows'
+        env:
+          SDK_URL: https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.5_2026-12-10.zip
+          SDK_SHA256: ef5c3d2d6ce0ee83adfd90dad9fc1c77a7e0e82e46218312ff610919503d8da6
+        run: |
+          temp=$(cygpath -m "$RUNNER_TEMP")
+          curl --fail --location --retry 3 --output "$temp/asio.zip" "$SDK_URL"
+          echo "$SDK_SHA256 *$temp/asio.zip" | sha256sum --check
+          7z x "$temp/asio.zip" -o"$temp" > /dev/null
+          {
+            echo "CPAL_ASIO_DIR=$temp/ASIOSDK"
+            echo "CXXFLAGS_x86_64_pc_windows_msvc=-I$temp/ASIOSDK"
+            echo "BINDGEN_EXTRA_CLANG_ARGS_x86_64_pc_windows_msvc=-I$temp/ASIOSDK"
+            echo "LIBCLANG_PATH=C:/Program Files/LLVM/bin"
+          } >> "$GITHUB_ENV"
+
+      - name: Install the Rust version in rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # Tauri embeds this folder when compiling; the frontend job checks its real contents.
+      - run: mkdir -p ../dist
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked

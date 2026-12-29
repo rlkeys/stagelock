@@ -4,7 +4,20 @@
 
 Show control e playback multicanal para palco, gratuito e de código aberto, para Windows e macOS.
 
-> Em desenvolvimento inicial. O andamento está em [TASKS.md](TASKS.md).
+O StageLock toca o VS, a guia e o click de um show ao vivo, cada um em sua saída da interface de áudio, e é projetado para que nada na tela possa interromper o som.
+
+> **Em desenvolvimento inicial: ainda não está pronto para shows.** O motor de áudio funciona, mas a tela por enquanto só lista as interfaces de áudio. O macOS ainda não foi testado. O andamento está em [TASKS.md](TASKS.md) (em inglês).
+
+## O que o motor já faz
+
+- **Playback multipista** de stems em WAV, AIFF, FLAC e MP3, decodificados na memória antes de tocar, com volume, mute, solo e saída por pista. ASIO e WASAPI no Windows, CoreAudio no macOS.
+- **Sequência contínua:** cada música para no fim, emenda na próxima no frame exato ou espera um tempo. As próximas músicas são carregadas em segundo plano.
+- **Click sintetizado** a partir de um mapa de andamento, com mudanças de compasso e de andamento, inclusive graduais, ou com os seus próprios sons.
+- **Resgate ao Vivo (Live Rescue):** quando o palco e as pistas se desencontram, segure os compassos atuais, volte ou avance, sempre no fim do compasso e sem perder o tempo.
+- **Tom de Vida:** um tom de 1 kHz em uma saída exclusiva, que silencia se o motor falhar, para chaveadores automáticos passarem ao computador reserva.
+- **Recuperação** quando a interface é desconectada: a música fica pausada onde parou.
+
+**Planejado:** a tela de palco com setlists, vídeo em uma segunda tela travado ao relógio do áudio e sincronia entre um computador principal e um reserva.
 
 ## Desenvolvimento no Windows
 
@@ -34,6 +47,12 @@ pnpm install
 pnpm tauri dev
 ```
 
+## Contribuir
+
+Relatos de problemas, ideias e código são bem-vindos, em português ou inglês. Comece pelo [guia de contribuição](CONTRIBUTING.md); o projeto do motor está explicado em [docs/architecture.md](docs/architecture.md) (ambos em inglês). Para relatar uma falha de segurança, veja a [política de segurança](SECURITY.md).
+
 ## Licença
 
-[GPL-3.0](LICENSE). ASIO é marca da Steinberg Media Technologies GmbH.
+[GPL-3.0](LICENSE). Você pode usar, estudar, modificar e compartilhar o StageLock, inclusive em shows pagos; se distribuir uma versão modificada, ela precisa continuar sob a mesma licença. A licença cobre o código, não o nome e o logotipo StageLock: dê outro nome a versões modificadas.
+
+ASIO é marca da Steinberg Media Technologies GmbH.
