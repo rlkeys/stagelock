@@ -15,7 +15,9 @@ test("calls the engine_info backend command", async () => {
 test("calls the list_audio_devices backend command", async () => {
   const list: DeviceList = {
     devices: [],
-    issues: [{ host: "ASIO", device: "Interface X", message: "failed" }],
+    issues: [
+      { host: "ASIO", device: "Interface X", message: { code: "x", params: {}, text: "failed" } },
+    ],
   };
   vi.mocked(invoke).mockResolvedValue(list);
 

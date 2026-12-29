@@ -4,6 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::message::{Explain, Message};
+
 const BPM: std::ops::RangeInclusive<f64> = 20.0..=400.0;
 const MAX_BEATS: u32 = 32;
 const UNITS: [u32; 5] = [1, 2, 4, 8, 16];
@@ -56,6 +58,23 @@ pub enum TempoError {
     OpenRamp,
     #[error("the first beat is outside the song")]
     OutOfSong,
+}
+
+impl Explain for TempoError {
+    fn explain(&self) -> Message {
+        match self {
+            Self::Start => Message::new("tempo.start", self),
+            Self::Order => Message::new("tempo.order", self),
+            Self::Bpm => Message::new("tempo.bpm", self)
+                .with("min", BPM.start())
+                .with("max", BPM.end()),
+            Self::Signature => Message::new("tempo.signature", self),
+            Self::SignatureInsideBar => Message::new("tempo.signatureInsideBar", self),
+            Self::NoBeat => Message::new("tempo.noBeat", self),
+            Self::OpenRamp => Message::new("tempo.openRamp", self),
+            Self::OutOfSong => Message::new("tempo.outOfSong", self),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

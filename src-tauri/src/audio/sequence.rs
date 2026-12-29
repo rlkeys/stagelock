@@ -19,6 +19,7 @@ use super::engine::timeline::{Action, AtEnd, convert_frame};
 use super::engine::{ClickSetup, Engine, EngineError, SongSetup};
 use super::loader::priority::LowPriority;
 use super::loader::{LoadError, RejectedFile, Song, SongSummary, load_folder, memory};
+use crate::message::{Explain, Message};
 
 /// How often the thread follows the engine when there is nothing to load.
 const TICK: Duration = Duration::from_millis(100);
@@ -87,9 +88,24 @@ pub enum SequenceError {
     NeedsMoment,
     /// Reason given by the engine or by the tempo map.
     #[error("{0}")]
-    Refused(String),
+    Refused(Message),
     #[error(transparent)]
     Engine(#[from] EngineError),
+}
+
+impl Explain for SequenceError {
+    fn explain(&self) -> Message {
+        match self {
+            Self::NoEntry => Message::new("sequence.noEntry", self),
+            Self::InUse => Message::new("sequence.inUse", self),
+            Self::NotReady => Message::new("sequence.notReady", self),
+            Self::NoMarker => Message::new("sequence.noMarker", self),
+            Self::Playing => Message::new("sequence.playing", self),
+            Self::NeedsMoment => Message::new("sequence.needsMoment", self),
+            Self::Refused(reason) => reason.clone(),
+            Self::Engine(error) => error.explain(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -97,7 +113,7 @@ pub enum SequenceError {
 pub enum EntryState {
     /// Waiting to load. There is a reason if memory is short.
     Waiting {
-        reason: Option<String>,
+        reason: Option<Message>,
     },
     /// From 0 to 1.
     Loading {
@@ -109,7 +125,7 @@ pub enum EntryState {
         tracks: Vec<String>,
     },
     Failed {
-        reason: String,
+        reason: Message,
     },
 }
 
@@ -144,8 +160,8 @@ pub struct SequenceStatus {
 enum Problem {
     NeedsRouting(Vec<String>),
     /// Settings refused by the engine. Cleared when reconfiguring or changing outputs.
-    Settings(String),
-    Load(String),
+    Settings(Message),
+    Load(Message),
 }
 
 struct Entry {
@@ -171,7 +187,7 @@ struct Loading {
 /// Memory cannot hold this song right now.
 struct Full {
     folder: PathBuf,
-    reason: String,
+    reason: Message,
     since: Instant,
 }
 
@@ -461,11 +477,14 @@ impl Entry {
         let click = match (&self.settings.click, sounds) {
             (Some(_), None) => {
                 let reason = "the click sounds have not loaded yet; try again";
-                return Err(Problem::Settings(reason.into()));
+                return Err(Problem::Settings(Message::new(
+                    "sequence.soundsLoading",
+                    reason,
+                )));
             }
             (Some(click), Some(sounds)) => Some(ClickSetup {
                 grid: BeatGrid::new(&click.map, from, frames, to)
-                    .map_err(|error| Problem::Settings(error.to_string()))?,
+                    .map_err(|error| Problem::Settings(error.into()))?,
                 sounds: Arc::clone(sounds),
                 settings: click.settings,
             }),
@@ -480,7 +499,7 @@ impl Entry {
                 click,
                 self.id.0,
             )
-            .map_err(|error| Problem::Settings(error.to_string()))
+            .map_err(|error| Problem::Settings(error.into()))
     }
 }
 
@@ -1037,7 +1056,7 @@ impl Preloader {
                         tracing::info!(?folder, %error, "not enough memory to preload");
                         state.full.push(Full {
                             folder,
-                            reason: error.to_string(),
+                            reason: error.explain(),
                             since: Instant::now(),
                         });
                     }
@@ -1047,7 +1066,7 @@ impl Preloader {
                 tracing::warn!(?folder, %error, "song not loaded");
                 for entry in &mut state.entries {
                     if entry.folder == folder {
-                        entry.problem = Some(Problem::Load(error.to_string()));
+                        entry.problem = Some(Problem::Load(error.explain()));
                     }
                 }
             }

@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 
 use super::health::{CallbackTimer, OutputStats};
 use super::render::Renderer;
+use crate::audio::device::DriverError;
+use crate::message::{Explain, Message};
 
 /// Frames processed at a time. Larger callbacks are split; their size may vary.
 const BLOCK_FRAMES: usize = 512;
@@ -52,9 +54,27 @@ pub enum OutputError {
     #[error("could not open the audio output: {0}")]
     Device(#[from] cpal::Error),
     #[error("the audio interface is not ready: {0}")]
-    Driver(String),
+    Driver(#[from] DriverError),
     #[error("internal failure while opening the audio output")]
     Panicked,
+}
+
+impl Explain for OutputError {
+    fn explain(&self) -> Message {
+        match self {
+            Self::NotFound => Message::new("output.notFound", self),
+            Self::Format(format) => {
+                Message::new("output.format", self).with("format", format.to_string())
+            }
+            Self::Device(error) => {
+                Message::new("output.device", self).with("detail", error.to_string())
+            }
+            Self::Driver(error) => {
+                Message::new("output.driver", self).with("reason", error.explain())
+            }
+            Self::Panicked => Message::new("output.panicked", self),
+        }
+    }
 }
 
 /// Open output. Dropping this value closes the device.

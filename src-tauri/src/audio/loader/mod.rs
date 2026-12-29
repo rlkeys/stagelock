@@ -15,6 +15,8 @@ use std::time::Instant;
 use serde::Serialize;
 use symphonia::core::errors::Error as SymphoniaError;
 
+use crate::message::{Explain, Message};
+
 use super::device::SHOW_SAMPLE_RATES;
 use decode::StemInfo;
 
@@ -143,12 +145,38 @@ pub enum StemError {
     Truncated,
     #[error("corrupted: {0}")]
     Corrupted(String),
+    #[error("the format changes midway")]
+    FormatChanged,
+    #[error("the audio does not match the file's checksum; export or copy the file again")]
+    Checksum,
     #[error("not enough memory")]
     OutOfMemory,
     #[error("internal failure: {0}")]
     Internal(String),
     #[error("loading cancelled")]
     Cancelled,
+}
+
+impl Explain for StemError {
+    fn explain(&self) -> Message {
+        match self {
+            Self::Read(error) => Message::new("stem.read", self).with("detail", error.to_string()),
+            Self::NotAudio => Message::new("stem.notAudio", self),
+            Self::Unsupported(format) => {
+                Message::new("stem.unsupported", self).with("format", format)
+            }
+            Self::Channels(count) => Message::new("stem.channels", self).with("count", count),
+            Self::Empty => Message::new("stem.empty", self),
+            Self::TooLong => Message::new("stem.tooLong", self).with("max", MAX_SOUND_SECONDS),
+            Self::Truncated => Message::new("stem.truncated", self),
+            Self::Corrupted(detail) => Message::new("stem.corrupted", self).with("detail", detail),
+            Self::FormatChanged => Message::new("stem.formatChanged", self),
+            Self::Checksum => Message::new("stem.checksum", self),
+            Self::OutOfMemory => Message::new("stem.outOfMemory", self),
+            Self::Internal(detail) => Message::new("stem.internal", self).with("detail", detail),
+            Self::Cancelled => Message::new("load.cancelled", self),
+        }
+    }
 }
 
 impl From<SymphoniaError> for StemError {
@@ -170,13 +198,13 @@ impl From<SymphoniaError> for StemError {
 #[serde(rename_all = "camelCase")]
 pub struct RejectedFile {
     pub name: String,
-    pub reason: String,
+    pub reason: Message,
 }
 
 impl RejectedFile {
     fn new(name: String, error: &StemError) -> Self {
-        let reason = error.to_string();
-        tracing::warn!(name, reason, "audio file rejected");
+        let reason = error.explain();
+        tracing::warn!(name, %reason, "audio file rejected");
         Self { name, reason }
     }
 }
@@ -205,6 +233,29 @@ pub enum LoadError {
     MemoryQuery(String),
     #[error("loading cancelled")]
     Cancelled,
+}
+
+impl Explain for LoadError {
+    fn explain(&self) -> Message {
+        match self {
+            Self::SampleRate(rate) => Message::new("load.sampleRate", self).with("rate", rate),
+            Self::Folder(error) => {
+                Message::new("load.folder", self).with("detail", error.to_string())
+            }
+            Self::NoStems => Message::new("load.noStems", self),
+            Self::AllRejected(files) => Message::new("load.allRejected", self).with("files", files),
+            Self::OutOfMemory => Message::new("load.outOfMemory", self),
+            Self::NotEnoughMemory { required, usable } => {
+                Message::new("load.notEnoughMemory", self)
+                    .with("required", required.div_ceil(1_000_000))
+                    .with("usable", usable / 1_000_000)
+            }
+            Self::MemoryQuery(detail) => {
+                Message::new("load.memoryQuery", self).with("detail", detail)
+            }
+            Self::Cancelled => Message::new("load.cancelled", self),
+        }
+    }
 }
 
 /// Loads the stems in the folder. Those that cannot be read are left out and reported in the song;
@@ -664,8 +715,14 @@ mod tests {
             .map(|file| file.name.as_str())
             .collect();
         assert_eq!(rejected, ["2 Guide.M4A", "3 Bass.wav", "10 Choir.wav"]);
-        assert_eq!(summary.rejected_files[0].reason, "unsupported format: m4a");
-        assert!(summary.rejected_files[2].reason.contains("incomplete"));
+        assert_eq!(
+            summary.rejected_files[0].reason,
+            StemError::Unsupported("m4a".into()).into()
+        );
+        assert_eq!(
+            summary.rejected_files[2].reason,
+            StemError::Truncated.into()
+        );
         assert_eq!(last, 1.0);
     }
 
@@ -780,7 +837,7 @@ mod tests {
             }],
             rejected_files: vec![RejectedFile {
                 name: "b.ogg".into(),
-                reason: "reason".into(),
+                reason: Message::new("test.reason", "reason"),
             }],
         };
         let progress = LoadProgress {
@@ -794,7 +851,9 @@ mod tests {
                 "sampleRate": 48_000,
                 "frames": 3,
                 "stems": [{ "name": "a.mp3", "channels": 2, "frames": 3, "unknownDelay": true }],
-                "rejectedFiles": [{ "name": "b.ogg", "reason": "reason" }]
+                "rejectedFiles": [{ "name": "b.ogg", "reason": {
+                    "code": "test.reason", "params": {}, "text": "reason"
+                } }]
             })
         );
         assert_eq!(

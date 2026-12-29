@@ -29,6 +29,8 @@ pub use render::Renderer;
 use render::{Command, Retired, Upcoming};
 use timeline::{Action, AtEnd, Repeat, Timeline, TimelineError};
 
+use crate::message::{Explain, Message};
+
 const COMMAND_QUEUE: usize = 64;
 const RETIRED_QUEUE: usize = 8;
 /// Minimum notice for a jump, so the order reaches the callback in time.
@@ -78,6 +80,44 @@ pub enum EngineError {
     Timeline(#[from] TimelineError),
     #[error("stop playback before changing or closing the audio output")]
     Playing,
+}
+
+impl Explain for EngineError {
+    fn explain(&self) -> Message {
+        match self {
+            Self::NoOutput => Message::new("engine.noOutput", self),
+            Self::NoSong => Message::new("engine.noSong", self),
+            Self::SampleRate { song, output } => Message::new("engine.sampleRate", self)
+                .with("song", song)
+                .with("output", output),
+            Self::TrackCount { expected, given } => Message::new("engine.trackCount", self)
+                .with("expected", expected)
+                .with("given", given),
+            Self::NoTrack(index) => Message::new("engine.noTrack", self).with("track", index + 1),
+            Self::Gain(index) => Message::new("engine.gain", self).with("track", index + 1),
+            Self::Route(index) => Message::new("engine.route", self).with("track", index + 1),
+            Self::NoClick => Message::new("engine.noClick", self),
+            Self::NoTempoMap => Message::new("engine.noTempoMap", self),
+            Self::ClickGain => Message::new("engine.clickGain", self),
+            Self::ClickRoute => Message::new("engine.clickRoute", self),
+            Self::ReservedOutput(output) => {
+                Message::new("engine.reservedOutput", self).with("output", output + 1)
+            }
+            Self::OutputInUse(output) => {
+                Message::new("engine.outputInUse", self).with("output", output + 1)
+            }
+            Self::ToneRoute => Message::new("engine.toneRoute", self),
+            Self::ToneLevel => Message::new("engine.toneLevel", self)
+                .with("min", LEVEL_DB.start())
+                .with("max", LEVEL_DB.end()),
+            Self::NotResponding => Message::new("engine.notResponding", self),
+            Self::SongChanged => Message::new("engine.songChanged", self),
+            Self::OutOfSong => Message::new("engine.outOfSong", self),
+            Self::TooLate => Message::new("engine.tooLate", self),
+            Self::Timeline(error) => error.explain(),
+            Self::Playing => Message::new("engine.playing", self),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

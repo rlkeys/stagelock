@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { Message } from "./i18n/translate.ts";
 
 /** Mirrors `EngineInfo` in `src-tauri/src/audio/mod.rs`. */
 export interface EngineInfo {
@@ -27,7 +28,7 @@ export interface OutputDevice {
 export interface DeviceIssue {
   host: string;
   device: string | null;
-  message: string;
+  message: Message;
 }
 
 export interface DeviceList {

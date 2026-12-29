@@ -16,7 +16,8 @@ use cpal::{DeviceId, HostId};
 use serde::{Deserialize, Serialize};
 
 use super::device::{
-    BufferSizeRange, DeviceIssue, DeviceList, OutputDevice, SHOW_SAMPLE_RATES, known_rate,
+    BufferSizeRange, DeviceIssue, DeviceList, DriverError, OutputDevice, SHOW_SAMPLE_RATES,
+    known_rate,
 };
 
 const PROBE_ARG: &str = "--asio-probe";
@@ -38,7 +39,7 @@ struct DriverReport {
     buffer_step: Option<u32>,
 }
 
-type Reply = Result<DriverReport, String>;
+type Reply = Result<DriverReport, DriverError>;
 
 /// Lists all installed ASIO drivers, querying one at a time.
 pub fn list_drivers() -> DeviceList {
@@ -49,9 +50,9 @@ pub fn list_drivers() -> DeviceList {
 
 /// Checks that the driver loads and responds before opening it in the app, where a failure would be
 /// final.
-pub fn check_driver(name: &str) -> Result<(), String> {
+pub fn check_driver(name: &str) -> Result<(), DriverError> {
     match probe_driver(name)? {
-        report if report.output_channels == 0 => Err("the driver has no audio outputs".into()),
+        report if report.output_channels == 0 => Err(DriverError::NoOutputs),
         _ => Ok(()),
     }
 }
@@ -70,7 +71,7 @@ fn app_executable() -> std::io::Result<std::path::PathBuf> {
 }
 
 fn probe_driver(name: &str) -> Reply {
-    let exe = app_executable().map_err(|error| format!("app executable not found: {error}"))?;
+    let exe = app_executable().map_err(|error| DriverError::Spawn(error.to_string()))?;
     let mut command = Command::new(exe);
     command.arg(PROBE_ARG).arg(name);
     query(command, REPLY_TIMEOUT)
@@ -96,10 +97,10 @@ fn collect(names: Vec<String>, query: impl Fn(&str) -> Reply) -> DeviceList {
                     step: report.buffer_step,
                 }),
             }),
-            Err(message) => list.issues.push(DeviceIssue {
+            Err(error) => list.issues.push(DeviceIssue {
                 host,
                 device: Some(name),
-                message,
+                message: error.into(),
             }),
         }
     }
@@ -113,7 +114,7 @@ fn query(mut command: Command, timeout: Duration) -> Reply {
         .stderr(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
-        .map_err(|error| format!("could not start the query: {error}"))?;
+        .map_err(|error| DriverError::Spawn(error.to_string()))?;
 
     let (sender, receiver) = mpsc::channel();
     if let Some(stdout) = child.stdout.take() {
@@ -130,14 +131,10 @@ fn query(mut command: Command, timeout: Duration) -> Reply {
     let exit = wait_or_kill(&mut child, EXIT_TIMEOUT, reply.is_ok());
     match reply {
         Ok(reply) => reply,
-        Err(RecvTimeoutError::Timeout) => Err(format!(
-            "the driver did not respond within {} s",
-            timeout.as_secs_f32()
+        Err(RecvTimeoutError::Timeout) => Err(DriverError::Timeout(timeout.as_secs())),
+        Err(RecvTimeoutError::Disconnected) => Err(DriverError::Crashed(
+            exit.map_or_else(|| "no exit code".into(), |status| status.to_string()),
         )),
-        Err(RecvTimeoutError::Disconnected) => Err(match exit {
-            Some(status) => format!("the driver failed during the query ({status})"),
-            None => "the driver failed during the query".into(),
-        }),
     }
 }
 
@@ -173,7 +170,7 @@ fn find_reply(stdout: impl Read) -> Option<Reply> {
         if let Some((_, json)) = text.split_once(REPLY_MARKER) {
             return Some(
                 serde_json::from_str(json)
-                    .unwrap_or_else(|error| Err(format!("invalid reply: {error}"))),
+                    .unwrap_or_else(|error| Err(DriverError::Reply(error.to_string()))),
             );
         }
         line.clear();
@@ -194,7 +191,7 @@ pub fn run_if_requested() -> bool {
     let asio = asio_sys::Asio::new();
     let loaded = asio
         .load_driver(&name)
-        .map_err(|error| format!("the driver could not be loaded: {error}"));
+        .map_err(|error| DriverError::Load(error.to_string()));
     // Replies before unloading the driver, which may also fail at that point.
     send_reply(&loaded.as_ref().map_err(Clone::clone).and_then(inspect));
     true
@@ -211,16 +208,16 @@ fn send_reply(reply: &Reply) {
 fn inspect(driver: &asio_sys::Driver) -> Reply {
     let channels = driver
         .channels()
-        .map_err(|error| format!("channels unavailable: {error}"))?;
+        .map_err(|error| DriverError::Reply(format!("channels: {error}")))?;
     let buffer = driver
         .buffersize_range()
-        .map_err(|error| format!("buffer sizes unavailable: {error}"))?;
+        .map_err(|error| DriverError::Reply(format!("buffer sizes: {error}")))?;
     if channels.outs > 0 {
         let format = driver
             .output_data_type()
-            .map_err(|error| format!("sample format unavailable: {error}"))?;
+            .map_err(|error| DriverError::Reply(format!("sample format: {error}")))?;
         if !is_playable(&format) {
-            return Err(format!("unsupported sample format: {format:?}"));
+            return Err(DriverError::Format(format!("{format:?}")));
         }
     }
     let (preferred, step) = match buffer.preferred {
@@ -228,12 +225,12 @@ fn inspect(driver: &asio_sys::Driver) -> Reply {
         BufferPreference::Stepped { preferred, step } => (preferred, Some(step)),
     };
     let frames = |size: i32| {
-        u32::try_from(size).map_err(|_| format!("the driver reported an invalid buffer: {size}"))
+        u32::try_from(size).map_err(|_| DriverError::Reply(format!("buffer of {size}")))
     };
 
     Ok(DriverReport {
         output_channels: u16::try_from(channels.outs)
-            .map_err(|_| format!("invalid number of outputs: {}", channels.outs))?,
+            .map_err(|_| DriverError::Reply(format!("{} outputs", channels.outs)))?,
         sample_rates: SHOW_SAMPLE_RATES
             .into_iter()
             .filter(|&rate| driver.can_sample_rate(rate.into()).unwrap_or(false))
@@ -298,7 +295,7 @@ mod tests {
             }
             "crash" => std::process::abort(),
             "invalid json" => println!("{REPLY_MARKER}{{"),
-            other => send_reply(&Err(format!("error from {other}"))),
+            other => send_reply(&Err(DriverError::Load(other.into()))),
         }
     }
 
@@ -325,7 +322,7 @@ mod tests {
 
         let error = fake_driver("hang", Duration::from_millis(500)).expect_err("must time out");
 
-        assert!(error.contains("did not respond"), "{error}");
+        assert_eq!(error, DriverError::Timeout(0));
         assert!(start.elapsed() < Duration::from_secs(20));
     }
 
@@ -347,9 +344,8 @@ mod tests {
             failed,
             [Some("crash"), Some("invalid json"), Some("refuse")]
         );
-        assert!(list.issues[0].message.contains("failed"), "{list:?}");
-        assert!(list.issues[1].message.contains("invalid"), "{list:?}");
-        assert_eq!(list.issues[2].message, "error from refuse");
+        let codes: Vec<_> = list.issues.iter().map(|i| i.message.code()).collect();
+        assert_eq!(codes, ["driver.crashed", "driver.reply", "driver.load"]);
         assert_eq!(list.devices.len(), 1);
         assert_eq!(list.devices[0].id, "asio:ok");
         assert_eq!(list.devices[0].max_output_channels, 4);

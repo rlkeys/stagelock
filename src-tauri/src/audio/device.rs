@@ -6,7 +6,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use cpal::traits::{DeviceTrait, HostTrait};
 use cpal::{DeviceDirection, HostId, SupportedBufferSize, SupportedStreamConfigRange};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+use crate::message::{Explain, Message};
 
 /// Rates offered for shows; the others that drivers advertise are of no use to the engine.
 pub const SHOW_SAMPLE_RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
@@ -43,7 +45,40 @@ pub struct OutputDevice {
 pub struct DeviceIssue {
     pub host: &'static str,
     pub device: Option<String>,
-    pub message: String,
+    pub message: Message,
+}
+
+/// Why an ASIO driver cannot be used. Also sent by the helper process that queries it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+pub enum DriverError {
+    #[error("could not start the query: {0}")]
+    Spawn(String),
+    #[error("the driver did not respond within {0} s")]
+    Timeout(u64),
+    #[error("the driver failed during the query ({0})")]
+    Crashed(String),
+    #[error("the driver could not be loaded: {0}")]
+    Load(String),
+    #[error("the driver gave an invalid reply: {0}")]
+    Reply(String),
+    #[error("unsupported sample format: {0}")]
+    Format(String),
+    #[error("the driver has no audio outputs")]
+    NoOutputs,
+}
+
+impl Explain for DriverError {
+    fn explain(&self) -> Message {
+        match self {
+            Self::Spawn(detail) => Message::new("driver.spawn", self).with("detail", detail),
+            Self::Timeout(seconds) => Message::new("driver.timeout", self).with("seconds", seconds),
+            Self::Crashed(detail) => Message::new("driver.crashed", self).with("detail", detail),
+            Self::Load(detail) => Message::new("driver.load", self).with("detail", detail),
+            Self::Reply(detail) => Message::new("driver.reply", self).with("detail", detail),
+            Self::Format(format) => Message::new("driver.format", self).with("format", format),
+            Self::NoOutputs => Message::new("driver.noOutputs", self),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -68,12 +103,22 @@ pub fn list_host(host_id: HostId) -> DeviceList {
 
     match devices {
         Ok(Ok(devices)) => scan(host, devices, |device| probe(host, device)),
-        Ok(Err(error)) => backend_failure(host, error.to_string()),
-        Err(_) => backend_failure(host, "internal failure while listing the devices".into()),
+        Ok(Err(error)) => backend_failure(host, system_error(&error)),
+        Err(_) => backend_failure(
+            host,
+            Message::new(
+                "devices.listFailed",
+                "internal failure while listing the devices",
+            ),
+        ),
     }
 }
 
-fn backend_failure(host: &'static str, message: String) -> DeviceList {
+fn system_error(error: &cpal::Error) -> Message {
+    Message::new("devices.system", error).with("detail", error.to_string())
+}
+
+fn backend_failure(host: &'static str, message: Message) -> DeviceList {
     DeviceList {
         devices: Vec::new(),
         issues: vec![DeviceIssue {
@@ -99,7 +144,10 @@ fn scan<D>(
             Err(_) => {
                 list.append(backend_failure(
                     host,
-                    "the listing was interrupted; refresh to try again".into(),
+                    Message::new(
+                        "devices.interrupted",
+                        "the listing was interrupted; refresh to try again",
+                    ),
                 ));
                 return list;
             }
@@ -111,7 +159,10 @@ fn scan<D>(
             Err(_) => list.issues.push(DeviceIssue {
                 host,
                 device: None,
-                message: "internal failure while querying a device".into(),
+                message: Message::new(
+                    "devices.queryFailed",
+                    "internal failure while querying a device",
+                ),
             }),
         }
     }
@@ -122,7 +173,7 @@ fn probe(host: &'static str, device: &cpal::Device) -> Result<Option<OutputDevic
     let issue = |name: Option<&str>, error: cpal::Error| DeviceIssue {
         host,
         device: name.map(str::to_owned),
-        message: error.to_string(),
+        message: system_error(&error),
     };
 
     let description = device.description().map_err(|error| issue(None, error))?;
@@ -254,7 +305,7 @@ mod tests {
                 "error" => Err(DeviceIssue {
                     host: "Test",
                     device: Some("error".into()),
-                    message: "busy".into(),
+                    message: Message::new("test.busy", "busy"),
                 }),
                 "panic" => panic!("device removed"),
                 "input" => Ok(None),
@@ -295,7 +346,7 @@ mod tests {
             issues: vec![DeviceIssue {
                 host: "ASIO",
                 device: None,
-                message: "failed".into(),
+                message: Message::new("test.failed", "failed"),
             }],
         };
 
@@ -311,7 +362,9 @@ mod tests {
                     "defaultSampleRate": null,
                     "bufferSize": { "min": 64, "max": 1024, "preferred": 256, "step": null }
                 }],
-                "issues": [{ "host": "ASIO", "device": null, "message": "failed" }]
+                "issues": [{ "host": "ASIO", "device": null, "message": {
+                    "code": "test.failed", "params": {}, "text": "failed"
+                } }]
             })
         );
     }

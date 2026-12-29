@@ -171,7 +171,7 @@ pub fn decode(
         }
         let buffer = decoder.decode(&packet)?;
         if buffer.num_planes() != info.channels || buffer.spec().rate() != info.sample_rate {
-            return Err(StemError::Corrupted("the format changes midway".into()));
+            return Err(StemError::FormatChanged);
         }
         buffer.copy_to_vecs_planar(&mut block);
         let length = buffer.frames();
@@ -198,9 +198,7 @@ pub fn decode(
         return Err(StemError::Truncated);
     }
     if decoder.finalize().verify_ok == Some(false) {
-        return Err(StemError::Corrupted(
-            "the audio does not match the file's checksum (MD5)".into(),
-        ));
+        return Err(StemError::Checksum);
     }
     if invalid_samples > 0 {
         tracing::warn!(

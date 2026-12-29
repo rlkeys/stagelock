@@ -1,0 +1,123 @@
+import type { en } from "./en.ts";
+
+/** Textos das telas. */
+export const pt: Record<keyof typeof en, string> = {
+  "engine.connecting": "Conectando ao motor de áudio…",
+  "engine.failed": "O motor de áudio não respondeu: {error}",
+  "engine.ready": "Motor de áudio pronto",
+  "engine.backends": "Backends: {names}",
+  "engine.version": "Versão {version}",
+  language: "Idioma",
+  "devices.title": "Interfaces de áudio",
+  "devices.refresh": "Atualizar",
+  "devices.searching": "Procurando…",
+  "devices.failed": "Não foi possível listar as interfaces: {error}",
+  "devices.none": "Nenhuma saída de áudio encontrada.",
+  "devices.outputs": "Saídas: {count}",
+  "devices.rates": "Taxas: {rates}",
+  "devices.buffer": "Buffer: {size}",
+  "devices.unknown": "não informado",
+  "devices.frames": "{range} frames",
+  "devices.framesPreferred": "{range} frames (preferido {preferred})",
+  "devices.range": "{min} a {max}",
+};
+
+/** Mensagens do motor, pelo código de `Message::new` no backend. */
+export const ptMessages: Record<string, string> = {
+  "app.internal": "falha interna: {detail}",
+
+  "control.stopped": "o controle de áudio foi encerrado; reinicie o StageLock",
+  "control.notResponding":
+    "o driver de áudio não está respondendo; se continuar assim, reinicie o StageLock",
+
+  "devices.asioInUse": "feche a saída ASIO para listar os drivers",
+  "devices.interrupted": "a listagem foi interrompida; atualize para tentar de novo",
+  "devices.listFailed": "falha interna ao listar os dispositivos",
+  "devices.queryFailed": "falha interna ao consultar um dispositivo",
+  "devices.system": "o sistema informou um erro: {detail}",
+
+  "driver.crashed": "o driver falhou durante a consulta ({detail})",
+  "driver.format": "formato de amostra não suportado: {format}",
+  "driver.load": "o driver não pôde ser carregado: {detail}",
+  "driver.noOutputs": "o driver não tem saídas de áudio",
+  "driver.reply": "o driver deu uma resposta inválida: {detail}",
+  "driver.spawn": "não foi possível iniciar a consulta: {detail}",
+  "driver.timeout": "o driver não respondeu em {seconds} s",
+
+  "engine.clickGain": "volume inválido no click",
+  "engine.clickRoute": "a saída escolhida para o click não existe nesta interface",
+  "engine.gain": "volume inválido na pista {track}",
+  "engine.noClick": "a música não tem click",
+  "engine.noOutput": "nenhuma saída de áudio está aberta",
+  "engine.noSong": "nenhuma música está pronta para tocar",
+  "engine.noTempoMap": "a música não tem mapa de andamento",
+  "engine.noTrack": "a pista {track} não existe",
+  "engine.notResponding": "a saída de áudio não está respondendo",
+  "engine.outOfSong": "o destino está fora da música",
+  "engine.outputInUse": "a saída {output} já está em uso; o Tom de Vida precisa de uma só para ele",
+  "engine.playing": "pare a reprodução antes de trocar ou fechar a saída de áudio",
+  "engine.reservedOutput": "a saída {output} é exclusiva do Tom de Vida",
+  "engine.route": "a saída escolhida para a pista {track} não existe nesta interface",
+  "engine.sampleRate":
+    "a música foi carregada em {song} Hz, mas a saída está em {output} Hz; carregue-a novamente",
+  "engine.songChanged": "a música já mudou",
+  "engine.toneLevel": "o nível do Tom de Vida precisa estar entre {min} e {max} dBFS",
+  "engine.toneRoute": "a saída escolhida para o Tom de Vida não existe nesta interface",
+  "engine.tooLate": "o ponto do salto já passou ou está perto demais",
+  "engine.trackCount": "a música tem {expected} pistas, mas foram informados ajustes para {given}",
+
+  "load.allRejected": "nenhum arquivo pôde ser carregado:\n{files}",
+  "load.cancelled": "carregamento cancelado",
+  "load.folder": "não foi possível abrir a pasta: {detail}",
+  "load.memoryQuery": "não foi possível consultar a memória disponível: {detail}",
+  "load.noStems": "a pasta não contém arquivos WAV, AIFF, FLAC ou MP3",
+  "load.notEnoughMemory":
+    "a música precisa de {required} MB de memória, mas só {usable} MB podem ser usados",
+  "load.outOfMemory": "a memória acabou durante o carregamento",
+  "load.sampleRate": "taxa de amostragem não suportada: {rate} Hz",
+
+  "output.device": "não foi possível abrir a saída de áudio: {detail}",
+  "output.driver": "a interface de áudio não está pronta: {reason}",
+  "output.failed": "a saída de áudio falhou: {detail}",
+  "output.format": "formato de amostra não suportado: {format}",
+  "output.notFound": "a interface de áudio não foi encontrada ou não respondeu",
+  "output.panicked": "falha interna ao abrir a saída de áudio",
+  "output.stalled": "a interface parou de pedir áudio",
+
+  "sequence.inUse": "a música está em uso; troque de música antes",
+  "sequence.needsMoment": "com a música tocando, é preciso informar em que ponto saltar",
+  "sequence.noEntry": "a música não está mais na sequência",
+  "sequence.noMarker": "a marcação não existe",
+  "sequence.notReady": "a música ainda não está pronta para tocar",
+  "sequence.playing": "a música está tocando; pause ou pare antes",
+  "sequence.soundsLoading": "os sons do click ainda não carregaram; tente de novo",
+
+  "stem.channels": "tem {count} canais; use arquivos mono ou estéreo",
+  "stem.checksum":
+    "o áudio não confere com a verificação do arquivo; exporte ou copie o arquivo novamente",
+  "stem.corrupted": "está corrompido: {detail}",
+  "stem.empty": "não contém áudio",
+  "stem.formatChanged": "o formato muda no meio do arquivo",
+  "stem.internal": "falha interna: {detail}",
+  "stem.notAudio": "não é um arquivo WAV, AIFF, FLAC ou MP3 válido, ou está incompleto",
+  "stem.outOfMemory": "não há memória suficiente",
+  "stem.read": "não foi possível ler o arquivo: {detail}",
+  "stem.tooLong": "é longo demais para um som de click; use até {max} s",
+  "stem.truncated": "está incompleto; exporte ou copie o arquivo novamente",
+  "stem.unsupported": "formato não suportado: {format}",
+
+  "tempo.bpm": "o andamento precisa estar entre {min} e {max} BPM",
+  "tempo.noBeat": "há uma mudança de andamento em um pulso que o compasso não tem",
+  "tempo.openRamp": "falta o andamento final de uma mudança gradual",
+  "tempo.order": "as mudanças de andamento estão fora de ordem",
+  "tempo.outOfSong": "o primeiro tempo está fora da música",
+  "tempo.signature": "a fórmula de compasso não é válida",
+  "tempo.signatureInsideBar": "a fórmula de compasso só pode mudar no início de um compasso",
+  "tempo.start": "o mapa de andamento precisa começar no primeiro compasso",
+
+  "timeline.outOfSong": "há uma ação fora da música",
+  "timeline.overlap": "há trechos repetidos sobrepostos",
+  "timeline.passes": "um trecho precisa tocar pelo menos 2 vezes para ser repetido",
+  "timeline.shortRepeat": "o trecho repetido precisa ter pelo menos {min} ms",
+  "timeline.stopNearRepeat": "há uma parada perto demais do início ou do fim de um trecho repetido",
+};

@@ -17,6 +17,7 @@ use super::device::{self, DeviceList};
 use super::engine::health::HealthStatus;
 use super::engine::output::{self, OpenOutput, OutputError, OutputInfo, OutputRequest};
 use super::engine::{Engine, EngineError, Renderer};
+use crate::message::{Explain, Message};
 
 /// How often replaced songs are freed and the open output is checked.
 const HOUSEKEEPING: Duration = Duration::from_millis(100);
@@ -50,6 +51,17 @@ pub enum AudioControlError {
     Output(#[from] OutputError),
 }
 
+impl Explain for AudioControlError {
+    fn explain(&self) -> Message {
+        match self {
+            Self::Spawn(_) | Self::Stopped => Message::new("control.stopped", self),
+            Self::NotResponding => Message::new("control.notResponding", self),
+            Self::Engine(error) => error.explain(),
+            Self::Output(error) => error.explain(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OutputState {
@@ -69,7 +81,7 @@ pub struct OutputStatus {
     /// Last open output.
     pub info: Option<OutputInfo>,
     /// Reason for the most recent failure.
-    pub last_error: Option<String>,
+    pub last_error: Option<Message>,
     /// How many times the output has been recovered since the app started.
     pub reconnections: u32,
     /// `None` without an open output.
@@ -303,7 +315,7 @@ impl Devices for SystemDevices {
     fn check(&mut self, request: &OutputRequest) -> Result<(), OutputError> {
         let id: cpal::DeviceId = request.device_id.parse()?;
         if id.host() == HostId::Asio {
-            asio_probe::check_driver(id.id()).map_err(OutputError::Driver)?;
+            asio_probe::check_driver(id.id())?;
         }
         Ok(())
     }
@@ -446,7 +458,7 @@ impl<D: Devices> Worker<D> {
         if let Err(error) = self.close_output(true) {
             tracing::warn!(%error, "could not close the output");
         }
-        lock(&self.monitor.status).last_error = Some(AudioControlError::NotResponding.to_string());
+        lock(&self.monitor.status).last_error = Some(AudioControlError::NotResponding.into());
     }
 
     /// Frees replaced songs and checks that the output is still working.
@@ -459,7 +471,8 @@ impl<D: Devices> Worker<D> {
         while let Ok(error) = open.output.errors.pop() {
             tracing::warn!(%error, "audio output error");
             if is_fatal(error.kind()) {
-                failure = Some(error.to_string());
+                let message = Message::new("output.failed", &error);
+                failure = Some(message.with("detail", error.to_string()));
             }
         }
         let frames = self.engine.status().device_frames;
@@ -474,19 +487,22 @@ impl<D: Devices> Worker<D> {
             START_LIMIT
         };
         if failure.is_none() && now.saturating_duration_since(open.advanced_at) > limit {
-            failure = Some("the interface stopped asking for audio".into());
+            failure = Some(Message::new(
+                "output.stalled",
+                "the interface stopped asking for audio",
+            ));
         }
         if let Some(reason) = failure {
             self.lose_output(reason, now);
         }
     }
 
-    fn lose_output(&mut self, reason: String, now: Instant) {
+    fn lose_output(&mut self, reason: Message, now: Instant) {
         let Connection::Open(open) = std::mem::replace(&mut self.connection, Connection::Closed)
         else {
             return;
         };
-        tracing::error!(reason, "audio output lost");
+        tracing::error!(%reason, "audio output lost");
         {
             let mut status = lock(&self.monitor.status);
             status.state = OutputState::Reconnecting;
@@ -517,7 +533,7 @@ impl<D: Devices> Worker<D> {
             Ok(_) => lock(&self.monitor.status).reconnections += 1,
             Err(error) => {
                 tracing::warn!(%error, attempts, "the audio output is not back yet");
-                lock(&self.monitor.status).last_error = Some(error.to_string());
+                lock(&self.monitor.status).last_error = Some(error.into());
                 // The attempt may have taken a while: the wait counts from its end.
                 let after = now.max(Instant::now());
                 self.connection = Connection::Lost(LostConnection::new(request, attempts, after));
@@ -535,7 +551,7 @@ impl<D: Devices> Worker<D> {
         if let Err(error) = &result {
             let mut status = lock(&self.monitor.status);
             status.state = OutputState::Closed;
-            status.last_error = Some(error.to_string());
+            status.last_error = Some(error.explain());
         }
         Ok(result?)
     }
@@ -637,7 +653,10 @@ impl AsioInventory {
             issues: vec![device::DeviceIssue {
                 host: HostId::Asio.name(),
                 device: None,
-                message: "close the ASIO output to list the drivers".into(),
+                message: Message::new(
+                    "devices.asioInUse",
+                    "close the ASIO output to list the drivers",
+                ),
             }],
         })
     }
@@ -694,7 +713,7 @@ mod tests {
             if shared.present {
                 Ok(())
             } else {
-                Err(OutputError::Driver("disconnected".into()))
+                Err(OutputError::NotFound)
             }
         }
 
@@ -832,7 +851,7 @@ mod tests {
         worker.open_output(request()).expect("open");
         play_song(&worker.engine);
         devices.run(1000);
-        worker.lose_output("test".into(), Instant::now());
+        worker.lose_output(Message::new("test.lost", "test"), Instant::now());
         assert_eq!(worker.engine.status().position_frames, 1000);
 
         worker.close_output(false).expect("close");
@@ -880,7 +899,7 @@ mod tests {
             issues: vec![device::DeviceIssue {
                 host: "ASIO",
                 device: Some("x".into()),
-                message: "failed".into(),
+                message: Message::new("test.failed", "failed"),
             }],
         };
         let mut inventory = AsioInventory::default();

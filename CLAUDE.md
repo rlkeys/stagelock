@@ -12,6 +12,8 @@ Core features:
 
 **Language:** code, comments, documentation, log messages and commits are written in English. Only the README also has a Portuguese version (`README.pt-BR.md`); keep both in step.
 
+**On-screen text** comes in English and Brazilian Portuguese (`src/i18n`). The backend never sends plain text for the operator: errors and warnings are a `Message` (`src-tauri/src/message.rs`) with a code, which the UI translates. Every new code needs a translation in `pt.ts`; a test checks it.
+
 ## 2. Tech Stack (Mandatory)
 Minimum versions checked on 2026-12-27. `Cargo.lock` and `pnpm-lock.yaml` are always committed.
 

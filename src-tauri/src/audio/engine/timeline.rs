@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
+use crate::message::{Explain, Message};
+
 const FADE_MS: u32 = 5;
 const MIN_REPEAT_MS: u32 = 100;
 
@@ -112,6 +114,20 @@ pub enum TimelineError {
     Overlap,
     #[error("there is a stop too close to the start or end of a repeated section")]
     StopNearRepeat,
+}
+
+impl Explain for TimelineError {
+    fn explain(&self) -> Message {
+        match self {
+            Self::OutOfSong => Message::new("timeline.outOfSong", self),
+            Self::ShortRepeat => {
+                Message::new("timeline.shortRepeat", self).with("min", MIN_REPEAT_MS)
+            }
+            Self::Passes => Message::new("timeline.passes", self),
+            Self::Overlap => Message::new("timeline.overlap", self),
+            Self::StopNearRepeat => Message::new("timeline.stopNearRepeat", self),
+        }
+    }
 }
 
 #[derive(Debug, Default)]

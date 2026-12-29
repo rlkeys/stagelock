@@ -1,0 +1,21 @@
+/** Text of the screens. Engine messages arrive from the backend already in English. */
+export const en = {
+  "engine.connecting": "Connecting to the audio engine…",
+  "engine.failed": "The audio engine did not respond: {error}",
+  "engine.ready": "Audio engine ready",
+  "engine.backends": "Backends: {names}",
+  "engine.version": "Version {version}",
+  language: "Language",
+  "devices.title": "Audio interfaces",
+  "devices.refresh": "Refresh",
+  "devices.searching": "Searching…",
+  "devices.failed": "Could not list the interfaces: {error}",
+  "devices.none": "No audio output found.",
+  "devices.outputs": "Outputs: {count}",
+  "devices.rates": "Rates: {rates}",
+  "devices.buffer": "Buffer: {size}",
+  "devices.unknown": "not reported",
+  "devices.frames": "{range} frames",
+  "devices.framesPreferred": "{range} frames (preferred {preferred})",
+  "devices.range": "{min} to {max}",
+};
