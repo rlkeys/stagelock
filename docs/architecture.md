@@ -5,6 +5,7 @@ How StageLock is built and the decisions that are not obvious from the code. The
 ## Overview
 
 - **`src/`**: the UI, in React. It sends commands and polls the status; it never takes part in producing audio.
+  - `engine.ts`: the backend commands. `status.ts`: what is polled, and how often. `bench/`: the panels of the audio bench.
 - **`src-tauri/src/lib.rs`**: the commands the UI can call.
 - **`src-tauri/src/message.rs`**: errors and warnings for the operator, as codes the UI translates.
 - **`src-tauri/src/audio/`**:
@@ -25,7 +26,15 @@ How StageLock is built and the decisions that are not obvious from the code. The
 - The click is a `Deck` track computed only from the song position (`audio/click`), with no state of its own. The map becomes a table of beats outside the callback.
 - BPM is always quarter notes per minute. A tempo change may be on any beat; a time signature change, only at the start of a bar. In gradual changes, the BPM varies equally every second, as in REAPER (`gradual_changes_match_reaper`).
 - With a tempo map, `hold_bars`, `jump_bars` and `go_to_marker` without `at` act at the end of the current bar and land on a downbeat.
+- The master (`engine/master.rs`) is the volume of each physical output, after the mix and before the clipping limit. It only attenuates, and the life tone does not go through it. The volumes belong to the output number and survive a change of song or interface.
 - Lock order: sequence, then engine. Never the reverse.
+
+## Screen
+- Everything about the show comes from the backend, so reloading the screen loses nothing. Each status is only asked for again after the previous answer, and each fader sends one value at a time.
+- Commands without `async` run on the window's thread. Only the short ones, such as the transport, stay there, which keeps their order; whatever uses the sequence may wait or free gigabytes.
+- The level meters are cleared when read (`live_status`), so no peak is lost between two reads. They must have a single reader.
+- While the song plays, moving the position bar waits for the bar too (`jump_to_bar_of`). `seek` acts at once and is only for a stopped or paused song.
+- The time of a Live Rescue is measured by the master clock, from the arrival of the command to the exact frame where the callback changed course, plus the latency the driver reports. The few milliseconds from the press to the backend are not counted.
 
 ## Tech stack
 Minimum versions checked on 2026-12-27. `Cargo.lock` and `pnpm-lock.yaml` are always committed.
@@ -39,6 +48,7 @@ Minimum versions checked on 2026-12-27. `Cargo.lock` and `pnpm-lock.yaml` are al
 - **Lock-free communication:** `rtrb` 0.4 (SPSC) and `std::sync::atomic`.
 - **Errors and logs:** `thiserror` 2 and `tracing` (never in the audio callback).
 - **Video (Phase 2):** `libmpv` in its own native window, outside the WebView, with hardware decoding (D3D11VA / VideoToolbox). The bindings crate will be chosen in a spike at the start of the phase.
+- **Folder picker:** `tauri-plugin-dialog` 2, used only from Rust, so the UI needs no extra permission.
 - **Windows APIs:** `windows-sys` 0.61, to lower the loading priority and keep the screen on.
 - **Real-time tests:** `assert_no_alloc` 1.1 (tests only, without the default feature, which disables it in release). The allocator is in `src/test_alloc.rs`.
 - **Network / Sync (Phase 3):** `rosc` 0.11 (OSC over UDP) and `midir` 0.11 (MIDI I/O).

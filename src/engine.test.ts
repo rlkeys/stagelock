@@ -1,26 +1,32 @@
 import { invoke } from "@tauri-apps/api/core";
 import { expect, test, vi } from "vitest";
-import { type DeviceList, fetchAudioDevices, fetchEngineInfo } from "./engine.ts";
+import { engine } from "./engine.ts";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue(null) }));
 
-test("calls the engine_info backend command", async () => {
-  const info = { version: "0.1.0", audioHosts: ["ASIO", "WASAPI"] };
-  vi.mocked(invoke).mockResolvedValue(info);
-
-  await expect(fetchEngineInfo()).resolves.toEqual(info);
-  expect(invoke).toHaveBeenCalledWith("engine_info");
+const backend = import.meta.glob<string>("../src-tauri/src/lib.rs", {
+  query: "?raw",
+  import: "default",
+  eager: true,
 });
+const source = Object.values(backend).join();
 
-test("calls the list_audio_devices backend command", async () => {
-  const list: DeviceList = {
-    devices: [],
-    issues: [
-      { host: "ASIO", device: "Interface X", message: { code: "x", params: {}, text: "failed" } },
-    ],
-  };
-  vi.mocked(invoke).mockResolvedValue(list);
+/** Arguments of each command, without what Tauri itself injects. */
+const commands = new Map<string, string[]>();
+for (const match of source.matchAll(
+  /#\[tauri::command(?:\(async\))?\]\s+(?:async )?fn (\w+)\(([^)]*)\)/g,
+)) {
+  const [, name = "", args = ""] = match;
+  const names = [...args.matchAll(/(\w+): (?!State|WebviewWindow)/g)].map((arg) => arg[1] ?? "");
+  commands.set(name, names.sort());
+}
 
-  await expect(fetchAudioDevices()).resolves.toEqual(list);
-  expect(invoke).toHaveBeenCalledWith("list_audio_devices");
+test("every call matches a backend command and its arguments", async () => {
+  expect(commands.size).toBeGreaterThan(30);
+  for (const call of Object.values(engine)) {
+    vi.mocked(invoke).mockClear();
+    await (call as (...args: unknown[]) => Promise<unknown>)(1, 2, 3);
+    const [name = "", args = {}] = vi.mocked(invoke).mock.calls[0] ?? [];
+    expect(commands.get(name), name).toEqual(Object.keys(args).sort());
+  }
 });

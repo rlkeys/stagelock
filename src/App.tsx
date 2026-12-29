@@ -1,74 +1,116 @@
 import { useEffect, useState } from "react";
-import { AudioDevices } from "./AudioDevices.tsx";
-import { type EngineInfo, fetchEngineInfo } from "./engine.ts";
+import { ClickPanel } from "./bench/ClickPanel.tsx";
+import { InterfacePanel } from "./bench/InterfacePanel.tsx";
+import { LifeTonePanel } from "./bench/LifeTonePanel.tsx";
+import { MetersPanel } from "./bench/MetersPanel.tsx";
+import { OutputsPanel } from "./bench/OutputsPanel.tsx";
+import { RescuePanel } from "./bench/RescuePanel.tsx";
+import { SongsPanel } from "./bench/SongsPanel.tsx";
+import { TracksPanel } from "./bench/TracksPanel.tsx";
+import { TransportPanel } from "./bench/TransportPanel.tsx";
+import { type EngineInfo, engine } from "./engine.ts";
 import { useI18n } from "./i18n/I18nProvider.tsx";
 import { isLocale, LOCALES } from "./i18n/translate.ts";
+import { usePolled } from "./polling.ts";
+import { live, sequence, useTransport } from "./status.ts";
+import { ActionsProvider, Button, Select } from "./ui.tsx";
 
-type Status =
-  { kind: "loading" } | { kind: "ready"; info: EngineInfo } | { kind: "error"; error: unknown };
+const FREEZE_MS = 10_000;
 
 export function App() {
-  const [status, setStatus] = useState<Status>({ kind: "loading" });
+  return (
+    <ActionsProvider>
+      <main className="flex min-h-screen flex-col gap-4 bg-black p-4 pb-28 text-white">
+        <Header />
+        <Bench />
+      </main>
+    </ActionsProvider>
+  );
+}
+
+function Bench() {
+  const [chosen, setChosen] = useState<number | null>(null);
+  const entries = usePolled(sequence, ({ entries }) => entries) ?? [];
+  const last = usePolled(sequence, ({ current }) => current);
+  const song = useTransport("song");
+  // The sequence remembers the song even after the engine has let go of it.
+  const current = song === null ? null : last;
+  const entry =
+    entries.find(({ id }) => id === chosen) ??
+    entries.find(({ id }) => id === current) ??
+    entries[0];
+  const inEngine = entry && entry.id === current ? song : null;
+
+  return (
+    <div className="grid items-start gap-4 md:grid-cols-2">
+      <div className="flex min-w-0 flex-col gap-4">
+        <InterfacePanel />
+        <SongsPanel
+          entries={entries}
+          current={current}
+          selected={entry?.id ?? null}
+          onSelect={setChosen}
+        />
+        {entry && <TracksPanel entry={entry} song={inEngine} />}
+        {entry && <ClickPanel key={entry.id} entry={entry} song={inEngine} />}
+      </div>
+      <div className="flex min-w-0 flex-col gap-4">
+        <TransportPanel />
+        <RescuePanel />
+        <OutputsPanel />
+        <MetersPanel />
+        <LifeTonePanel />
+      </div>
+    </div>
+  );
+}
+
+function Header() {
+  const { t, explain, locale, setLocale } = useI18n();
+  const [info, setInfo] = useState<EngineInfo | null>(null);
+  const [failure, setFailure] = useState<{ cause: unknown } | null>(null);
+  const lost = usePolled(live, () => live.error());
 
   useEffect(() => {
-    fetchEngineInfo().then(
-      (info) => setStatus({ kind: "ready", info }),
-      (error: unknown) => setStatus({ kind: "error", error }),
-    );
+    engine.info().then(setInfo, (cause: unknown) => setFailure({ cause }));
   }, []);
 
+  const problem = failure?.cause ?? lost;
   return (
-    <main className="flex min-h-screen flex-col gap-10 bg-black p-10 text-white">
-      <header className="flex items-center justify-between gap-6">
-        <h1 className="font-bold text-4xl">StageLock</h1>
-        <LanguagePicker />
-      </header>
-      <EngineStatus status={status} />
-      <AudioDevices />
-    </main>
-  );
-}
-
-function LanguagePicker() {
-  const { locale, setLocale, t } = useI18n();
-  return (
-    <label className="flex items-center gap-3 text-xl">
-      {t("language")}
-      <select
-        value={locale}
-        onChange={({ target }) => isLocale(target.value) && setLocale(target.value)}
-        className="rounded border-2 border-white bg-black px-3 py-2"
-      >
-        {Object.entries(LOCALES).map(([code, name]) => (
-          <option key={code} value={code} lang={code}>
-            {name}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
-
-function EngineStatus({ status }: { status: Status }) {
-  const { t, explain } = useI18n();
-  switch (status.kind) {
-    case "loading":
-      return <p className="text-2xl text-neutral-300">{t("engine.connecting")}</p>;
-    case "error":
-      return (
-        <p role="alert" className="text-2xl text-red-400">
-          {t("engine.failed", { error: explain(status.error) })}
+    <header className="flex flex-wrap items-center gap-4">
+      <h1 className="font-bold text-2xl">StageLock</h1>
+      {info && (
+        <p className="text-neutral-300 text-sm">
+          {t("engine.version", { version: info.version })} · {info.audioHosts.join(", ")}
         </p>
-      );
-    case "ready":
-      return (
-        <section className="flex flex-col gap-4 text-2xl">
-          <p className="font-semibold text-green-400">{t("engine.ready")}</p>
-          <p>{t("engine.backends", { names: status.info.audioHosts.join(", ") })}</p>
-          <p className="text-neutral-300">
-            {t("engine.version", { version: status.info.version })}
-          </p>
-        </section>
-      );
+      )}
+      {problem ? (
+        <p role="alert" className="text-red-400">
+          {t("engine.failed", { error: explain(problem) })}
+        </p>
+      ) : null}
+      <div className="ml-auto flex items-center gap-3">
+        {import.meta.env.DEV && <Button onClick={freeze}>{t("freeze")}</Button>}
+        <Select
+          aria-label={t("language")}
+          value={locale}
+          onChange={({ target }) => isLocale(target.value) && setLocale(target.value)}
+        >
+          {Object.entries(LOCALES).map(([code, name]) => (
+            <option key={code} value={code} lang={code}>
+              {name}
+            </option>
+          ))}
+        </Select>
+      </div>
+    </header>
+  );
+}
+
+/** Hangs the screen on purpose, to check that the audio does not notice. */
+function freeze() {
+  const end = performance.now() + FREEZE_MS;
+  while (performance.now() < end) {
+    // Busy on purpose.
   }
 }

@@ -1,0 +1,24 @@
+import { engine, type TransportStatus } from "./engine.ts";
+import { createPolled, usePolled } from "./polling.ts";
+
+/** Everything the screen shows comes from the backend, so reloading it loses nothing. */
+export const live = createPolled(engine.liveStatus, 33);
+export const sequence = createPolled(engine.sequenceStatus, 300);
+export const output = createPolled(engine.outputStatus, 500);
+export const mixer = createPolled(engine.mixerStatus, 500);
+export const lifeTone = createPolled(engine.lifeToneStatus, 500);
+
+export function useTransport<K extends keyof TransportStatus>(field: K): TransportStatus[K] | null {
+  return usePolled(live, ({ transport }) => transport[field]);
+}
+
+/** Playing, or about to by itself. */
+export function useRunning(): boolean {
+  const state = useTransport("state");
+  return state === "playing" || state === "waiting";
+}
+
+/** Channels of the open output; zero without one. */
+export function useChannels(): number {
+  return usePolled(output, ({ state, info }) => (state === "open" ? info?.channels : 0)) ?? 0;
+}

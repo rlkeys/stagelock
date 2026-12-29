@@ -1,14 +1,18 @@
-//! Measurements of the open output: time of each callback, xruns and clipping.
+//! Measurements of the open output: time of each callback, xruns, latency, levels and clipping.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+
+/// A longer latency is a timestamp gone wrong, not a real one.
+const MAX_LATENCY: Duration = Duration::from_secs(1);
 
 /// Counters of an output, shared between the callback and the UI. They restart each time it opens.
 #[derive(Debug)]
 pub struct OutputStats {
     pub clips: ClipCounters,
+    pub levels: LevelMeters,
     pub health: OutputHealth,
 }
 
@@ -16,6 +20,7 @@ impl OutputStats {
     pub fn new(channels: u16, sample_rate: u32) -> Self {
         Self {
             clips: ClipCounters::new(channels),
+            levels: LevelMeters::new(channels),
             health: OutputHealth::new(sample_rate),
         }
     }
@@ -44,6 +49,30 @@ impl ClipCounters {
     }
 }
 
+/// Highest level at each physical output since the last read. The bits of positive `f32` values sort
+/// like the values themselves, so an integer maximum is enough.
+#[derive(Debug)]
+pub struct LevelMeters(Box<[AtomicU32]>);
+
+impl LevelMeters {
+    fn new(channels: u16) -> Self {
+        Self((0..channels.max(1)).map(|_| AtomicU32::new(0)).collect())
+    }
+
+    /// Adds the peaks of a callback, one per output, and clears them. They must not be negative.
+    pub fn raise(&self, peaks: &mut [f32]) {
+        for (level, peak) in self.0.iter().zip(peaks) {
+            level.fetch_max(std::mem::take(peak).to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    /// Each peak is returned only once: there must be a single reader.
+    pub fn take(&self) -> Vec<f32> {
+        let take = |level: &AtomicU32| f32::from_bits(level.swap(0, Ordering::Relaxed));
+        self.0.iter().map(take).collect()
+    }
+}
+
 /// Only the callback writes, except `driver_xruns` and `lost_errors`.
 #[derive(Debug)]
 pub struct OutputHealth {
@@ -58,6 +87,8 @@ pub struct OutputHealth {
     late: AtomicU64,
     driver_xruns: AtomicU64,
     lost_errors: AtomicU64,
+    /// Zero if not reported.
+    latency_nanos: AtomicU64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -78,6 +109,8 @@ pub struct HealthStatus {
     pub driver_xruns: u64,
     /// Errors discarded because there were too many.
     pub lost_errors: u64,
+    /// Estimate given by the driver, from the callback to the connector. `None` if not reported.
+    pub latency_ms: Option<f64>,
 }
 
 fn nanos(duration: Duration) -> u64 {
@@ -97,6 +130,7 @@ impl OutputHealth {
             late: AtomicU64::new(0),
             driver_xruns: AtomicU64::new(0),
             lost_errors: AtomicU64::new(0),
+            latency_nanos: AtomicU64::new(0),
         }
     }
 
@@ -132,6 +166,15 @@ impl OutputHealth {
         self.lost_errors.fetch_add(1, Ordering::Relaxed);
     }
 
+    pub fn set_latency(&self, latency: Duration) {
+        let latency = if latency > MAX_LATENCY {
+            Duration::ZERO
+        } else {
+            latency
+        };
+        self.latency_nanos.store(nanos(latency), Ordering::Relaxed);
+    }
+
     pub fn status(&self) -> HealthStatus {
         let get = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
         HealthStatus {
@@ -143,6 +186,9 @@ impl OutputHealth {
             late: get(&self.late),
             driver_xruns: get(&self.driver_xruns),
             lost_errors: get(&self.lost_errors),
+            latency_ms: Some(get(&self.latency_nanos))
+                .filter(|&nanos| nanos > 0)
+                .map(|nanos| nanos as f64 / 1e6),
         }
     }
 }
@@ -200,6 +246,31 @@ mod tests {
         assert_eq!(status.late, 2);
         assert_eq!(status.worst_load, 1.5);
         assert!((status.average_load - 11.5 / 51.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn impossible_latencies_are_not_reported() {
+        let health = OutputHealth::new(48_000);
+        for (latency, reported) in [
+            (Duration::from_micros(12_500), Some(12.5)),
+            (Duration::from_secs(600), None),
+            (Duration::from_millis(1), Some(1.0)),
+            (Duration::ZERO, None),
+        ] {
+            health.set_latency(latency);
+            assert_eq!(health.status().latency_ms, reported);
+        }
+    }
+
+    #[test]
+    fn levels_keep_the_highest_peak_until_read() {
+        let levels = LevelMeters::new(2);
+        for mut peaks in [[0.25, 0.0], [0.5, 1.0], [0.125, 0.75]] {
+            levels.raise(&mut peaks);
+            assert_eq!(peaks, [0.0; 2]);
+        }
+        assert_eq!(levels.take(), [0.5, 1.0]);
+        assert_eq!(levels.take(), [0.0, 0.0]);
     }
 
     #[test]

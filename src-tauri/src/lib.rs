@@ -14,11 +14,12 @@ use audio::engine::life_tone::LifeToneSettings;
 use audio::engine::mixer::TrackSettings;
 use audio::engine::output::{OutputInfo, OutputRequest};
 use audio::engine::timeline::AtEnd;
-use audio::engine::{Engine, LifeToneStatus, MixerStatus, TransportStatus};
+use audio::engine::{Engine, LifeToneStatus, LiveStatus, MixerStatus};
 use audio::sequence::{ClickEntry, EntryId, EntrySettings, Marker, Sequence, SequenceStatus};
 use audio::watchdog;
 use message::Message;
-use tauri::{RunEvent, State};
+use tauri::{RunEvent, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
 
 /// Runs something that may take a while without holding up the UI.
 async fn blocking<T, E>(task: impl FnOnce() -> Result<T, E> + Send + 'static) -> Result<T, Message>
@@ -43,14 +44,28 @@ async fn list_audio_devices(audio: State<'_, AudioControl>) -> Result<DeviceList
     blocking(move || audio.list_devices()).await
 }
 
-/// Songs in the show, in order, with their loading progress.
+/// Asks for the folder of a song. `None` if the operator gave up.
 #[tauri::command]
+async fn pick_folder(window: WebviewWindow) -> Result<Option<PathBuf>, Message> {
+    blocking(move || {
+        let folder = window.dialog().file().set_parent(&window);
+        let folder = folder.blocking_pick_folder();
+        Ok::<_, Message>(folder.and_then(|folder| folder.into_path().ok()))
+    })
+    .await
+}
+
+// Commands without `async` run on the window's thread. Whatever uses the sequence may wait for its
+// lock or free gigabytes, so it stays out of there; the transport stays in, to keep its order.
+
+/// Songs in the show, in order, with their loading progress.
+#[tauri::command(async)]
 fn sequence_status(sequence: State<'_, Sequence>) -> SequenceStatus {
     sequence.status()
 }
 
 /// Inserts a folder of stems before position `index`. It is loaded in the background.
-#[tauri::command]
+#[tauri::command(async)]
 fn insert_song(
     sequence: State<'_, Sequence>,
     index: usize,
@@ -60,18 +75,18 @@ fn insert_song(
     Ok(sequence.insert(index, folder, settings)?)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn move_song(sequence: State<'_, Sequence>, id: EntryId, index: usize) -> Result<(), Message> {
     Ok(sequence.move_to(id, index)?)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn remove_song(sequence: State<'_, Sequence>, id: EntryId) -> Result<(), Message> {
     Ok(sequence.remove(id)?)
 }
 
 /// Replaces the settings of a song that is not in the engine.
-#[tauri::command]
+#[tauri::command(async)]
 fn configure_song(
     sequence: State<'_, Sequence>,
     id: EntryId,
@@ -81,12 +96,12 @@ fn configure_song(
 }
 
 /// Changes what happens at the end of the song, even while it is playing.
-#[tauri::command]
+#[tauri::command(async)]
 fn set_song_end(sequence: State<'_, Sequence>, id: EntryId, at_end: AtEnd) -> Result<(), Message> {
     Ok(sequence.set_at_end(id, at_end)?)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_song_markers(
     sequence: State<'_, Sequence>,
     id: EntryId,
@@ -96,7 +111,7 @@ fn set_song_markers(
 }
 
 /// Replaces the tempo map and click settings, with the song stopped or paused.
-#[tauri::command]
+#[tauri::command(async)]
 fn set_song_click(
     sequence: State<'_, Sequence>,
     id: EntryId,
@@ -106,13 +121,13 @@ fn set_song_click(
 }
 
 /// Replaces the click sounds for the whole show.
-#[tauri::command]
+#[tauri::command(async)]
 fn set_click_files(sequence: State<'_, Sequence>, files: ClickFiles) -> Result<(), Message> {
     Ok(sequence.set_click_files(files)?)
 }
 
 /// Changes volume, mute, solo and output of the current song's click, even while it is playing.
-#[tauri::command]
+#[tauri::command(async)]
 fn set_click_track(
     sequence: State<'_, Sequence>,
     song: SongId,
@@ -122,7 +137,7 @@ fn set_click_track(
 }
 
 /// Turns the life tone on, adjusts it or turns it off (`null`).
-#[tauri::command]
+#[tauri::command(async)]
 fn set_life_tone(
     sequence: State<'_, Sequence>,
     settings: Option<LifeToneSettings>,
@@ -136,13 +151,13 @@ fn rearm_life_tone(engine: State<'_, Engine>) -> Result<(), Message> {
     Ok(engine.rearm_life_tone()?)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn life_tone_status(engine: State<'_, Engine>) -> LifeToneStatus {
     engine.life_tone_status()
 }
 
 /// Reads the files of a song again after it failed or changed.
-#[tauri::command]
+#[tauri::command(async)]
 fn reload_song(sequence: State<'_, Sequence>, id: EntryId) -> Result<(), Message> {
     Ok(sequence.reload(id)?)
 }
@@ -164,20 +179,20 @@ async fn close_output(audio: State<'_, AudioControl>) -> Result<(), Message> {
 }
 
 /// Output state, xruns and callback load.
-#[tauri::command]
+#[tauri::command(async)]
 fn output_status(audio: State<'_, AudioControl>) -> OutputStatus {
     audio.output_status()
 }
 
 /// Puts the song in the engine, stopped at the beginning.
-#[tauri::command]
+#[tauri::command(async)]
 fn go_to_song(sequence: State<'_, Sequence>, id: EntryId) -> Result<SongId, Message> {
     Ok(sequence.go_to(id)?)
 }
 
 /// Goes to a marker of the current song. While it is playing, `at` is the frame where the jump
 /// happens; without it, the jump waits for the end of the bar.
-#[tauri::command]
+#[tauri::command(async)]
 fn go_to_marker(
     sequence: State<'_, Sequence>,
     song: SongId,
@@ -188,7 +203,7 @@ fn go_to_marker(
 }
 
 /// Changes volume, mute, solo and output of a track. May be called on every fader movement.
-#[tauri::command]
+#[tauri::command(async)]
 fn set_track(
     sequence: State<'_, Sequence>,
     song: SongId,
@@ -198,7 +213,18 @@ fn set_track(
     Ok(sequence.set_track(song, index, settings)?)
 }
 
+/// Changes the volume of consecutive physical outputs, from `first` on. The life tone is not
+/// affected.
 #[tauri::command]
+fn set_output_volumes(
+    engine: State<'_, Engine>,
+    first: u16,
+    gains: Vec<f32>,
+) -> Result<(), Message> {
+    Ok(engine.set_output_volumes(first, &gains)?)
+}
+
+#[tauri::command(async)]
 fn mixer_status(engine: State<'_, Engine>) -> MixerStatus {
     engine.mixer_status()
 }
@@ -235,15 +261,28 @@ fn cancel_jump(engine: State<'_, Engine>) -> Result<(), Message> {
 }
 
 /// At the end of the current bar, moves forward or back (negative) by this many bars.
+///
+/// Returns the master clock when the order arrived, to measure how long the correction takes.
 #[tauri::command]
-fn jump_bars(engine: State<'_, Engine>, song: SongId, bars: i32) -> Result<(), Message> {
-    Ok(engine.jump_bars(song, bars)?)
+fn jump_bars(engine: State<'_, Engine>, song: SongId, bars: i32) -> Result<u64, Message> {
+    let arrived = engine.device_frames();
+    engine.jump_bars(song, bars)?;
+    Ok(arrived)
 }
 
-/// Repeats the last bars, including the current one, until `release_repeat`.
+/// At the end of the current bar, goes to the start of the bar containing `frame`.
 #[tauri::command]
-fn hold_bars(engine: State<'_, Engine>, song: SongId, bars: u32) -> Result<(), Message> {
-    Ok(engine.hold_bars(song, bars)?)
+fn jump_to_bar_of(engine: State<'_, Engine>, song: SongId, frame: u64) -> Result<(), Message> {
+    Ok(engine.jump_to_bar_of(song, frame)?)
+}
+
+/// Repeats the last bars, including the current one, until `release_repeat`. Returns the same as
+/// `jump_bars`.
+#[tauri::command]
+fn hold_bars(engine: State<'_, Engine>, song: SongId, bars: u32) -> Result<u64, Message> {
+    let arrived = engine.device_frames();
+    engine.hold_bars(song, bars)?;
+    Ok(arrived)
 }
 
 /// Repeats a section of the current song until `release_repeat`.
@@ -262,9 +301,10 @@ fn release_repeat(engine: State<'_, Engine>) -> Result<(), Message> {
     Ok(engine.release_repeat()?)
 }
 
-#[tauri::command]
-fn transport_status(engine: State<'_, Engine>) -> TransportStatus {
-    engine.status()
+/// Position and levels, for the screen to follow.
+#[tauri::command(async)]
+fn live_status(engine: State<'_, Engine>) -> LiveStatus {
+    engine.live_status()
 }
 
 /// Answers an ASIO driver query, if this process was started for that.
@@ -280,12 +320,14 @@ pub fn run() {
     tracing::info!(info = ?audio.info(), "starting StageLock");
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(audio.clone())
         .manage(engine)
         .manage(sequence)
         .invoke_handler(tauri::generate_handler![
             engine_info,
             list_audio_devices,
+            pick_folder,
             sequence_status,
             insert_song,
             move_song,
@@ -306,6 +348,7 @@ pub fn run() {
             go_to_song,
             go_to_marker,
             set_track,
+            set_output_volumes,
             mixer_status,
             play,
             pause,
@@ -314,10 +357,11 @@ pub fn run() {
             schedule_jump,
             cancel_jump,
             jump_bars,
+            jump_to_bar_of,
             hold_bars,
             hold_section,
             release_repeat,
-            transport_status
+            live_status
         ])
         .build(tauri::generate_context!())
         .expect("failed to start the Tauri application")

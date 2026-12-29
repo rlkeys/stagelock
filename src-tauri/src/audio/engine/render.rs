@@ -9,6 +9,7 @@ use rtrb::{Consumer, Producer};
 
 use super::clock::{Activity, EngineClock, SongId, Transport, TransportState};
 use super::life_tone::ToneGenerator;
+use super::master::Master;
 use super::mixer::{Crossfade, Deck};
 use super::timeline::{AtEnd, Repeat, fade_frames};
 
@@ -116,6 +117,12 @@ struct Detours {
     stop: Option<(u64, u64)>,
 }
 
+/// The renderer's ends of the queues shared with the `Engine`.
+pub struct Queues {
+    pub commands: Consumer<Command>,
+    pub retired: Producer<Retired>,
+}
+
 pub struct Renderer {
     commands: Consumer<Command>,
     retired: Producer<Retired>,
@@ -137,17 +144,20 @@ pub struct Renderer {
     /// Fade gain, from 0 to `fade_frames`. An integer, so errors do not accumulate.
     gain: u32,
     fade_frames: u32,
+    /// Frames of the current block already produced, which the master clock does not count yet.
+    produced: u64,
+    master: Master,
     /// Independent of the transport: plays even without a song.
     life_tone: ToneGenerator,
 }
 
 impl Renderer {
     pub fn new(
-        commands: Consumer<Command>,
-        retired: Producer<Retired>,
+        Queues { commands, retired }: Queues,
         clock: Arc<EngineClock>,
         deck: Option<Box<Deck>>,
         upcoming: Option<Box<Upcoming>>,
+        master: Master,
         life_tone: ToneGenerator,
         sample_rate: u32,
     ) -> Self {
@@ -175,6 +185,8 @@ impl Renderer {
             jump: None,
             gain: 0,
             fade_frames: fade_frames(sample_rate),
+            produced: 0,
+            master,
             life_tone,
         }
     }
@@ -198,6 +210,7 @@ impl Renderer {
             };
             self.apply(command);
         }
+        self.master.read_volumes();
         for deck in [&mut self.deck, &mut self.next_deck].into_iter().flatten() {
             deck.read_controls();
         }
@@ -308,6 +321,7 @@ impl Renderer {
         }
         out.fill(0.0);
         let total = out.len() / channels;
+        self.produced = 0;
         let mut rest = &mut *out;
         while !rest.is_empty() {
             self.settle();
@@ -323,9 +337,11 @@ impl Renderer {
             } else {
                 self.play(run, channels, frames as u64);
             }
+            self.produced += frames as u64;
             rest = tail;
         }
         self.settle();
+        self.master.apply(out, channels);
         self.life_tone.render(out, channels);
         self.clock.advance_device(total as u64);
         self.clock.set_activity(self.activity());
@@ -575,6 +591,10 @@ impl Renderer {
         let arrived = |(crossfade, _): &mut (Crossfade, _)| crossfade.at <= self.position;
         if let Some((crossfade, kind)) = self.detours.transition.take_if(arrived) {
             self.position = crossfade.to;
+            if kind != TransitionKind::Timeline {
+                let now = self.clock.device_frames() + self.produced + frames;
+                self.clock.set_corrected(now);
+            }
             match kind {
                 TransitionKind::Scheduled => self.detours.live = None,
                 TransitionKind::Live => {}
@@ -775,11 +795,14 @@ mod tests {
             let (producer, retired) = RingBuffer::new(capacity);
             let clock = Arc::new(EngineClock::default());
             let renderer = Renderer::new(
-                consumer,
-                producer,
+                Queues {
+                    commands: consumer,
+                    retired: producer,
+                },
                 Arc::clone(&clock),
                 song.map(deck),
                 None,
+                Master::new(Arc::default(), RATE),
                 ToneGenerator::new(Arc::default(), RATE),
                 RATE,
             );
@@ -1581,6 +1604,26 @@ mod tests {
         assert_eq!(position_after(&[], 14_500, released), 8500);
         let left = || vec![(3000, hold(2000, 8000)), (9000, schedule(5000, 12_000))];
         assert_eq!(position_after(&[], 8000 + 3000 + 500, left), 12_500);
+    }
+
+    #[test]
+    fn the_moment_of_a_correction_is_exact_and_ignores_the_timeline() {
+        for block in BLOCKS {
+            let mut rig = Rig::new(None);
+            let actions = [repeat(1000, 6000, Some(2))];
+            let deck = deck_with(ramp(20_000), &actions, AtEnd::Stop);
+            let start = vec![(0, Command::Cue(deck)), (0, Command::Play)];
+            play_in_blocks(&mut rig, block, 8000, start);
+            assert_eq!(rig.clock.corrected(), None, "block of {block}");
+
+            // The repeat took 5000 frames: 6500 of the song is 11,500 of the clock.
+            play_in_blocks(&mut rig, block, 4000, vec![(0, schedule(6500, 9000))]);
+            assert_eq!(rig.clock.corrected(), Some(11_500), "block of {block}");
+
+            // 12,000 of the clock is 9500 of the song.
+            play_in_blocks(&mut rig, block, 1000, vec![(0, hold(9000, 10_000))]);
+            assert_eq!(rig.clock.corrected(), Some(12_500), "block of {block}");
+        }
     }
 
     #[test]

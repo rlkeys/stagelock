@@ -53,8 +53,8 @@ test("follows the system language, with English for the unsupported ones", () =>
 });
 
 test("fills in the values, including zero", () => {
-  expect(translate("pt", "devices.range", { min: 0, max: 512 })).toBe("0 a 512");
-  expect(translate("en", "devices.range", { min: 0, max: 512 })).toBe("0 to 512");
+  expect(translate("pt", "outputs.clipped", { count: 0 })).toBe("Cortes: 0");
+  expect(translate("en", "route.pair", { left: 1, right: 2 })).toBe("Outputs 1-2");
 });
 
 test("translates messages inside messages", () => {

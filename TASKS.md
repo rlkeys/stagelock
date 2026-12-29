@@ -67,12 +67,21 @@
   - Add an optional dedicated channel for the **life tone (continuous 1 kHz sine)**, routable to any physical output, independent of the transport and the mixer, silenced by a watchdog on a fault.
   - Write unit tests for beat accuracy (including after hours), the 1 kHz tone and the watchdog.
 
-- [ ] **1.6 Minimal Test UI for Phase 1 (Audio Bench):**
+- [x] **1.6 Minimal Test UI for Phase 1 (Audio Bench):**
   - Create a working screen to select the audio interface, load 3 or 4 test files, route each one to different physical outputs, adjust volumes, enable the click (BPM) and the life tone, and test Play / Pause / Stop / Seek without glitches.
   - Live Rescue: simple Hold, Go back and Skip ahead buttons, to try with a real song and measure the time between the press and the correction.
   - Show level meters, xrun counter, latency and position.
+  - Master: volume of each physical output, in L/R pairs. (Requested during the tests.)
   - Warn the operator not to open the driver panel during the show: each confirmation cuts the sound for about 1 s and leaves the song paused (in Roland's panel, Apply and OK count as two).
-  - No operation (loading, listing, opening an interface) may freeze the screen. Hanging or reloading the UI on purpose must not interrupt the audio.
+  - No operation (loading, listing, opening an interface) may freeze the screen. Hanging or reloading the UI on purpose must not interrupt the audio. (Tested by ear on the DUO-CAPTURE EX on 2026-12-29, including F5 and a 10 s freeze. Soak of 30 min without xruns or late callbacks, worst load 5.5%.)
+
+- [ ] **1.6b Sound Stuck After a Forced Exit:**
+  - On 2026-12-29, `tauri dev` restarted the app while a song played on the DUO-CAPTURE EX. The process took more than 3 minutes to disappear and a loud sound kept playing after it was gone, until the interface was turned off and on. Probable cause, not confirmed: the driver kept repeating its last buffer. No code of ours runs when a process is killed.
+  - Reproduce it at a very low volume, with the operator present: end the process with a song playing, and then with only the life tone. Record what each output does and for how long. Repeat with ASIO4ALL and WASAPI.
+  - **Life tone:** if it keeps sounding, the switcher does not notice the failure and the backup never takes over. Until this is solved, do not rely on it in a show.
+  - Assess a guardian process that waits for the app to end and, if the output was not closed, silences the interface by opening and closing it. Find out whether the driver accepts that while the old process is stuck.
+  - Close the output in the exits that can still be handled: Ctrl+C, closing the console and the end of the Windows session.
+  - Write down the emergency procedure for the operator: turn the interface off and on, with the volume down.
 
 - [ ] **1.7 Phase 1 Acceptance (Stability Criterion):**
   - Run for 2 hours straight in release, without xruns, with seeks and song changes.

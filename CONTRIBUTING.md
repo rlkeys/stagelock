@@ -78,4 +78,6 @@ STAGELOCK_DEVICE="asio:<driver>" STAGELOCK_MINUTES=30 cargo test --release -- --
 
 There are two other manual tests, described in the code: `reopening_real_hardware_does_not_leak` (memory), in `audio/engine/output.rs`, and `recovery_on_real_hardware` (changing the buffer and disconnecting the interface), in `audio/control.rs`.
 
+The script to test the app by hand is in [docs/manual-tests.md](docs/manual-tests.md).
+
 If you do not have an interface, say so in the pull request: someone else can run these.

@@ -24,6 +24,7 @@ serde_json = "1.0.157"
 symphonia = { version = "0.6.1", default-features = false, features = ["wav", "aiff", "pcm", "flac", "mp3", "id3v1", "id3v2", "opt-simd"] }
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 tauri = { version = "2.13.1", features = [] }
+tauri-plugin-dialog = "2.9.0"
 thiserror = "2.0.26"
 tracing = "0.1.45"
 tracing-subscriber = "0.3.24"

@@ -59,6 +59,8 @@ pub struct EngineClock {
     activity: AtomicU64,
     /// Start and end of the repeating section, 32 bits each. Zero if there is none.
     repeating: AtomicU64,
+    /// Master clock when the operator's last jump or repeat took effect. Zero if there was none.
+    corrected: AtomicU64,
 }
 
 impl TransportState {
@@ -123,6 +125,16 @@ impl EngineClock {
             .filter(|(_, end)| *end <= u64::from(u32::MAX))
             .map_or(0, |(start, end)| (start << 32) | end);
         self.repeating.store(packed, Ordering::Relaxed);
+    }
+
+    /// Master clock when the last correction made by the operator took effect.
+    pub fn corrected(&self) -> Option<u64> {
+        let frame = self.corrected.load(Ordering::Relaxed);
+        (frame != 0).then_some(frame)
+    }
+
+    pub(super) fn set_corrected(&self, frame: u64) {
+        self.corrected.store(frame, Ordering::Relaxed);
     }
 
     pub(super) fn advance_device(&self, frames: u64) {

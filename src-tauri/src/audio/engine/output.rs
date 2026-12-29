@@ -142,7 +142,12 @@ fn build<T: SizedSample + FromSample<f32>>(
     let stats = Arc::clone(&callback.stats);
     let stream = device.build_output_stream(
         config,
-        move |out: &mut [T], _| callback.fill(out),
+        move |out: &mut [T], info| {
+            let time = info.timestamp();
+            let latency = time.playback.saturating_duration_since(time.callback);
+            callback.stats.health.set_latency(latency);
+            callback.fill(out);
+        },
         move |error| {
             // May run on the audio thread: it only counts or enqueues. Xruns stay out of the queue
             // so they never take the place of an error that requires reopening the output.
@@ -162,16 +167,20 @@ pub(super) struct Callback {
     stats: Arc<OutputStats>,
     timer: CallbackTimer,
     block: Vec<f32>,
+    /// Highest level at each output during this callback.
+    peaks: Vec<f32>,
 }
 
 impl Callback {
     pub(super) fn new(renderer: Renderer, stats: Arc<OutputStats>) -> Self {
         let block = vec![0.0; BLOCK_FRAMES * stats.clips.channels()];
+        let peaks = vec![0.0; stats.clips.channels()];
         Self {
             renderer,
             stats,
             timer: CallbackTimer::default(),
             block,
+            peaks,
         }
     }
 
@@ -191,28 +200,29 @@ impl Callback {
             };
             self.renderer.process(block, channels);
             for (out, frame) in out.chunks_mut(channels).zip(block.chunks(channels)) {
-                for ((out, &sample), clipped) in
-                    out.iter_mut().zip(frame).zip(self.stats.clips.iter())
-                {
+                let outputs = self.stats.clips.iter().zip(&mut self.peaks);
+                for ((out, &sample), (clipped, peak)) in out.iter_mut().zip(frame).zip(outputs) {
                     if !(-1.0..=1.0).contains(&sample) {
                         clipped.store(clipped.load(Ordering::Relaxed) + 1, Ordering::Relaxed);
                     }
-                    *out = to_device(sample);
+                    let sample = safe(sample);
+                    *peak = peak.max(sample.abs());
+                    *out = T::from_sample_(sample);
                 }
             }
         }
+        self.stats.levels.raise(&mut self.peaks);
     }
 }
 
 /// The `cpal` conversions require values in [-1, 1): outside it, the 24-bit ones overflow.
-fn to_device<T: FromSample<f32>>(sample: f32) -> T {
+fn safe(sample: f32) -> f32 {
     const MAX: f32 = 1.0 - f32::EPSILON / 2.0;
-    let safe = if sample.is_finite() {
+    if sample.is_finite() {
         sample.clamp(-1.0, MAX)
     } else {
         0.0
-    };
-    T::from_sample_(safe)
+    }
 }
 
 /// Device without hardware: the test decides when it asks for audio or fails.
@@ -317,6 +327,10 @@ mod tests {
         })
     }
 
+    fn to_device<T: FromSample<f32>>(sample: f32) -> T {
+        T::from_sample_(safe(sample))
+    }
+
     #[test]
     fn converts_the_limits_of_every_format() {
         for (sample, i16, i24, i32) in [
@@ -382,6 +396,11 @@ mod tests {
                 .all(|frame| *frame == [i16::MAX, i16::MAX, 0, 0])
         );
         assert_eq!(engine.mixer_status().clipped_samples, [100, 0, 100, 0]);
+        let levels = engine.live_status().levels;
+        assert!(levels[0] > 0.999 && levels[0] < 1.0);
+        assert!(levels[1] > 0.999 && levels[1] < 1.0);
+        assert_eq!(levels[2..], [0.0, 0.0]);
+        assert_eq!(engine.live_status().levels, [0.0; 4]);
     }
 
     fn number(name: &str) -> Option<u32> {
@@ -632,6 +651,10 @@ mod tests {
                 engine
                     .set_current_track(usize::from(index), settings)
                     .expect("mixer change");
+                let volumes = vec![1.0 - phase as f32 / 198.0; usize::from(outputs)];
+                engine
+                    .set_output_volumes(0, &volumes)
+                    .expect("master change");
                 mixer_actions += 1;
             }
             if now >= next_action {

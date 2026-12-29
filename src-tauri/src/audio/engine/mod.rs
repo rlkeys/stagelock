@@ -6,6 +6,7 @@
 pub mod clock;
 pub mod health;
 pub mod life_tone;
+pub mod master;
 pub mod mixer;
 pub mod output;
 mod render;
@@ -23,10 +24,11 @@ use super::loader::Song;
 use clock::{EngineClock, SongId, Transport, TransportState};
 use health::{HealthStatus, OutputStats};
 use life_tone::{LEVEL_DB, LifeTone, LifeToneFault, LifeToneSettings, ToneGenerator};
+use master::{Master, OutputVolumes};
 use mixer::{Deck, MAX_GAIN, MixControls, OutputRoute, TrackSettings};
 use output::{OpenOutput, OutputError};
 pub use render::Renderer;
-use render::{Command, Retired, Upcoming};
+use render::{Command, Queues, Retired, Upcoming};
 use timeline::{Action, AtEnd, Repeat, Timeline, TimelineError};
 
 use crate::message::{Explain, Message};
@@ -52,6 +54,10 @@ pub enum EngineError {
     Gain(usize),
     #[error("the output chosen for track {} does not exist on this interface", .0 + 1)]
     Route(usize),
+    #[error("invalid output volume")]
+    MasterGain,
+    #[error("the output does not exist on this interface")]
+    MasterRoute,
     #[error("the song has no click")]
     NoClick,
     #[error("the song has no tempo map")]
@@ -96,6 +102,8 @@ impl Explain for EngineError {
             Self::NoTrack(index) => Message::new("engine.noTrack", self).with("track", index + 1),
             Self::Gain(index) => Message::new("engine.gain", self).with("track", index + 1),
             Self::Route(index) => Message::new("engine.route", self).with("track", index + 1),
+            Self::MasterGain => Message::new("engine.masterGain", self),
+            Self::MasterRoute => Message::new("engine.masterRoute", self),
             Self::NoClick => Message::new("engine.noClick", self),
             Self::NoTempoMap => Message::new("engine.noTempoMap", self),
             Self::ClickGain => Message::new("engine.clickGain", self),
@@ -138,6 +146,18 @@ pub struct TransportStatus {
     /// Inside a section that will repeat.
     pub repeating: bool,
     pub jump_scheduled: bool,
+    /// Master clock when the operator's last jump or repeat took effect.
+    pub corrected_frames: Option<u64>,
+}
+
+/// What the screen follows many times per second.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveStatus {
+    pub transport: TransportStatus,
+    /// Peak at each physical output since the previous call, from 0 to 1. Empty without an open
+    /// output.
+    pub levels: Vec<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -158,6 +178,8 @@ pub struct MixerStatus {
     pub click: Option<ClickStatus>,
     /// Samples clipped at each physical output since the interface was opened.
     pub clipped_samples: Vec<u64>,
+    /// Linear gain of each physical output, from 0 to 1.
+    pub output_gains: Vec<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -197,6 +219,7 @@ struct Shared {
     /// producer.
     control: Mutex<Control>,
     life_tone: Arc<LifeTone>,
+    volumes: Arc<OutputVolumes>,
 }
 
 /// Click of a song, for `Engine::setup`.
@@ -522,8 +545,10 @@ impl Engine {
             control.remember_sent();
         }
         let renderer = Renderer::new(
-            command_receiver,
-            retired_sender,
+            Queues {
+                commands: command_receiver,
+                retired: retired_sender,
+            },
             Arc::clone(&self.0.clock),
             control
                 .current
@@ -531,6 +556,7 @@ impl Engine {
                 .filter(|_| usable)
                 .map(|item| Box::new(item.deck())),
             upcoming,
+            Master::new(Arc::clone(&self.0.volumes), sample_rate),
             ToneGenerator::new(Arc::clone(&self.0.life_tone), sample_rate),
             sample_rate,
         );
@@ -709,6 +735,22 @@ impl Engine {
         Ok(())
     }
 
+    /// Volume of consecutive physical outputs, from `first` on, after the mix. The two sides of a
+    /// pair change together.
+    pub fn set_output_volumes(&self, first: u16, gains: &[f32]) -> Result<(), EngineError> {
+        if !gains.iter().all(|gain| (0.0..=1.0).contains(gain)) {
+            return Err(EngineError::MasterGain);
+        }
+        let control = self.control();
+        let link = control.output.as_ref().ok_or(EngineError::NoOutput)?;
+        let first = usize::from(first);
+        if first + gains.len() > link.stats.clips.channels() {
+            return Err(EngineError::MasterRoute);
+        }
+        self.0.volumes.set(first, gains);
+        Ok(())
+    }
+
     /// Turns the life tone on, adjusts it or turns it off (`None`). Its output cannot have another
     /// use.
     pub fn set_life_tone(&self, settings: Option<LifeToneSettings>) -> Result<(), EngineError> {
@@ -800,6 +842,7 @@ impl Engine {
                 })
             }),
             clipped_samples: clips.map(|clips| clips.totals()).unwrap_or_default(),
+            output_gains: self.0.volumes.iter().take(channels).collect(),
         }
     }
 
@@ -994,7 +1037,24 @@ impl Engine {
             wait_frames: activity.wait,
             repeating: activity.repeating,
             jump_scheduled: activity.jump_scheduled,
+            corrected_frames: self.0.clock.corrected(),
         }
+    }
+
+    /// Clears the level meters: only the main screen may call it.
+    pub fn live_status(&self) -> LiveStatus {
+        let transport = self.status();
+        let control = self.control();
+        let output = control.output.as_ref();
+        LiveStatus {
+            transport,
+            levels: output.map(|o| o.stats.levels.take()).unwrap_or_default(),
+        }
+    }
+
+    /// Master clock.
+    pub fn device_frames(&self) -> u64 {
+        self.0.clock.device_frames()
     }
 }
 
@@ -1637,6 +1697,50 @@ mod tests {
         // In the last bar, too close to the end of the song, there is no bar line left to jump at.
         renderer.process(&mut vec![0.0; 138_000 * 2], 2);
         assert_eq!(engine.jump_bars(song, -1), Err(EngineError::TooLate));
+    }
+
+    #[test]
+    fn each_output_has_its_own_volume_except_for_the_life_tone() {
+        let engine = Engine::default();
+        assert_eq!(
+            engine.set_output_volumes(0, &[0.5]),
+            Err(EngineError::NoOutput)
+        );
+        let (mut renderer, commands) = engine.prepare(48_000);
+        engine.connect(commands, 48_000, stats(3));
+        for gain in [-0.1, 1.1, f32::NAN] {
+            let refused = engine.set_output_volumes(0, &[0.5, gain]);
+            assert_eq!(refused, Err(EngineError::MasterGain));
+        }
+        assert_eq!(
+            engine.set_output_volumes(2, &[0.5, 0.5]),
+            Err(EngineError::MasterRoute)
+        );
+        assert_eq!(engine.mixer_status().output_gains, [1.0; 3]);
+
+        engine
+            .cue_song(song(48_000), &[track(Pair(0))])
+            .expect("cue");
+        let tone = LifeToneSettings {
+            output: 2,
+            level_db: 0.0,
+        };
+        engine.set_life_tone(Some(tone)).expect("turn on");
+        engine
+            .set_output_volumes(0, &[0.5, 0.0, 0.0])
+            .expect("volumes");
+        engine.play().expect("play");
+        // The first block has the ramp.
+        for block in 0..2 {
+            let mut out = vec![0.0_f32; 480 * 3];
+            renderer.take_commands();
+            renderer.process(&mut out, 3);
+            if block == 1 {
+                assert!(out.chunks(3).all(|frame| frame[..2] == [0.5, 0.0]));
+                assert!(out.chunks(3).any(|frame| frame[2] == 1.0));
+            }
+        }
+        assert_eq!(engine.mixer_status().output_gains, [0.5, 0.0, 0.0]);
     }
 
     #[test]
