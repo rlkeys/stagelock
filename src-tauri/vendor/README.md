@@ -21,4 +21,4 @@ Cópia do pacote publicado no crates.io, ativada por `[patch.crates-io]` no `Car
 - `Cargo.toml`: exemplos removidos, assim como os arquivos que não participam do build.
 
 **Quando remover:** quando uma versão publicada do `cpal` abrir drivers ASIO pelo nome sem carregar
-os demais e corrigir a #1432.
+os demais e corrigir a #1432 (correção enviada no [PR #1489](https://github.com/RustAudio/cpal/pull/1489)).

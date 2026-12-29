@@ -34,7 +34,7 @@
   - Tratar perda de dispositivo e `StreamInvalidated` com recuperação controlada. Contar xruns.
   - Validar o processamento com `assert_no_alloc` nos testes (o RTSan não suporta Windows).
   - Reproduzir a falha [#1432](https://github.com/RustAudio/cpal/issues/1432) (mudar o buffer no painel ASIO com o stream aberto) e corrigi-la na cópia do `cpal`. (Corrigida e validada na DUO-CAPTURE EX. A falha original não foi reproduzida com a versão antiga, para não corromper memória de propósito.)
-  - Avaliar a remoção do `Mutex` da callback ASIO no `cpal` e no `asio-sys`. Oferecer as correções ao projeto oficial. (Avaliado: manter o `Mutex`, ver `CLAUDE.md`. O envio da correção da #1432 aguarda autorização.)
+  - Avaliar a remoção do `Mutex` da callback ASIO no `cpal` e no `asio-sys`. Oferecer as correções ao projeto oficial. (Avaliado: manter o `Mutex`, ver `CLAUDE.md`. Correção da #1432 enviada em 2026-12-29: [PR #1489](https://github.com/RustAudio/cpal/pull/1489).)
   - **Performance:** medir o tempo de cada callback em relação ao prazo do buffer (pior caso e média), sem alocar nem bloquear. Meta: pior caso abaixo de 50% do prazo com 12 stems estéreo e o menor buffer estável da interface.
   - **Travamentos:** um driver que não responde ao abrir ou fechar não pode congelar a UI nem deixar comandos esperando para sempre; responder com erro após um prazo.
   - **Carga durante o show:** carregar a próxima música, com muitos stems e resampling, enquanto a atual toca, sem xruns nem falta de memória.

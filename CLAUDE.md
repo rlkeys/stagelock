@@ -46,13 +46,13 @@ Só adicione dependências quando a tarefa atual precisar delas.
 10. **Com a saída aberta, a tela não apaga e o PC não suspende** (`audio/awake.rs`): religar a tela atrasou a callback em mais de um buffer, em 3 de 10 vezes medidas.
 
 ### Limitações conhecidas do `cpal` 0.18.2 (revisar a cada atualização)
-- O backend ASIO usa `Mutex` internamente. É a única exceção tolerada à regra 2. Avaliado na tarefa 1.4c: com o stream aberto e a correção da #1432, só a abertura e o fechamento disputam esses locks, e a regra 7 impede ambos durante a reprodução. Não vale copiar também o `asio-sys`; reavaliar quando o `cpal` publicar o novo host ASIO ([PR #1331](https://github.com/RustAudio/cpal/pull/1331)).
+- O backend ASIO usa `Mutex` internamente. É a única exceção tolerada à regra 2. Avaliado na tarefa 1.4c: com o stream aberto e a correção da #1432, só a abertura e o fechamento disputam esses locks, e a regra 7 impede ambos durante a reprodução. Não vale copiar também o `asio-sys`; reavaliar quando sair uma versão do `cpal` com o novo host ASIO (feature `asio-new`, [PR #1331](https://github.com/RustAudio/cpal/pull/1331), já incorporado ao `master`).
 - Procurar um dispositivo ASIO pelo ID carrega todos os drivers anteriores da lista. Mitigação: cópia do `cpal` em `src-tauri/vendor/cpal` com um pequeno patch, descrito em `src-tauri/vendor/README.md`. Ao atualizar o `cpal`, reaplique ou remova o patch.
 - `Stream::pause` no ASIO deixa de preencher os buffers do driver. Chame `play` uma única vez, ao abrir; pausa é estado do motor.
 - WASAPI funciona só em modo compartilhado, limitado aos canais do mixer do Windows (em geral 2). Multicanal no Windows exige ASIO.
 - [#1393](https://github.com/RustAudio/cpal/issues/1393): timestamps ASIO podem disparar e estourar após ~10 min. Mitigação: regra 5 e `overflow-checks = false` para o `cpal` em dev.
 - [#1302](https://github.com/RustAudio/cpal/issues/1302): enumerar WASAPI em threads de vida curta pode derrubar o processo. Mitigação: regra 6.
-- [#1432](https://github.com/RustAudio/cpal/issues/1432): mudar o buffer no painel ASIO com o stream aberto podia derrubar o processo. Corrigido na cópia do `cpal`: a saída é reaberta e a música fica pausada onde parou.
+- [#1432](https://github.com/RustAudio/cpal/issues/1432): mudar o buffer no painel ASIO com o stream aberto podia derrubar o processo. Corrigido na cópia do `cpal` e enviado ao projeto oficial ([PR #1489](https://github.com/RustAudio/cpal/pull/1489)): a saída é reaberta e a música fica pausada onde parou.
 - Uma interface desconectada pode parar de chamar a callback sem relatar erro. Mitigação: a `audio-control` considera a saída perdida se o relógio ficar parado por 1 s.
 
 ## 4. Ambiente de Desenvolvimento no Windows
