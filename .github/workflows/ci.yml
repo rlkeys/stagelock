@@ -32,7 +32,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, macos-latest]
+        # windows-2025 has MSVC 14.52, which requires Clang 22 (see CONTRIBUTING.md).
+        os: [windows-2022, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:

@@ -13,6 +13,7 @@ By contributing, you agree that your contribution is licensed under the [GPL-3.0
 The requirements and commands for Windows are in the [README](README.md#development-on-windows). Some details:
 
 - **LLVM must be 21.x with a recent Visual Studio:** MSVC 14.51 requires Clang 20 or newer, and `asio-sys` uses bindgen 0.72, with failures reported on Clang 22.
+- **MSVC 14.52 is not supported yet:** it requires Clang 22, so the build stops with "error STL1000: Unexpected compiler version". Use Visual Studio 2022, or 2026 with MSVC 14.51. Adding `-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH` to `BINDGEN_EXTRA_CLANG_ARGS_x86_64_pc_windows_msvc` may also work, but we have not tested it.
 - **`LIBCLANG_PATH`** is the folder of `libclang.dll`, and **`CPAL_ASIO_DIR`** the SDK folder containing `common/` and `host/`. Keep them in the `config.toml` of your `CARGO_HOME`, never in the repository. Without `CPAL_ASIO_DIR`, the build downloads the SDK to `%TEMP%`.
 - **The `-I` flags for ASIO SDK 2.3.5** can go away when `cpal` releases the fix from [PR #1468](https://github.com/RustAudio/cpal/pull/1468).
 
