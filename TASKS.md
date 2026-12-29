@@ -75,14 +75,6 @@
   - Warn the operator not to open the driver panel during the show: each confirmation cuts the sound for about 1 s and leaves the song paused (in Roland's panel, Apply and OK count as two).
   - No operation (loading, listing, opening an interface) may freeze the screen. Hanging or reloading the UI on purpose must not interrupt the audio. (Tested by ear on the DUO-CAPTURE EX on 2026-12-29, including F5 and a 10 s freeze. Soak of 30 min without xruns or late callbacks, worst load 5.5%.)
 
-- [ ] **1.6b Sound Stuck After a Forced Exit:**
-  - On 2026-12-29, `tauri dev` restarted the app while a song played on the DUO-CAPTURE EX. The process took more than 3 minutes to disappear and a loud sound kept playing after it was gone, until the interface was turned off and on. Probable cause, not confirmed: the driver kept repeating its last buffer. No code of ours runs when a process is killed.
-  - Reproduce it at a very low volume, with the operator present: end the process with a song playing, and then with only the life tone. Record what each output does and for how long. Repeat with ASIO4ALL and WASAPI.
-  - **Life tone:** if it keeps sounding, the switcher does not notice the failure and the backup never takes over. Until this is solved, do not rely on it in a show.
-  - Assess a guardian process that waits for the app to end and, if the output was not closed, silences the interface by opening and closing it. Find out whether the driver accepts that while the old process is stuck.
-  - Close the output in the exits that can still be handled: Ctrl+C, closing the console and the end of the Windows session.
-  - Write down the emergency procedure for the operator: turn the interface off and on, with the volume down.
-
 - [ ] **1.7 Phase 1 Acceptance (Stability Criterion):**
   - Run for 2 hours straight in release, without xruns, with seeks and song changes.
   - Repeat part of it with CPU and disk under load. Memory use, of the app and the WebView, must not grow over the test.
@@ -93,7 +85,20 @@
 
 > **macOS:** keeping the screen on while the output is open only works on Windows (`audio/awake.rs`). Implement and test it when a Mac is available.
 
-> **Outputs 3-4:** the DUO-CAPTURE EX has 2 outputs. ASIO4ALL opened with 16 and ran for 1 minute without errors (2026-12-28). Still to be confirmed by ear, before 1.7: that each output plays on the right connector.
+> **Outputs 3-4:** the DUO-CAPTURE EX has 2 outputs. ASIO4ALL opened with 16 and ran for 1 minute without errors (2026-12-28). Still to be confirmed by ear: that each output plays on the right connector. No interface with more outputs is available, so it does not hold back 1.7, which runs on 2 outputs; confirm it before the first show that uses more.
+
+---
+## Before the first show that relies on the life tone
+Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back 1.7 or Phase 2.
+
+- [ ] **1.6b Sound Stuck After a Forced Exit:**
+  - If the app is killed or crashes with the output open, the driver may keep repeating the last bit of sound. Closing the app normally does not cause it.
+  - **Emergency procedure:** turn the volume down and turn the interface off and on. If there is a backup computer, switch to it by hand.
+  - **Life tone:** if it gets stuck too (not tested yet), the switcher does not notice the failure and the backup never takes over. Until this is solved, do not rely on it in a show.
+  - Seen twice on the DUO-CAPTURE EX on 2026-12-29, with a song playing: once when `tauri dev` restarted the app and once by killing it on purpose. The sound only stopped when the interface was turned off. The dead process stays stuck in the driver for a while, with its files and pipes open, although Windows already reports its exit code.
+  - An attempt is in the `output-guard` branch (local, not merged): a helper process that opens the interface again and plays silence when the app dies, and closing the output on Ctrl+C. Its first version did not act on the interface; the current one has not been tried on it.
+  - When resuming, at a very low volume and with the operator present: find out whether the driver accepts being opened while the old process is stuck and whether that stops the sound. If it does not, drop the helper process and keep the procedure above.
+  - Then repeat with only the life tone, with ASIO4ALL and with WASAPI, and run the 30 min soak with the helper process on.
 
 ---
 ## Next phases (detailed after 1.7 is approved)
