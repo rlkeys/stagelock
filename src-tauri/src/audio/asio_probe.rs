@@ -44,13 +44,36 @@ type Reply = Result<DriverReport, String>;
 pub fn list_drivers() -> DeviceList {
     // Lê apenas o registro do Windows; não carrega drivers.
     let names = asio_sys::Asio::new().driver_names();
-    collect(names, |name| {
-        let exe = std::env::current_exe()
-            .map_err(|error| format!("executável do app não encontrado: {error}"))?;
-        let mut command = Command::new(exe);
-        command.arg(PROBE_ARG).arg(name);
-        query(command, REPLY_TIMEOUT)
-    })
+    collect(names, probe_driver)
+}
+
+/// Verifica se o driver carrega e responde antes de abri-lo no app, onde uma falha não teria volta.
+pub fn check_driver(name: &str) -> Result<(), String> {
+    match probe_driver(name)? {
+        report if report.output_channels == 0 => Err("o driver não tem saídas de áudio".into()),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(not(test))]
+fn app_executable() -> std::io::Result<std::path::PathBuf> {
+    std::env::current_exe()
+}
+
+/// O executável dos testes não atende a consultas: os testes com hardware informam o do app.
+#[cfg(test)]
+fn app_executable() -> std::io::Result<std::path::PathBuf> {
+    std::env::var_os("STAGELOCK_APP")
+        .map(Into::into)
+        .ok_or_else(|| std::io::Error::other("defina STAGELOCK_APP"))
+}
+
+fn probe_driver(name: &str) -> Reply {
+    let exe =
+        app_executable().map_err(|error| format!("executável do app não encontrado: {error}"))?;
+    let mut command = Command::new(exe);
+    command.arg(PROBE_ARG).arg(name);
+    query(command, REPLY_TIMEOUT)
 }
 
 fn collect(names: Vec<String>, query: impl Fn(&str) -> Reply) -> DeviceList {

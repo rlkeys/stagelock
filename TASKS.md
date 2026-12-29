@@ -30,11 +30,11 @@
   - Por pista: volume (`f32` linear/dB suavizado), mute/solo e roteamento explícito para qualquer par estéreo ou saída mono física (ex: VS L/R nas saídas 1-2, Guia na saída 3, Click na saída 4).
   - Proteger a saída contra clipping e valores inválidos (NaN/infinito). Testar a mixagem para N canais sem hardware.
 
-- [ ] **1.4c Robustez do Motor:**
+- [x] **1.4c Robustez do Motor:**
   - Tratar perda de dispositivo e `StreamInvalidated` com recuperação controlada. Contar xruns.
   - Validar o processamento com `assert_no_alloc` nos testes (o RTSan não suporta Windows).
-  - Reproduzir a falha [#1432](https://github.com/RustAudio/cpal/issues/1432) (mudar o buffer no painel ASIO com o stream aberto) e corrigi-la na cópia do `cpal`.
-  - Avaliar a remoção do `Mutex` da callback ASIO no `cpal` e no `asio-sys`. Oferecer as correções ao projeto oficial.
+  - Reproduzir a falha [#1432](https://github.com/RustAudio/cpal/issues/1432) (mudar o buffer no painel ASIO com o stream aberto) e corrigi-la na cópia do `cpal`. (Corrigida e validada na DUO-CAPTURE EX. A falha original não foi reproduzida com a versão antiga, para não corromper memória de propósito.)
+  - Avaliar a remoção do `Mutex` da callback ASIO no `cpal` e no `asio-sys`. Oferecer as correções ao projeto oficial. (Avaliado: manter o `Mutex`, ver `CLAUDE.md`. O envio da correção da #1432 aguarda autorização.)
   - **Performance:** medir o tempo de cada callback em relação ao prazo do buffer (pior caso e média), sem alocar nem bloquear. Meta: pior caso abaixo de 50% do prazo com 12 stems estéreo e o menor buffer estável da interface.
   - **Travamentos:** um driver que não responde ao abrir ou fechar não pode congelar a UI nem deixar comandos esperando para sempre; responder com erro após um prazo.
   - **Carga durante o show:** carregar a próxima música, com muitos stems e resampling, enquanto a atual toca, sem xruns nem falta de memória.
@@ -60,6 +60,7 @@
 - [ ] **1.6 Interface Mínima de Teste da Fase 1 (Bancada de Áudio):**
   - Criar uma tela funcional para selecionar a interface de áudio, carregar 3 ou 4 arquivos de teste, rotear cada um para saídas físicas diferentes, ajustar volumes, ativar o Click (BPM) e o Tom de Vida, e testar Play / Pause / Stop / Seek sem engasgos.
   - Exibir medidores de nível, contador de xruns, latência e posição.
+  - Avisar o operador para não abrir o painel do driver durante o show: cada confirmação corta o som por cerca de 1 s e deixa a música pausada (no painel da Roland, Aplicar e OK contam como duas).
   - Nenhuma operação (carregar, listar, abrir interface) pode congelar a tela. Travar ou recarregar a UI de propósito não pode interromper o áudio.
 
 - [ ] **1.7 Aceitação da Fase 1 (Critério de Estabilidade):**
@@ -67,6 +68,8 @@
   - Repetir um trecho com CPU e disco sob carga. O uso de memória, do app e do WebView, não pode crescer ao longo do teste.
   - Desconectar a interface durante a reprodução: o app não pode fechar e o Tom de Vida deve cessar.
   - Registrar interface, driver, buffer e resultado. A Fase 2 só começa após a aprovação.
+
+> **macOS:** manter a tela acesa com a saída aberta só funciona no Windows (`audio/awake.rs`). Implementar e testar quando houver um Mac disponível.
 
 > **Saídas 3-4:** a DUO-CAPTURE EX tem 2 saídas. O ASIO4ALL abriu com 16 e rodou 1 minuto sem erros (2026-12-28). Falta confirmar de ouvido, até a 1.7, que cada saída toca no conector certo.
 

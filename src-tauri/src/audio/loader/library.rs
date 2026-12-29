@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use super::priority::LowPriority;
 use super::{LoadError, LoadProgress, Song, SongSummary, load_folder, memory};
 
 /// Guarda a música pronta. Só a substitui quando a nova termina de carregar.
@@ -36,7 +37,8 @@ impl SongLibrary {
             .store(true, Ordering::Relaxed);
 
         let _loading = lock(&self.0.loading);
-        let available = memory::available_bytes()?;
+        let _priority = LowPriority::enter();
+        let available = memory::available_bytes;
         let song = load_folder(folder, sample_rate, available, &cancel, on_progress)?;
         let summary = song.summary();
         *lock(&self.0.song) = Some(Arc::new(song));

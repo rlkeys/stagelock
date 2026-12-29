@@ -47,13 +47,18 @@ impl Renderer {
         deck: Option<Box<Deck>>,
         sample_rate: u32,
     ) -> Self {
+        // Uma saída nova nunca começa tocando.
+        let (state, position) = match clock.transport() {
+            (TransportState::Playing, position) => (TransportState::Paused, position),
+            other => other,
+        };
         Self {
             commands,
             retired,
             clock,
             deck,
-            state: TransportState::Stopped,
-            position: 0,
+            state,
+            position,
             next_deck: None,
             jump: None,
             gain: 0,
@@ -220,6 +225,7 @@ impl Renderer {
 
 #[cfg(test)]
 mod tests {
+    use assert_no_alloc::assert_no_alloc;
     use rtrb::RingBuffer;
 
     use super::*;
@@ -300,8 +306,10 @@ mod tests {
         /// Uma callback estéreo; devolve o canal esquerdo.
         fn run(&mut self, frames: usize) -> Vec<f32> {
             let mut out = vec![f32::NAN; frames * 2];
-            self.renderer.take_commands();
-            self.renderer.process(&mut out, 2);
+            assert_no_alloc(|| {
+                self.renderer.take_commands();
+                self.renderer.process(&mut out, 2);
+            });
             out.chunks(2).map(|frame| frame[0]).collect()
         }
     }

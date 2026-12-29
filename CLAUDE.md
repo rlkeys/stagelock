@@ -22,6 +22,8 @@ Versões mínimas verificadas em 2026-12-27. `Cargo.lock` e `pnpm-lock.yaml` sã
 - **Comunicação Lock-Free:** `rtrb` 0.4 (SPSC) e `std::sync::atomic`.
 - **Erros e logs:** `thiserror` 2 e `tracing` (nunca na callback de áudio).
 - **Vídeo (Fase 2):** `libmpv` em janela nativa própria, fora do WebView, com decodificação por hardware (D3D11VA / VideoToolbox). A crate de bindings será escolhida em um spike no início da fase.
+- **APIs do Windows:** `windows-sys` 0.61, para reduzir a prioridade do carregamento e manter a tela acesa.
+- **Testes de tempo real:** `assert_no_alloc` 1.1 (só testes, sem a feature padrão, que o desliga em release). O alocador fica em `src/test_alloc.rs`.
 - **Rede / Sincronia (Fase 3):** `rosc` 0.11 (OSC sobre UDP) e `midir` 0.11 (MIDI I/O).
 - **Frontend / UI:** React 19, TypeScript 7, Vite 8, Tailwind CSS 4 (`@tailwindcss/vite`), Vitest 5, pnpm 12. Interface de alto contraste para palco.
 - **Lint / formatação JS:** Biome 2 (`typescript-eslint` ainda não suporta TypeScript 7).
@@ -41,15 +43,17 @@ Só adicione dependências quando a tarefa atual precisar delas.
 7. **Um dispositivo de saída por engine.** Duas interfaces têm relógios distintos e derivam entre si. Não crie, pause ou destrua streams durante a reprodução: play/pause/stop são estados internos do motor.
 8. **Tom de Vida** independe de volume, mute, solo e transporte, e **silencia** quando o watchdog detecta falha: silêncio é o que aciona o chaveamento para o reserva.
 9. `panic = "unwind"` em release: um panic na UI não pode derrubar o áudio.
+10. **Com a saída aberta, a tela não apaga e o PC não suspende** (`audio/awake.rs`): religar a tela atrasou a callback em mais de um buffer, em 3 de 10 vezes medidas.
 
 ### Limitações conhecidas do `cpal` 0.18.2 (revisar a cada atualização)
-- O backend ASIO usa `Mutex` internamente. É a única exceção tolerada à regra 2; a regra 7 evita a disputa por esses locks.
+- O backend ASIO usa `Mutex` internamente. É a única exceção tolerada à regra 2. Avaliado na tarefa 1.4c: com o stream aberto e a correção da #1432, só a abertura e o fechamento disputam esses locks, e a regra 7 impede ambos durante a reprodução. Não vale copiar também o `asio-sys`; reavaliar quando o `cpal` publicar o novo host ASIO ([PR #1331](https://github.com/RustAudio/cpal/pull/1331)).
 - Procurar um dispositivo ASIO pelo ID carrega todos os drivers anteriores da lista. Mitigação: cópia do `cpal` em `src-tauri/vendor/cpal` com um pequeno patch, descrito em `src-tauri/vendor/README.md`. Ao atualizar o `cpal`, reaplique ou remova o patch.
 - `Stream::pause` no ASIO deixa de preencher os buffers do driver. Chame `play` uma única vez, ao abrir; pausa é estado do motor.
 - WASAPI funciona só em modo compartilhado, limitado aos canais do mixer do Windows (em geral 2). Multicanal no Windows exige ASIO.
 - [#1393](https://github.com/RustAudio/cpal/issues/1393): timestamps ASIO podem disparar e estourar após ~10 min. Mitigação: regra 5 e `overflow-checks = false` para o `cpal` em dev.
 - [#1302](https://github.com/RustAudio/cpal/issues/1302): enumerar WASAPI em threads de vida curta pode derrubar o processo. Mitigação: regra 6.
-- [#1432](https://github.com/RustAudio/cpal/issues/1432): mudar o buffer no painel ASIO com o stream aberto pode derrubar o processo. A UI deve avisar o usuário.
+- [#1432](https://github.com/RustAudio/cpal/issues/1432): mudar o buffer no painel ASIO com o stream aberto podia derrubar o processo. Corrigido na cópia do `cpal`: a saída é reaberta e a música fica pausada onde parou.
+- Uma interface desconectada pode parar de chamar a callback sem relatar erro. Mitigação: a `audio-control` considera a saída perdida se o relógio ficar parado por 1 s.
 
 ## 4. Ambiente de Desenvolvimento no Windows
 - Requisitos: Visual Studio com C++ (MSVC) e Windows SDK, WebView2, Node >= 22.13, rustup, LLVM **21.x** e SDK do ASIO.
@@ -67,5 +71,6 @@ Só adicione dependências quando a tarefa atual precisar delas.
   - Em `src-tauri`: `cargo fmt --check`, `cargo check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
   - Na raiz: `pnpm check`, `pnpm test`, `pnpm build`.
 - Testes automatizados não podem exigir hardware de áudio. O que depende de hardware entra no roteiro de teste manual.
-- Teste de estabilidade com uma interface real (`soak_on_real_hardware`, em `audio/engine/output.rs`): `STAGELOCK_DEVICE="asio:<driver>" STAGELOCK_MINUTES=30 cargo test --release -- --ignored --nocapture soak`. Rode-o ao mexer na callback ou atualizar o `cpal`.
+- Teste de estabilidade com uma interface real (`soak_on_real_hardware`, em `audio/engine/output.rs`): `STAGELOCK_DEVICE="asio:<driver>" STAGELOCK_MINUTES=30 cargo test --release -- --ignored --nocapture soak`. Rode-o ao mexer na callback ou atualizar o `cpal`. `STAGELOCK_LOAD=0` desliga o carregamento em paralelo.
+- Outros testes manuais: `reopening_real_hardware_does_not_leak` (memória) e `recovery_on_real_hardware`, em `audio/control.rs` (mudar o buffer e desconectar a interface; exige `STAGELOCK_APP`).
 - Ao concluir uma tarefa e passar nos testes, pare e reporte o que foi feito e como testar manualmente.

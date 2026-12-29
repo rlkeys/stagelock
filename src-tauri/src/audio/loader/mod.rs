@@ -4,6 +4,7 @@
 mod decode;
 pub mod library;
 mod memory;
+mod priority;
 mod resample;
 
 use std::fmt;
@@ -186,11 +187,11 @@ pub enum LoadError {
 }
 
 /// Carrega os stems da pasta. Os que não puderem ser lidos ficam de fora e são relatados na música;
-/// só há erro se nenhum servir. `available` é a RAM livre, em bytes.
+/// só há erro se nenhum servir. `available` consulta a RAM livre, em bytes.
 fn load_folder(
     folder: &Path,
     sample_rate: u32,
-    available: u64,
+    available: impl Fn() -> Result<u64, LoadError>,
     cancel: &AtomicBool,
     on_progress: impl FnMut(LoadProgress),
 ) -> Result<Song, LoadError> {
@@ -204,12 +205,18 @@ fn load_folder(
     } = list_folder(folder)?;
     let files = inspect_all(paths, cancel, &mut rejected)?;
     let required = memory::required_bytes(files.iter().map(|file| &file.info), sample_rate);
-    memory::check_budget(required, available)?;
+    memory::check_budget(required, available()?)?;
 
     let work = files.iter().map(|file| file.work(sample_rate)).sum();
     let mut progress = Progress::new(work, on_progress);
     let mut stems = Vec::with_capacity(files.len());
-    for file in files {
+    let mut files = files.into_iter();
+    while let Some(file) = files.next() {
+        // Outro programa pode ter ocupado a RAM desde o início. Desistir é melhor que forçar o
+        // sistema a mandar para o disco a música que está tocando.
+        let pending = std::iter::once(&file).chain(files.as_slice());
+        let pending = memory::required_bytes(pending.map(|file| &file.info), sample_rate);
+        memory::check_budget(pending, available()?)?;
         progress.start_stem(&file.name, file.work(sample_rate));
         match guarded(|| load_stem(&file, sample_rate, cancel, &mut progress)) {
             Ok(channels) => stems.push(Stem {
@@ -448,7 +455,7 @@ impl<F: FnMut(LoadProgress)> Progress<F> {
 }
 
 #[cfg(test)]
-mod test_files;
+pub mod test_files;
 
 #[cfg(test)]
 mod tests {
@@ -456,7 +463,7 @@ mod tests {
     use super::*;
     use hound::{SampleFormat, WavSpec};
 
-    const PLENTY: u64 = u64::MAX;
+    const PLENTY: fn() -> Result<u64, LoadError> = || Ok(u64::MAX);
 
     fn load(folder: &Path, sample_rate: u32) -> Result<Song, LoadError> {
         load_folder(folder, sample_rate, PLENTY, &AtomicBool::new(false), |_| {})
@@ -662,9 +669,15 @@ mod tests {
         pulse_wav(&dir.join("a.wav"), 48_000, 1000, 500);
         let mut progress = 0;
 
-        let error = load_folder(dir.path(), 48_000, 0, &AtomicBool::new(false), |_| {
-            progress += 1;
-        })
+        let error = load_folder(
+            dir.path(),
+            48_000,
+            || Ok(0),
+            &AtomicBool::new(false),
+            |_| {
+                progress += 1;
+            },
+        )
         .expect_err("deve falhar");
 
         assert!(matches!(

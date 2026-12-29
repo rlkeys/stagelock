@@ -207,7 +207,6 @@ impl Device {
 
         let state_cb = Arc::clone(&state);
         let asio_streams = driver.streams();
-        let mut current_buffer_size = buffer_size as i32;
         let mut last_buffer_index: i32 = -1;
 
         let time_base = Arc::new(TimeBase::default());
@@ -235,18 +234,6 @@ impl Device {
                 Some(ref asio_stream) => asio_stream,
                 None => return,
             };
-
-            // Resize the buffer only when the driver issues a buffer size change request.
-            // In normal operation this branch is never taken.
-            if asio_stream.buffer_size != current_buffer_size {
-                current_buffer_size = asio_stream.buffer_size;
-                interleaved.resize(
-                    current_buffer_size as usize
-                        * num_channels as usize
-                        * sample_format.sample_size(),
-                    0,
-                );
-            }
 
             let hardware_input_latency = hardware_input_latency.load(Ordering::Relaxed) as usize;
 
@@ -545,7 +532,6 @@ impl Device {
 
         let state_cb = Arc::clone(&state);
         let asio_streams = driver.streams();
-        let mut current_buffer_size = buffer_size as i32;
         let mut last_buffer_index: i32 = -1;
 
         let time_base = Arc::new(TimeBase::default());
@@ -571,18 +557,6 @@ impl Device {
                 Some(ref mut asio_stream) => asio_stream,
                 None => return,
             };
-
-            // Resize the buffer only when the driver issues a buffer size change request.
-            // In normal operation this branch is never taken.
-            if asio_stream.buffer_size != current_buffer_size {
-                current_buffer_size = asio_stream.buffer_size;
-                interleaved.resize(
-                    current_buffer_size as usize
-                        * num_channels as usize
-                        * sample_format.sample_size(),
-                    0,
-                );
-            }
 
             let hardware_output_latency = hardware_output_latency.load(Ordering::Relaxed) as usize;
 
@@ -954,7 +928,6 @@ impl Device {
             }
         };
         let driver_for_latency = driver.clone();
-        let asio_streams_for_event = driver.streams();
 
         // Debounce timer: wait for ASIO_EVENT_DEBOUNCE of silence after the most recent event
         // before delivering to the user. Exits when `timer_tx` is dropped, which happens when the
@@ -1004,10 +977,11 @@ impl Device {
                 } => match msg {
                     sys::AsioMessageSelectors::kAsioSelectorSupported => {
                         // Signal which selectors this stream opts into.
+                        // StageLock patch: kAsioBufferSizeChange is not claimed, so that drivers
+                        // fall back to kAsioResetRequest (RustAudio/cpal#1432).
                         matches!(
                             sys::AsioMessageSelectors::from_i64(value as i64),
-                            Some(sys::AsioMessageSelectors::kAsioBufferSizeChange)
-                                | Some(sys::AsioMessageSelectors::kAsioOverload)
+                            Some(sys::AsioMessageSelectors::kAsioOverload)
                         )
                     }
                     sys::AsioMessageSelectors::kAsioResetRequest => {
@@ -1052,20 +1026,15 @@ impl Device {
                         false
                     }
                     sys::AsioMessageSelectors::kAsioBufferSizeChange => {
-                        if value > 0 {
-                            let mut streams = asio_streams_for_event
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner());
-                            let stream = if is_input {
-                                streams.input.as_mut()
-                            } else {
-                                streams.output.as_mut()
-                            };
-                            if let Some(s) = stream {
-                                s.buffer_size = value;
-                            }
+                        // StageLock patch: the buffers made by ASIOCreateBuffers keep their old
+                        // length, so the stream must be rebuilt (RustAudio/cpal#1432).
+                        if StreamState::load(&state, Ordering::Acquire) != StreamState::Starting {
+                            let _ = timer_tx.send(Error::with_message(
+                                ErrorKind::StreamInvalidated,
+                                "Buffer size was changed by the ASIO driver",
+                            ));
                         }
-                        true
+                        false
                     }
                     _ => false,
                 },

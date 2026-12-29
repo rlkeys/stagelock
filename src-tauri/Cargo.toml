@@ -31,8 +31,10 @@ tracing-subscriber = "0.3.24"
 [target.'cfg(windows)'.dependencies]
 asio-sys = "0.4.0" # mesma versão usada pelo cpal
 cpal = { version = "0.18.2", features = ["asio", "realtime"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Power", "Win32_System_Threading"] }
 
 [dev-dependencies]
+assert_no_alloc = { version = "1.1.2", default-features = false }
 hound = "3.5.1"
 
 # Cópia do 0.18.2 que abre um driver ASIO pelo nome sem carregar os demais. Ver vendor/README.md.

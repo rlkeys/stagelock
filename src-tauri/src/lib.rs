@@ -1,9 +1,11 @@
 mod audio;
+#[cfg(test)]
+mod test_alloc;
 
 use std::path::PathBuf;
 
 use audio::EngineInfo;
-use audio::control::AudioControl;
+use audio::control::{AudioControl, OutputStatus};
 use audio::device::DeviceList;
 use audio::engine::mixer::TrackSettings;
 use audio::engine::output::{OutputInfo, OutputRequest};
@@ -72,6 +74,12 @@ async fn close_output(audio: State<'_, AudioControl>) -> Result<(), String> {
         .await
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())
+}
+
+/// Estado da saída, xruns e carga da callback.
+#[tauri::command]
+fn output_status(audio: State<'_, AudioControl>) -> OutputStatus {
+    audio.output_status()
 }
 
 /// Coloca no motor a última música carregada, parada no início. `tracks` segue a ordem dos stems.
@@ -148,6 +156,7 @@ pub fn run() {
             cancel_song_load,
             open_output,
             close_output,
+            output_status,
             cue_song,
             set_track,
             mixer_status,

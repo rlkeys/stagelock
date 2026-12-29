@@ -4,6 +4,7 @@
 //! `audio-control`, que pode ficar segundos ocupada listando dispositivos.
 
 pub mod clock;
+pub mod health;
 pub mod mixer;
 pub mod output;
 mod render;
@@ -15,9 +16,11 @@ use serde::Serialize;
 
 use super::loader::Song;
 use clock::{EngineClock, TransportState};
+use health::{HealthStatus, OutputStats};
 use mixer::{Deck, MAX_GAIN, MixControls, TrackSettings};
-use output::{ClipCounters, OpenOutput, OutputError, OutputRequest};
-use render::{Command, Renderer};
+use output::{OpenOutput, OutputError};
+use render::Command;
+pub use render::Renderer;
 
 const COMMAND_QUEUE: usize = 64;
 const RETIRED_QUEUE: usize = 8;
@@ -112,7 +115,7 @@ impl Cued {
 struct Link {
     commands: Producer<Command>,
     sample_rate: u32,
-    clips: Arc<ClipCounters>,
+    stats: Arc<OutputStats>,
 }
 
 impl Link {
@@ -147,22 +150,38 @@ impl Engine {
 
     /// Abre o dispositivo e passa a enviar os comandos a ele. A saída anterior já deve ter sido
     /// fechada.
-    pub fn open_output(&self, request: &OutputRequest) -> Result<ActiveOutput, OutputError> {
-        let (renderer, commands, retired) = self.prepare(request.sample_rate);
-        let device = output::open(request, renderer)?;
-        self.connect(commands, request.sample_rate, Arc::clone(&device.clips));
+    pub fn open_output(
+        &self,
+        sample_rate: u32,
+        open: impl FnOnce(Renderer) -> Result<OpenOutput, OutputError>,
+    ) -> Result<ActiveOutput, OutputError> {
+        let (renderer, commands, retired) = self.prepare(sample_rate);
+        let device = open(renderer)?;
+        self.connect(commands, sample_rate, Arc::clone(&device.stats));
         Ok(ActiveOutput { device, retired })
     }
 
     /// Fecha o dispositivo. Antes, use `disconnect`.
     pub fn close_output(&self, output: ActiveOutput) {
         drop(output);
-        // Sem a callback, ninguém mais atualiza o transporte.
+        self.rewind();
+    }
+
+    /// Fecha um dispositivo que falhou. A música que tocava fica pausada onde parou.
+    pub fn close_lost_output(&self, output: ActiveOutput) {
+        drop(output);
+        if let (TransportState::Playing, position) = self.0.clock.transport() {
+            self.0.clock.set_transport(TransportState::Paused, position);
+        }
+    }
+
+    /// Volta ao início sem a callback, que é quem atualiza o transporte com a saída aberta.
+    pub fn rewind(&self) {
         self.0.clock.set_transport(TransportState::Stopped, 0);
     }
 
     /// Cria o processamento de uma nova saída, com a música atual e seus ajustes, se ela servir para a
-    /// taxa.
+    /// taxa. A posição deixada por uma saída que falhou é mantida.
     fn prepare(&self, sample_rate: u32) -> (Renderer, Producer<Command>, Consumer<Box<Deck>>) {
         let (commands, command_receiver) = RingBuffer::new(COMMAND_QUEUE);
         let (retired_sender, retired) = RingBuffer::new(RETIRED_QUEUE);
@@ -170,6 +189,9 @@ impl Engine {
         control
             .cued
             .take_if(|cued| cued.song.sample_rate != sample_rate);
+        if control.cued.is_none() {
+            self.rewind();
+        }
         let renderer = Renderer::new(
             command_receiver,
             retired_sender,
@@ -180,16 +202,21 @@ impl Engine {
         (renderer, commands, retired)
     }
 
-    fn connect(&self, commands: Producer<Command>, sample_rate: u32, clips: Arc<ClipCounters>) {
+    fn connect(&self, commands: Producer<Command>, sample_rate: u32, stats: Arc<OutputStats>) {
         self.control().output = Some(Link {
             commands,
             sample_rate,
-            clips,
+            stats,
         });
     }
 
+    /// Deixa de enviar comandos a uma saída que falhou, antes de `close_lost_output`.
+    pub fn release_output(&self) {
+        self.control().output = None;
+    }
+
     /// Deixa de enviar comandos, antes de fechar a saída. Recusa durante a reprodução, a menos que
-    /// a saída tenha falhado ou o app esteja encerrando (`force`).
+    /// o app esteja encerrando (`force`).
     pub fn disconnect(&self, force: bool) -> Result<(), EngineError> {
         let mut control = self.control();
         if !force && self.0.clock.transport().0 == TransportState::Playing {
@@ -219,7 +246,7 @@ impl Engine {
         }
         for (index, track) in tracks.iter().enumerate() {
             check_gain(index, track)?;
-            check_route(index, track, output.clips.channels())?;
+            check_route(index, track, output.stats.clips.channels())?;
         }
         let cued = Cued {
             song,
@@ -242,7 +269,7 @@ impl Engine {
         check_gain(index, &settings)?;
         // Após trocar de interface, a saída atual pode não existir; o volume ainda pode mudar.
         if settings.output != current.output {
-            check_route(index, &settings, output.clips.channels())?;
+            check_route(index, &settings, output.stats.clips.channels())?;
         }
         cued.controls.set(index, settings);
         Ok(())
@@ -250,7 +277,7 @@ impl Engine {
 
     pub fn mixer_status(&self) -> MixerStatus {
         let control = self.control();
-        let clips = control.output.as_ref().map(|output| &output.clips);
+        let clips = control.output.as_ref().map(|output| &output.stats.clips);
         let channels = clips.map_or(0, |clips| clips.channels());
         let tracks = control.cued.iter().flat_map(|cued| {
             let stems = cued.song.stems.iter().zip(cued.controls.iter());
@@ -264,6 +291,13 @@ impl Engine {
             tracks: tracks.collect(),
             clipped_samples: clips.map(|clips| clips.totals()).unwrap_or_default(),
         }
+    }
+
+    /// `None` sem saída aberta.
+    pub fn output_health(&self) -> Option<HealthStatus> {
+        let control = self.control();
+        let output = control.output.as_ref()?;
+        Some(output.stats.health.status())
     }
 
     pub fn play(&self) -> Result<(), EngineError> {
@@ -328,6 +362,8 @@ mod tests {
     use super::mixer::OutputRoute::{self, Mono, Pair};
     use super::*;
     use crate::audio::loader::Stem;
+    use crate::test_alloc::live_bytes;
+    use assert_no_alloc::assert_no_alloc;
 
     fn song(sample_rate: u32) -> Arc<Song> {
         Arc::new(Song {
@@ -350,8 +386,8 @@ mod tests {
         }
     }
 
-    fn clips(channels: u16) -> Arc<ClipCounters> {
-        Arc::new(ClipCounters::new(channels))
+    fn stats(channels: u16) -> Arc<OutputStats> {
+        Arc::new(OutputStats::new(channels, 48_000))
     }
 
     #[test]
@@ -364,7 +400,7 @@ mod tests {
         );
 
         let (_renderer, commands, _retired) = engine.prepare(48_000);
-        engine.connect(commands, 48_000, clips(2));
+        engine.connect(commands, 48_000, stats(2));
         assert_eq!(engine.play(), Err(EngineError::NoSong));
         assert_eq!(
             engine.cue(song(44_100), &[track(Pair(0))]),
@@ -386,7 +422,7 @@ mod tests {
     fn the_output_cannot_be_replaced_while_playing_unless_forced() {
         let engine = Engine::default();
         let (mut renderer, commands, _retired) = engine.prepare(48_000);
-        engine.connect(commands, 48_000, clips(2));
+        engine.connect(commands, 48_000, stats(2));
         engine
             .cue(song(48_000), &[track(Pair(0))])
             .expect("preparar");
@@ -404,14 +440,14 @@ mod tests {
     fn a_new_output_keeps_the_song_and_the_clock_if_the_rate_matches() {
         let engine = Engine::default();
         let (mut renderer, commands, _retired) = engine.prepare(48_000);
-        engine.connect(commands, 48_000, clips(2));
+        engine.connect(commands, 48_000, stats(2));
         engine
             .cue(song(48_000), &[track(Pair(0))])
             .expect("preparar");
         renderer.process(&mut [0.0; 20], 2);
 
         let (mut renderer, commands, _retired) = engine.prepare(48_000);
-        engine.connect(commands, 48_000, clips(2));
+        engine.connect(commands, 48_000, stats(2));
         engine.play().expect("tocar");
         let mut out = [0.0; 20];
         renderer.take_commands();
@@ -431,7 +467,7 @@ mod tests {
             Err(EngineError::NoOutput)
         );
         let (_renderer, commands, _retired) = engine.prepare(48_000);
-        engine.connect(commands, 48_000, clips(4));
+        engine.connect(commands, 48_000, stats(4));
         assert_eq!(
             engine.set_track(0, track(Mono(0))),
             Err(EngineError::NoSong)
@@ -477,14 +513,14 @@ mod tests {
     fn settings_survive_a_smaller_interface_and_missing_outputs_stay_silent() {
         let engine = Engine::default();
         let (_renderer, commands, _retired) = engine.prepare(48_000);
-        engine.connect(commands, 48_000, clips(4));
+        engine.connect(commands, 48_000, stats(4));
         engine
             .cue(song(48_000), &[track(Mono(3))])
             .expect("preparar");
         assert!(engine.mixer_status().tracks[0].output_available);
 
         let (mut renderer, commands, _retired) = engine.prepare(48_000);
-        engine.connect(commands, 48_000, clips(2));
+        engine.connect(commands, 48_000, stats(2));
         let quieter = TrackSettings {
             gain: 0.5,
             ..track(Mono(3))
@@ -499,5 +535,34 @@ mod tests {
         renderer.take_commands();
         renderer.process(&mut out, 2);
         assert_eq!(out, [0.0; 20]);
+    }
+
+    /// A callback devolve tudo o que recebe, e nada sobra ao trocar de música ou reabrir a saída.
+    #[test]
+    fn memory_returns_to_the_initial_level_after_many_songs_and_outputs() {
+        let engine = Engine::default();
+        let cycle = || {
+            let mut out = [0_i32; 1024];
+            let (renderer, commands, mut retired) = engine.prepare(48_000);
+            let stats = stats(2);
+            engine.connect(commands, 48_000, Arc::clone(&stats));
+            let mut callback = output::Callback::new(renderer, stats);
+            for _ in 0..3 {
+                engine
+                    .cue(song(48_000), &[track(Pair(0))])
+                    .expect("preparar");
+                engine.play().expect("tocar");
+                assert_no_alloc(|| callback.fill(&mut out));
+                while retired.pop().is_ok() {}
+            }
+            engine.disconnect(true).expect("desconectar");
+        };
+        // O primeiro ciclo inclui o que fica alocado uma única vez.
+        cycle();
+        let baseline = live_bytes();
+        for _ in 0..500 {
+            cycle();
+        }
+        assert_eq!(live_bytes(), baseline);
     }
 }

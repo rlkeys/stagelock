@@ -2,6 +2,7 @@
 
 #[cfg(windows)]
 pub mod asio_probe;
+mod awake;
 pub mod control;
 pub mod device;
 pub mod engine;
