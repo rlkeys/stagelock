@@ -1,24 +1,24 @@
-# Dependências modificadas
+# Modified dependencies
 
 ## cpal 0.18.2 (Apache-2.0)
 
-Cópia do pacote publicado no crates.io, ativada por `[patch.crates-io]` no `Cargo.toml`.
+Copy of the package published on crates.io, enabled by `[patch.crates-io]` in `Cargo.toml`.
 
-**Motivos:**
+**Reasons:**
 
-- Ao procurar um dispositivo ASIO pelo ID, o `cpal` carrega todos os drivers anteriores da lista. Um
-  deles com defeito poderia travar ou derrubar o app.
-- [#1432](https://github.com/RustAudio/cpal/issues/1432): ao mudar o buffer no painel do driver, o
-  `cpal` passava a escrever além do fim dos buffers, o que podia derrubar o processo.
+- When looking up an ASIO device by ID, `cpal` loads every driver listed before it. A faulty one
+  could hang or crash the app.
+- [#1432](https://github.com/RustAudio/cpal/issues/1432): when the buffer was changed in the driver
+  panel, `cpal` started writing past the end of the buffers, which could crash the process.
 
-**Alterações** (marcadas com `StageLock patch` no código):
+**Changes** (marked with `StageLock patch` in the code):
 
-- `src/host/asio/mod.rs`: `device_by_id` próprio, que carrega só o driver pedido.
-- `src/host/asio/device.rs`: `Device::by_name` e `Device::from_driver`, este extraído de
-  `Devices::next` sem mudar o comportamento.
-- `src/host/asio/stream.rs`: `kAsioBufferSizeChange` não é mais anunciado e, se chegar, vira
-  `StreamInvalidated`. As callbacks não redimensionam mais o buffer.
-- `Cargo.toml`: exemplos removidos, assim como os arquivos que não participam do build.
+- `src/host/asio/mod.rs`: its own `device_by_id`, which loads only the requested driver.
+- `src/host/asio/device.rs`: `Device::by_name` and `Device::from_driver`, the latter extracted from
+  `Devices::next` without changing its behavior.
+- `src/host/asio/stream.rs`: `kAsioBufferSizeChange` is no longer advertised and, if it arrives,
+  becomes `StreamInvalidated`. The callbacks no longer resize the buffer.
+- `Cargo.toml`: examples removed, along with the files that take no part in the build.
 
-**Quando remover:** quando uma versão publicada do `cpal` abrir drivers ASIO pelo nome sem carregar
-os demais e corrigir a #1432 (correção enviada no [PR #1489](https://github.com/RustAudio/cpal/pull/1489)).
+**When to remove:** when a published version of `cpal` opens ASIO drivers by name without loading
+the others and fixes #1432 (fix submitted in [PR #1489](https://github.com/RustAudio/cpal/pull/1489)).

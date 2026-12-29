@@ -1,7 +1,7 @@
-//! Vigia o motor e renova a licença do Tom de Vida enquanto tudo estiver bem.
+//! Watches the engine and renews the life tone's permit while everything is fine.
 //!
-//! Não observa a UI nem a `audio-control`: uma tela travada ou uma listagem lenta não param o áudio
-//! e não podem tirar o show deste computador.
+//! It does not watch the UI or `audio-control`: a frozen screen or a slow device listing does not
+//! stop the audio and must not take the show away from this computer.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -12,13 +12,13 @@ use super::engine::life_tone::LifeToneFault;
 use super::loader::priority;
 
 const INTERVAL: Duration = Duration::from_millis(100);
-/// Tempo sem aceitar comandos para considerar o motor travado.
+/// Time without accepting commands after which the engine is considered stuck.
 const STUCK_LIMIT: Duration = Duration::from_secs(1);
-/// Falhas da callback em `OVERLOAD_WINDOW` que indicam mais que um engasgo isolado.
+/// Callback failures within `OVERLOAD_WINDOW` that indicate more than an isolated glitch.
 const OVERLOAD_FAILURES: u64 = 10;
 const OVERLOAD_WINDOW: Duration = Duration::from_secs(1);
 
-/// Inicia a vigilância, até o fim do app.
+/// Starts watching, until the app exits.
 pub fn spawn(engine: Engine) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name("audio-watchdog".into())
@@ -35,13 +35,13 @@ pub fn spawn(engine: Engine) -> std::io::Result<()> {
 
 pub struct Watchdog {
     engine: Engine,
-    /// Desde quando o motor não aceita comandos.
+    /// Since when the engine has not accepted commands.
     stuck_since: Option<Instant>,
-    /// Total de falhas da callback em cada verificação recente.
+    /// Total callback failures at each recent check.
     failures: VecDeque<(Instant, u64)>,
 }
 
-/// O mesmo atraso pode aparecer em mais de um contador.
+/// The same delay may show up in more than one counter.
 fn failure_count(health: &HealthStatus) -> u64 {
     let counters = [health.over_deadline, health.late, health.driver_xruns];
     counters.into_iter().max().unwrap_or(0)
@@ -62,7 +62,7 @@ impl Watchdog {
         match fault {
             Some(fault) => {
                 if tone.fault().is_none() {
-                    tracing::error!(?fault, "falha no motor de áudio");
+                    tracing::error!(?fault, "audio engine fault");
                 }
                 tone.trip(fault);
             }
@@ -87,11 +87,11 @@ impl Watchdog {
 
     fn is_overloaded(&mut self, now: Instant, total: u64) -> bool {
         if self.failures.back().is_some_and(|(_, last)| *last > total) {
-            // Os contadores recomeçam a cada saída aberta.
+            // The counters restart each time an output opens.
             self.failures.clear();
         }
         self.failures.push_back((now, total));
-        // Mantém uma medida mais antiga que a janela, para comparar.
+        // Keeps one measurement older than the window, for comparison.
         let old = |(at, _): &(Instant, u64)| now.saturating_duration_since(*at) >= OVERLOAD_WINDOW;
         while self.failures.get(1).is_some_and(old) {
             self.failures.pop_front();
@@ -120,7 +120,7 @@ mod tests {
 
     fn open(engine: &Engine) -> (OpenOutput, SimulatedDevice) {
         let request = OutputRequest {
-            device_id: "asio:Teste".into(),
+            device_id: "asio:Test".into(),
             sample_rate: RATE,
             buffer_frames: None,
         };
@@ -130,7 +130,7 @@ mod tests {
             device = Some(simulated);
             Ok(output)
         });
-        (output.expect("abrir"), device.expect("dispositivo"))
+        (output.expect("open"), device.expect("device"))
     }
 
     impl Rig {
@@ -141,7 +141,7 @@ mod tests {
                 output: 1,
                 level_db: -12.0,
             };
-            engine.set_life_tone(Some(tone)).expect("ligar o tom");
+            engine.set_life_tone(Some(tone)).expect("turn on the tone");
             Self {
                 watchdog: Watchdog::new(engine.clone()),
                 engine,
@@ -157,7 +157,7 @@ mod tests {
             self.device = device;
         }
 
-        /// 100 ms de show, com o watchdog ativo.
+        /// 100 ms of show, with the watchdog running.
         fn tick(&mut self) {
             self.now += INTERVAL;
             self.watchdog.check(self.now);
@@ -169,7 +169,7 @@ mod tests {
         }
 
         fn add_xruns(&self, count: u64) {
-            let output = self.output.as_ref().expect("saída");
+            let output = self.output.as_ref().expect("output");
             (0..count).for_each(|_| output.stats.health.count_driver_xrun());
         }
     }
@@ -222,13 +222,13 @@ mod tests {
         rig.engine.release_output();
         assert_eq!(rig.fault(), Some(LifeToneFault::OutputLost));
         rig.engine
-            .close_lost_output(rig.output.take().expect("saída"));
-        // Rearmado agora, voltaria sozinho ao reconectar.
+            .close_lost_output(rig.output.take().expect("output"));
+        // If rearmed now, it would come back by itself on reconnection.
         assert!(rig.engine.rearm_life_tone().is_err());
         rig.open();
         (0..10).for_each(|_| rig.tick());
         assert_eq!(rig.fault(), Some(LifeToneFault::OutputLost));
-        rig.engine.rearm_life_tone().expect("rearmar");
+        rig.engine.rearm_life_tone().expect("rearm");
         assert_eq!(rig.fault(), None);
     }
 }

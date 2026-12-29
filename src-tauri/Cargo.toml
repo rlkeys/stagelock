@@ -1,14 +1,14 @@
 [package]
 name = "rl-stagelock"
 version = "0.1.0"
-description = "Show control e playback multicanal para palco"
+description = "Show control and multichannel playback for the stage"
 license = "GPL-3.0-only"
 edition = "2024"
 rust-version = "1.101"
 publish = false
 
 [lib]
-# O sufixo `_lib` evita colisão com o nome do binário no Windows (rust-lang/cargo#8519).
+# The `_lib` suffix avoids a clash with the binary name on Windows (rust-lang/cargo#8519).
 name = "rl_stagelock_lib"
 crate-type = ["rlib"]
 
@@ -29,7 +29,7 @@ tracing = "0.1.45"
 tracing-subscriber = "0.3.24"
 
 [target.'cfg(windows)'.dependencies]
-asio-sys = "0.4.0" # mesma versão usada pelo cpal
+asio-sys = "0.4.0" # same version used by cpal
 cpal = { version = "0.18.2", features = ["asio", "realtime"] }
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Power", "Win32_System_Threading"] }
 
@@ -37,17 +37,17 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Syste
 assert_no_alloc = { version = "1.1.2", default-features = false }
 hound = "3.5.1"
 
-# Cópia do 0.18.2 que abre um driver ASIO pelo nome sem carregar os demais. Ver vendor/README.md.
+# Copy of 0.18.2 that opens an ASIO driver by name without loading the others. See vendor/README.md.
 [patch.crates-io]
 cpal = { path = "vendor/cpal" }
 
-# Crates de áudio precisam ser utilizáveis também em debug. Não use package."*":
-# ele otimizaria também proc-macros e build scripts, multiplicando o tempo de compilação.
+# Audio crates must be usable in debug too. Do not use package."*": it would also optimize
+# proc-macros and build scripts, multiplying the compile time.
 [profile.dev.package]
-cpal = { opt-level = 3, overflow-checks = false } # overflow: evita panic por RustAudio/cpal#1393
+cpal = { opt-level = 3, overflow-checks = false } # overflow: avoids a panic from RustAudio/cpal#1393
 audioadapter-buffers = { opt-level = 3 }
 realfft = { opt-level = 3 }
-# O código genérico do rubato e do rustfft é compilado aqui; sem isto, o resampling fica ~14x mais lento.
+# Generic code from rubato and rustfft is compiled here; without this, resampling is ~14x slower.
 rl-stagelock = { opt-level = 2 }
 rubato = { opt-level = 3 }
 rustfft = { opt-level = 3 }
@@ -61,6 +61,6 @@ symphonia-format-riff = { opt-level = 3 }
 codegen-units = 1
 lto = true
 opt-level = 3
-# Um panic na UI não pode derrubar o áudio; por isso não usamos "abort".
+# A panic in the UI must not bring down the audio, so we do not use "abort".
 panic = "unwind"
 strip = true

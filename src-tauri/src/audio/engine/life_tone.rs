@@ -1,9 +1,9 @@
-//! Tom de Vida: 1 kHz contínuo em uma saída exclusiva. O silêncio dele aciona o chaveamento para o
-//! computador reserva.
+//! Life tone: a continuous 1 kHz tone on a dedicated output. Its silence triggers the switch to the
+//! backup computer.
 //!
-//! Soa em qualquer estado do transporte e só enquanto o watchdog renovar a licença. Depois de uma
-//! falha, continua em silêncio até ser rearmado: um tom que voltasse sozinho poderia devolver o
-//! público a um computador parado.
+//! It plays in any transport state, but only while the watchdog renews its permit. After a fault it
+//! stays silent until rearmed: a tone that came back by itself could return the audience to a
+//! stopped computer.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
@@ -13,30 +13,30 @@ use serde::{Deserialize, Serialize};
 use super::timeline::fade_frames;
 
 const FREQUENCY: u32 = 1000;
-/// Áudio que pode ser produzido sem a licença ser renovada.
+/// Audio that may be produced without the permit being renewed.
 const PERMIT_MS: u32 = 1000;
 pub const LEVEL_DB: std::ops::RangeInclusive<f32> = -60.0..=0.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LifeToneSettings {
-    /// Saída física, contada a partir de 0. Nada mais pode usá-la.
+    /// Physical output, counted from 0. Nothing else may use it.
     pub output: u16,
-    /// Nível de pico, em dBFS.
+    /// Peak level, in dBFS.
     pub level_db: f32,
 }
 
-/// Por que o tom foi silenciado.
+/// Why the tone was silenced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LifeToneFault {
-    /// O watchdog parou de responder.
+    /// The watchdog stopped responding.
     Watchdog,
-    /// A callback estourou o prazo repetidamente.
+    /// The callback repeatedly missed its deadline.
     Overload,
-    /// O motor deixou de aceitar comandos.
+    /// The engine stopped accepting commands.
     Commands,
-    /// A saída de áudio foi perdida.
+    /// The audio output was lost.
     OutputLost,
 }
 
@@ -56,18 +56,18 @@ impl LifeToneFault {
     }
 }
 
-/// Estado compartilhado entre o motor, o watchdog e a callback. Vale para todas as saídas abertas.
+/// State shared by the engine, the watchdog and the callback. It outlives any open output.
 #[derive(Debug, Default)]
 pub struct LifeTone {
-    /// Ganho (`f32`), saída e se está ligado, em um só valor.
+    /// Gain (`f32`), output and whether it is on, in a single value.
     wanted: AtomicU64,
-    /// Zero sem falha.
+    /// Zero without a fault.
     fault: AtomicU8,
-    /// Muda a cada renovação do watchdog.
+    /// Changes each time the watchdog renews it.
     permit: AtomicU64,
 }
 
-/// O que a callback precisa saber, lido de uma só vez.
+/// What the callback needs to know, read all at once.
 #[derive(Clone, Copy, PartialEq)]
 struct Wanted {
     gain: f32,
@@ -83,7 +83,7 @@ impl LifeTone {
             (u64::from(gain.to_bits()) << 32) | (u64::from(settings.output) << 16) | Self::ENABLED
         });
         if self.wanted().is_none() {
-            // Acabou de ser ligado: não herda uma falha antiga.
+            // Just turned on: does not inherit an old fault.
             self.rearm();
         }
         self.wanted.store(packed, Ordering::Release);
@@ -101,10 +101,10 @@ impl LifeTone {
         LifeToneFault::from_code(self.fault.load(Ordering::Acquire))
     }
 
-    /// Silencia o tom até `rearm`. Com ele desligado, não faz nada.
+    /// Silences the tone until `rearm`. Does nothing if it is off.
     pub fn trip(&self, fault: LifeToneFault) {
         if self.wanted().is_some() {
-            // Guarda só a primeira causa.
+            // Keeps only the first cause.
             let _ =
                 self.fault
                     .compare_exchange(0, fault.code(), Ordering::AcqRel, Ordering::Acquire);
@@ -115,25 +115,25 @@ impl LifeTone {
         self.fault.store(0, Ordering::Release);
     }
 
-    /// Só o watchdog chama, enquanto tudo estiver bem.
+    /// Called only by the watchdog, while everything is fine.
     pub fn renew(&self) {
         self.permit.fetch_add(1, Ordering::Release);
     }
 }
 
-/// Lado da callback. Criar e descartar fora dela.
+/// Callback side. Create and drop it outside the callback.
 pub struct ToneGenerator {
     tone: Arc<LifeTone>,
-    /// O menor trecho que se repete sem emenda: a frequência é exata e nunca deriva.
+    /// The shortest stretch that loops seamlessly: the frequency is exact and never drifts.
     table: Box<[f32]>,
     index: usize,
-    /// Saída em uso. Só muda em silêncio.
+    /// Output in use. Only changes in silence.
     output: u16,
     gain: f32,
-    /// Maior mudança de ganho por frame.
+    /// Largest gain change per frame.
     step: f32,
     permit: u64,
-    /// Frames desde a última renovação.
+    /// Frames since the last renewal.
     permit_age: u64,
     permit_frames: u64,
 }
@@ -163,7 +163,7 @@ impl ToneGenerator {
         }
     }
 
-    /// Substitui o conteúdo da saída do tom: nada mais pode soar nela.
+    /// Replaces the contents of the tone's output: nothing else may sound there.
     pub fn render(&mut self, out: &mut [f32], channels: usize) {
         let wanted = self.tone.wanted();
         if wanted.is_none() && self.gain == 0.0 {
@@ -188,7 +188,7 @@ impl ToneGenerator {
             if self.index >= self.table.len() {
                 self.index = 0;
             }
-            // Enquanto a troca de saída não termina, a nova já não aceita outro som.
+            // Until the output change finishes, the new one already accepts no other sound.
             if let Some(reserved) = wanted
                 && let Some(out) = frame.get_mut(usize::from(reserved.output))
             {
@@ -235,7 +235,7 @@ mod tests {
         (Arc::clone(&tone), ToneGenerator::new(tone, rate))
     }
 
-    /// Dois canais, que começam com som de outra origem. Devolve cada um.
+    /// Two channels that start with sound from another source. Returns each of them.
     fn run(generator: &mut ToneGenerator, frames: usize) -> [Vec<f32>; 2] {
         let mut out = vec![0.25; frames * 2];
         assert_no_alloc(|| generator.render(&mut out, 2));
@@ -250,7 +250,7 @@ mod tests {
             let mut crossings = 0;
             let mut last = 0.0;
             let mut peak = 0.0_f32;
-            // Blocos irregulares, por 10 s.
+            // Irregular blocks, for 10 s.
             let mut left = rate as usize * 10;
             while left > 0 {
                 tone.renew();
@@ -277,7 +277,7 @@ mod tests {
         assert!(tone_output[FADE..].iter().any(|sample| *sample > 0.99));
 
         tone.set(None);
-        // Um frame a mais pelo arredondamento do ganho.
+        // One extra frame because of gain rounding.
         run(&mut generator, FADE + 1);
         let [_, released] = run(&mut generator, 100);
         assert_eq!(released, [0.25; 100]);
@@ -293,12 +293,12 @@ mod tests {
                 side.extend(more);
             }
         }
-        // A saída do tom, sem o som que já estava nela enquanto livre.
+        // The tone's output, without the sound that was on it while it was free.
         let largest = sides[0][..1000 + FADE]
             .windows(2)
             .map(|pair| (pair[1] - pair[0]).abs())
             .fold(0.0, f32::max);
-        assert!(largest < 0.14, "salto de {largest}");
+        assert!(largest < 0.14, "step of {largest}");
     }
 
     #[test]
@@ -313,10 +313,10 @@ mod tests {
         assert_eq!(tone.fault(), None);
         run(&mut generator, 4800);
         assert_eq!(tone.fault(), Some(LifeToneFault::Watchdog));
-        // Silêncio de verdade, inclusive sem o som de outras pistas.
+        // True silence, including no sound from other tracks.
         assert_eq!(run(&mut generator, 1000)[0], [0.0; 1000]);
 
-        // O watchdog voltar não basta.
+        // The watchdog coming back is not enough.
         tone.renew();
         assert_eq!(run(&mut generator, 1000)[0], [0.0; 1000]);
         tone.rearm();
@@ -328,7 +328,7 @@ mod tests {
     fn keeps_the_first_fault_and_forgets_it_when_turned_on_again() {
         let tone = LifeTone::default();
         tone.trip(LifeToneFault::Overload);
-        assert_eq!(tone.fault(), None, "desligado");
+        assert_eq!(tone.fault(), None, "off");
         tone.set(on(0));
         tone.trip(LifeToneFault::Commands);
         tone.trip(LifeToneFault::OutputLost);

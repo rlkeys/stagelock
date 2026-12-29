@@ -1,4 +1,4 @@
-//! Resampling offline, feito uma única vez durante o carregamento.
+//! Offline resampling, done only once during loading.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -7,12 +7,12 @@ use rubato::{Fft, FixedSync, Resampler};
 
 use super::StemError;
 
-/// Frames de entrada por bloco. Blocos grandes dão um filtro mais preciso; a latência que causam
-/// não importa aqui.
+/// Input frames per block. Large blocks give a more precise filter; the latency they add does not
+/// matter here.
 const MIN_BLOCK_FRAMES: usize = 4096;
 
-/// Duração após o resampling, arredondada para cima. Usa inteiros porque a conta em ponto
-/// flutuante erra por um frame em algumas durações, o que desigualaria stems da mesma música.
+/// Length after resampling, rounded up. Uses integers because floating point is off by one frame
+/// for some lengths, which would make stems of the same song differ.
 pub fn resampled_frames(frames: u64, from: u32, to: u32) -> u64 {
     if from == to {
         return frames;
@@ -21,7 +21,7 @@ pub fn resampled_frames(frames: u64, from: u32, to: u32) -> u64 {
     u64::try_from(exact).unwrap_or(u64::MAX)
 }
 
-/// Converte um canal por vez e libera cada original assim que termina.
+/// Converts one channel at a time and frees each original as soon as it is done.
 pub fn resample(
     channels: Vec<Vec<f32>>,
     from: u32,
@@ -71,8 +71,8 @@ pub fn resample(
     Ok(converted)
 }
 
-/// O atraso do resampler é metade do bloco de saída: um número par de unidades mínimas o mantém
-/// inteiro e evita um desalinhamento de meio sample.
+/// The resampler delay is half the output block: an even number of minimum units keeps it whole and
+/// avoids a half-sample misalignment.
 fn block_frames(from: u32, to: u32) -> usize {
     let unit = (from / gcd(from, to)) as usize;
     unit * MIN_BLOCK_FRAMES.div_ceil(unit).next_multiple_of(2)
@@ -110,7 +110,7 @@ mod tests {
                 (48_000.0 / 44_100.0 * n as f64).ceil() as u64
                     != resampled_frames(n, 44_100, 48_000)
             })
-            .expect("há durações em que f64 erra");
+            .expect("there are lengths where f64 is wrong");
 
         for frames in [1, 100, 44_099, 44_100, 44_101, wrong_in_f64] {
             let expected = (frames * 48_000).div_ceil(44_100);
@@ -130,7 +130,7 @@ mod tests {
 
             let output = convert(source, from, to);
 
-            // Longe das bordas, a senoide deve coincidir com a ideal, inclusive na fase.
+            // Away from the edges, the sine must match the ideal one, including its phase.
             let margin = to as usize / 10;
             for (n, &sample) in output
                 .iter()
@@ -140,7 +140,7 @@ mod tests {
             {
                 let ideal = 0.5 * (TAU * 1000.0 * n as f64 / f64::from(to)).sin();
                 let error = (f64::from(sample) - ideal).abs();
-                assert!(error < 1e-3, "{from} -> {to}, frame {n}: erro {error}");
+                assert!(error < 1e-3, "{from} -> {to}, frame {n}: error {error}");
             }
         }
     }

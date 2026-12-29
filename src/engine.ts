@@ -1,12 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 
-/** Espelha `EngineInfo` em `src-tauri/src/audio/mod.rs`. */
+/** Mirrors `EngineInfo` in `src-tauri/src/audio/mod.rs`. */
 export interface EngineInfo {
   version: string;
   audioHosts: string[];
 }
 
-/** Os tipos abaixo espelham `src-tauri/src/audio/device.rs`. */
+/** The types below mirror `src-tauri/src/audio/device.rs`. */
 export interface BufferSizeRange {
   min: number;
   max: number;

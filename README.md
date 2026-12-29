@@ -1,37 +1,39 @@
 # StageLock
 
-Show control e playback multicanal para palco, gratuito e de código aberto, para Windows e macOS.
+**English** | [Português](README.pt-BR.md)
 
-> Em desenvolvimento inicial. O andamento está em [TASKS.md](TASKS.md).
+Free and open-source show control and multichannel playback for the stage, for Windows and macOS.
 
-## Desenvolvimento no Windows
+> In early development. See the progress in [TASKS.md](TASKS.md).
 
-Requisitos:
+## Development on Windows
 
-- Visual Studio com a carga de trabalho de C++ e o Windows SDK
-- [Rust](https://rustup.rs) (a versão é definida por `rust-toolchain.toml`)
-- Node 22.13 ou mais novo e [pnpm](https://pnpm.io)
-- [LLVM 21.x](https://github.com/llvm/llvm-project/releases/tag/llvmorg-21.1.8) (versões 22+ podem falhar com o ASIO)
-- [SDK do ASIO](https://www.steinberg.net/asiosdk)
+Requirements:
 
-Informe os caminhos no `config.toml` do seu `CARGO_HOME`:
+- Visual Studio with the C++ workload and the Windows SDK
+- [Rust](https://rustup.rs) (the version is set by `rust-toolchain.toml`)
+- Node 22.13 or newer and [pnpm](https://pnpm.io)
+- [LLVM 21.x](https://github.com/llvm/llvm-project/releases/tag/llvmorg-21.1.8) (versions 22+ may fail with ASIO)
+- [ASIO SDK](https://www.steinberg.net/asiosdk)
+
+Set the paths in the `config.toml` of your `CARGO_HOME`:
 
 ```toml
 [env]
-LIBCLANG_PATH = 'C:\caminho\para\LLVM\bin'
-CPAL_ASIO_DIR = 'C:\caminho\para\asio-sdk' # pasta que contém common\ e host\
-# Necessário com o SDK 2.3.5 até o cpal publicar a correção (RustAudio/cpal#1468):
-CXXFLAGS_x86_64_pc_windows_msvc = '-IC:/caminho/para/asio-sdk'
-BINDGEN_EXTRA_CLANG_ARGS_x86_64_pc_windows_msvc = '-IC:/caminho/para/asio-sdk'
+LIBCLANG_PATH = 'C:\path\to\LLVM\bin'
+CPAL_ASIO_DIR = 'C:\path\to\asio-sdk' # folder containing common\ and host\
+# Needed with SDK 2.3.5 until cpal releases the fix (RustAudio/cpal#1468):
+CXXFLAGS_x86_64_pc_windows_msvc = '-IC:/path/to/asio-sdk'
+BINDGEN_EXTRA_CLANG_ARGS_x86_64_pc_windows_msvc = '-IC:/path/to/asio-sdk'
 ```
 
-Depois:
+Then:
 
 ```sh
 pnpm install
 pnpm tauri dev
 ```
 
-## Licença
+## License
 
-[GPL-3.0](LICENSE). ASIO é marca da Steinberg Media Technologies GmbH.
+[GPL-3.0](LICENSE). ASIO is a trademark of Steinberg Media Technologies GmbH.

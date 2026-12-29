@@ -1,7 +1,7 @@
-//! Click (metrônomo) de uma música, calculado a partir da posição dela.
+//! Click (metronome) of a song, computed from the song position.
 //!
-//! Como cada amostra depende só da posição, o click continua no tempo após seek, repetição, salto e
-//! emenda, sem nenhum estado a corrigir.
+//! Since each sample depends only on the position, the click stays on the beat after a seek,
+//! repeat, jump or song change, with no state to correct.
 
 pub mod sound;
 pub mod tempo;
@@ -13,14 +13,14 @@ use super::engine::timeline::fade_frames;
 use sound::ClickSounds;
 use tempo::{Beat, BeatGrid};
 
-/// Click pronto para a callback.
+/// Click ready for the callback.
 #[derive(Debug)]
 pub struct ClickTrack {
     pub grid: BeatGrid,
     pub sounds: Arc<ClickSounds>,
-    /// Uma só pista.
+    /// A single track.
     pub controls: MixControls,
-    /// Duração do fade de um som interrompido pela batida seguinte.
+    /// Fade length of a sound cut off by the next beat.
     fade: u64,
 }
 
@@ -39,7 +39,7 @@ impl ClickTrack {
         }
     }
 
-    /// Amostra em uma posição da música.
+    /// Sample at a song position.
     pub fn sample(&self, position: u64) -> f32 {
         let (Some(beat), previous) = self.grid.beats_at(position) else {
             return 0.0;
@@ -73,7 +73,8 @@ pub mod tests {
     use super::*;
     use crate::audio::engine::mixer::OutputRoute;
 
-    /// 4/4 a 240 BPM em 48 kHz: 12 000 frames por batida. Forte 1,0 e fraco 0,5, com `length` frames.
+    /// 4/4 at 240 BPM and 48 kHz: 12,000 frames per beat. Strong 1.0 and weak 0.5, `length` frames
+    /// long.
     pub fn test_click(song_frames: u64, length: usize, output: OutputRoute) -> ClickTrack {
         let map = TempoMap {
             first_beat: 0,
@@ -96,7 +97,7 @@ pub mod tests {
             solo: false,
             output,
         };
-        let grid = BeatGrid::new(&map, 0, song_frames, 48_000).expect("mapa");
+        let grid = BeatGrid::new(&map, 0, song_frames, 48_000).expect("map");
         ClickTrack::new(grid, Arc::new(sounds), settings, 48_000)
     }
 
@@ -105,7 +106,7 @@ pub mod tests {
         let click = test_click(48_000, 48_000, OutputRoute::Mono(0));
         assert_eq!(click.sample(0), 1.0);
         assert_eq!(click.sample(11_999), 1.0);
-        // O ataque novo soa inteiro, e o som antigo some em 5 ms.
+        // The new attack plays in full, and the old sound fades out in 5 ms.
         assert!(click.sample(12_000) > 1.49);
         assert_eq!(click.sample(12_240), 0.5);
         let fade: Vec<_> = (12_000..12_241).map(|at| click.sample(at)).collect();

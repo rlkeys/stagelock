@@ -1,4 +1,4 @@
-//! Abertura do dispositivo de saída. Usar apenas na thread `audio-control`.
+//! Opening the output device. Use only on the `audio-control` thread.
 
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use super::health::{CallbackTimer, OutputStats};
 use super::render::Renderer;
 
-/// Frames processados por vez. Callbacks maiores são divididas; o tamanho delas pode variar.
+/// Frames processed at a time. Larger callbacks are split; their size may vary.
 const BLOCK_FRAMES: usize = 512;
 const ERROR_QUEUE: usize = 64;
 
@@ -27,7 +27,7 @@ pub struct OutputRequest {
     /// `OutputDevice::id`.
     pub device_id: String,
     pub sample_rate: u32,
-    /// `None` usa o tamanho preferido pelo driver.
+    /// `None` uses the driver's preferred size.
     pub buffer_frames: Option<u32>,
 }
 
@@ -45,25 +45,25 @@ pub struct OutputInfo {
 
 #[derive(Debug, thiserror::Error)]
 pub enum OutputError {
-    #[error("a interface de áudio não foi encontrada ou não respondeu")]
+    #[error("the audio interface was not found or did not respond")]
     NotFound,
-    #[error("formato de amostra não suportado: {0}")]
+    #[error("unsupported sample format: {0}")]
     Format(SampleFormat),
-    #[error("não foi possível abrir a saída de áudio: {0}")]
+    #[error("could not open the audio output: {0}")]
     Device(#[from] cpal::Error),
-    #[error("a interface de áudio não está pronta: {0}")]
+    #[error("the audio interface is not ready: {0}")]
     Driver(String),
-    #[error("falha interna ao abrir a saída de áudio")]
+    #[error("internal failure while opening the audio output")]
     Panicked,
 }
 
-/// Saída aberta. Descartar este valor fecha o dispositivo.
+/// Open output. Dropping this value closes the device.
 pub struct OpenOutput {
     pub info: OutputInfo,
-    /// Erros relatados pelo dispositivo, às vezes a partir da callback. Os xruns são só contados.
+    /// Errors reported by the device, sometimes from the callback. Xruns are only counted.
     pub errors: Consumer<cpal::Error>,
     pub stats: Arc<OutputStats>,
-    /// `cpal::Stream`, ou um dispositivo simulado nos testes.
+    /// `cpal::Stream`, or a simulated device in tests.
     _stream: Box<dyn Any>,
 }
 
@@ -94,7 +94,7 @@ fn try_open(request: &OutputRequest, renderer: Renderer) -> Result<OpenOutput, O
         SampleFormat::F32 => build::<f32>(&device, config, callback),
         format => return Err(OutputError::Format(format)),
     }?;
-    // Única chamada: pausar o stream faria o ASIO repetir o último buffer.
+    // Called only once: pausing the stream would make ASIO repeat the last buffer.
     stream.play()?;
 
     Ok(OpenOutput {
@@ -124,8 +124,8 @@ fn build<T: SizedSample + FromSample<f32>>(
         config,
         move |out: &mut [T], _| callback.fill(out),
         move |error| {
-            // Pode rodar na thread de áudio: só conta ou enfileira. Os xruns ficam fora da fila para
-            // nunca tomarem o lugar de um erro que exige reabrir a saída.
+            // May run on the audio thread: it only counts or enqueues. Xruns stay out of the queue
+            // so they never take the place of an error that requires reopening the output.
             if error.kind() == ErrorKind::Xrun {
                 stats.health.count_driver_xrun();
             } else if error_sender.push(error).is_err() {
@@ -184,7 +184,7 @@ impl Callback {
     }
 }
 
-/// As conversões do `cpal` exigem valores em [-1, 1): fora disso, as de 24 bits estouram.
+/// The `cpal` conversions require values in [-1, 1): outside it, the 24-bit ones overflow.
 fn to_device<T: FromSample<f32>>(sample: f32) -> T {
     const MAX: f32 = 1.0 - f32::EPSILON / 2.0;
     let safe = if sample.is_finite() {
@@ -195,7 +195,7 @@ fn to_device<T: FromSample<f32>>(sample: f32) -> T {
     T::from_sample_(safe)
 }
 
-/// Dispositivo sem hardware: o teste decide quando ele pede áudio ou falha.
+/// Device without hardware: the test decides when it asks for audio or fails.
 #[cfg(test)]
 pub mod simulated {
     use std::sync::{Mutex, Weak};
@@ -205,7 +205,7 @@ pub mod simulated {
     use super::*;
 
     pub struct SimulatedDevice {
-        /// A saída aberta é a dona da callback, como no `cpal`.
+        /// The open output owns the callback, as in `cpal`.
         callback: Weak<Mutex<Callback>>,
         errors: Producer<cpal::Error>,
     }
@@ -221,8 +221,8 @@ pub mod simulated {
         let output = OpenOutput {
             info: OutputInfo {
                 device_id: request.device_id.clone(),
-                name: "Simulado".into(),
-                host: "Teste",
+                name: "Simulated".into(),
+                host: "Test",
                 channels: 2,
                 sample_rate: request.sample_rate,
                 buffer_frames: request.buffer_frames,
@@ -241,13 +241,13 @@ pub mod simulated {
         }
 
         pub fn run(&mut self, frames: usize) {
-            let callback = self.callback.upgrade().expect("saída aberta");
+            let callback = self.callback.upgrade().expect("open output");
             let mut out = vec![0.0_f32; frames * 2];
             callback.lock().expect("callback").fill(&mut out);
         }
 
         pub fn fail(&mut self, kind: ErrorKind) {
-            self.errors.push(kind.into()).expect("fila com espaço");
+            self.errors.push(kind.into()).expect("queue with room");
         }
     }
 }
@@ -283,7 +283,7 @@ mod tests {
         }
     }
 
-    /// Uma pista mono para cada lista de amostras.
+    /// One mono track for each list of samples.
     fn song(sample_rate: u32, tracks: Vec<Vec<f32>>) -> Arc<Song> {
         let stem = |samples| Stem {
             name: String::new(),
@@ -327,8 +327,8 @@ mod tests {
         let quiet = song(48_000, vec![vec![0.25; 10_000]]);
         engine
             .cue_song(quiet, &[track(OutputRoute::Pair(0))])
-            .expect("preparar");
-        engine.play().expect("tocar");
+            .expect("cue");
+        engine.play().expect("play");
         let mut callback = Callback::new(renderer, stats);
         let frames = BLOCK_FRAMES * 3 + 7;
         let mut out = vec![9_i16; frames * 3];
@@ -349,14 +349,14 @@ mod tests {
         let values = [0.75, 0.75, 1.0, f32::MAX, f32::MAX];
         let loud = song(48_000, values.map(|value| vec![value; 1000]).to_vec());
         let outputs = [0, 0, 1, 2, 2].map(|channel| track(OutputRoute::Mono(channel)));
-        engine.cue_song(loud, &outputs).expect("preparar");
-        engine.play().expect("tocar");
+        engine.cue_song(loud, &outputs).expect("cue");
+        engine.play().expect("play");
         let mut out = [9_i16; 400];
 
         let mut callback = Callback::new(renderer, stats);
         assert_no_alloc(|| callback.fill(&mut out));
 
-        // A soma infinita vira silêncio, sem afetar as outras saídas.
+        // The infinite sum becomes silence, without affecting the other outputs.
         assert!(
             out.chunks(4)
                 .all(|frame| *frame == [i16::MAX, i16::MAX, 0, 0])
@@ -370,7 +370,7 @@ mod tests {
 
     fn hardware_request() -> OutputRequest {
         OutputRequest {
-            device_id: std::env::var("STAGELOCK_DEVICE").expect("defina STAGELOCK_DEVICE"),
+            device_id: std::env::var("STAGELOCK_DEVICE").expect("set STAGELOCK_DEVICE"),
             sample_rate: number("STAGELOCK_RATE").unwrap_or(48_000),
             buffer_frames: number("STAGELOCK_BUFFER"),
         }
@@ -379,22 +379,22 @@ mod tests {
     fn open_hardware(engine: &Engine, request: &OutputRequest) -> OpenOutput {
         engine
             .open_output(request.sample_rate, |renderer| open(request, renderer))
-            .expect("abrir a saída")
+            .expect("open the output")
     }
 
-    /// Reabre uma interface real e confere se a memória do processo não cresce:
+    /// Reopens a real interface and checks that the process memory does not grow:
     ///
     /// `cargo test --release -- --ignored --nocapture reopening`
     ///
-    /// Usa as variáveis de `soak_on_real_hardware`, além de `STAGELOCK_CYCLES`.
+    /// Uses the variables of `soak_on_real_hardware`, plus `STAGELOCK_CYCLES`.
     #[test]
-    #[ignore = "exige uma interface de áudio"]
+    #[ignore = "requires an audio interface"]
     fn reopening_real_hardware_does_not_leak() {
         fn private_bytes() -> u64 {
             let pid = Pid::from_u32(std::process::id());
-            let mut system = System::new().expect("consultar o sistema");
+            let mut system = System::new().expect("query the system");
             system.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
-            system.process(pid).expect("este processo").virtual_memory()
+            system.process(pid).expect("this process").virtual_memory()
         }
         let request = hardware_request();
         let cycles = number("STAGELOCK_CYCLES").unwrap_or(200);
@@ -405,22 +405,22 @@ mod tests {
             let first = engine.status().device_frames;
             let start = Instant::now();
             while engine.status().device_frames == first {
-                assert!(start.elapsed() < Duration::from_secs(5), "sem áudio");
+                assert!(start.elapsed() < Duration::from_secs(5), "no audio");
                 std::thread::sleep(Duration::from_millis(1));
             }
-            engine.disconnect(false).expect("desconectar");
+            engine.disconnect(false).expect("disconnect");
             engine.close_output(output);
-            // Os primeiros ciclos incluem o que o driver aloca uma única vez.
+            // The first cycles include what the driver allocates only once.
             if cycle == cycles / 4 {
                 baseline = private_bytes();
             }
         }
         let grown = private_bytes().saturating_sub(baseline);
-        println!("{cycles} aberturas, {grown} bytes a mais que após um quarto delas");
-        assert!(grown < 5_000_000, "a memória cresceu {grown} bytes");
+        println!("{cycles} openings, {grown} bytes more than after a quarter of them");
+        assert!(grown < 5_000_000, "memory grew by {grown} bytes");
     }
 
-    /// Pasta com 12 stems estéreo de 30 s, em uma taxa que exige resampling.
+    /// Folder with 12 stereo stems of 30 s, at a rate that requires resampling.
     fn folder_to_resample(sample_rate: u32) -> TempDir {
         let source = if sample_rate == 44_100 {
             48_000
@@ -439,29 +439,29 @@ mod tests {
             (frame % 100) as f32 / 1000.0
         });
         for stem in 1..12 {
-            std::fs::copy(&first, dir.join(&format!("{stem}.wav"))).expect("copiar stem");
+            std::fs::copy(&first, dir.join(&format!("{stem}.wav"))).expect("copy the stem");
         }
         dir
     }
 
-    /// Teste de estabilidade com uma interface real. Não roda na bateria automática:
+    /// Stability test with a real interface. Not part of the automated suite:
     ///
     /// `cargo test --release -- --ignored --nocapture soak`
     ///
-    /// Variáveis: `STAGELOCK_DEVICE` (ID, ex.: `asio:DUO-CAPTURE EX`), `STAGELOCK_MINUTES`,
-    /// `STAGELOCK_RATE` e `STAGELOCK_BUFFER`. Toca 12 stems estéreo com tons bem baixos (-50 dBFS),
-    /// distribuídos entre as saídas, até a 8ª, com click na primeira e o Tom de Vida na última,
-    /// enquanto carrega outra música de 12 stems, com
-    /// resampling, sem parar. `STAGELOCK_LOAD=0` desliga esse carregamento, para comparar.
+    /// Variables: `STAGELOCK_DEVICE` (ID, e.g. `asio:DUO-CAPTURE EX`), `STAGELOCK_MINUTES`,
+    /// `STAGELOCK_RATE` and `STAGELOCK_BUFFER`. Plays 12 stereo stems with very quiet tones (-50
+    /// dBFS) spread over the outputs, up to the 8th, with the click on the first and the life tone
+    /// on the last, while continuously loading another 12-stem song that needs resampling.
+    /// `STAGELOCK_LOAD=0` turns that loading off, for comparison.
     #[test]
-    #[ignore = "exige uma interface de áudio"]
+    #[ignore = "requires an audio interface"]
     fn soak_on_real_hardware() {
         let request = hardware_request();
         let duration =
             Duration::from_secs(u64::from(number("STAGELOCK_MINUTES").unwrap_or(30)) * 60);
         let rate = f64::from(request.sample_rate);
 
-        // Como faz a `audio-control` com a saída aberta.
+        // As `audio-control` does while the output is open.
         let _awake = KeepAwake::start();
         let engine = Engine::default();
         let mut output = open_hardware(&engine, &request);
@@ -472,8 +472,8 @@ mod tests {
                 output: outputs,
                 level_db: -50.0,
             }))
-            .expect("ligar o Tom de Vida");
-        watchdog::spawn(engine.clone()).expect("iniciar o watchdog");
+            .expect("turn on the life tone");
+        watchdog::spawn(engine.clone()).expect("start the watchdog");
         let sounds = Arc::new(ClickSounds::synthesized(request.sample_rate));
         let click = |song: &Song| {
             let map = TempoMap {
@@ -489,7 +489,7 @@ mod tests {
             };
             let grid = BeatGrid::new(&map, 0, song.frames() as u64, song.sample_rate);
             Some(ClickSetup {
-                grid: grid.expect("mapa"),
+                grid: grid.expect("map"),
                 sounds: Arc::clone(&sounds),
                 settings: TrackSettings {
                     gain: 0.005,
@@ -522,8 +522,8 @@ mod tests {
             .collect();
         engine
             .cue_song(Arc::clone(&songs[0]), &direct)
-            .expect("preparar");
-        engine.play().expect("tocar");
+            .expect("cue");
+        engine.play().expect("play");
 
         let folder = folder_to_resample(request.sample_rate);
         let cancel = Arc::new(AtomicBool::new(false));
@@ -544,14 +544,14 @@ mod tests {
                     ) {
                         Ok(_) => loaded += 1,
                         Err(LoadError::Cancelled) => {}
-                        Err(error) => panic!("carregar durante a música: {error}"),
+                        Err(error) => panic!("load during the song: {error}"),
                     }
                 }
                 loaded
             })
         };
 
-        // A partida do driver não conta na medida da taxa.
+        // The driver startup does not count towards the measured rate.
         std::thread::sleep(Duration::from_secs(2));
         let start = Instant::now();
         let first_frame = engine.status().device_frames;
@@ -566,7 +566,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
             let now = Instant::now();
             let status = engine.status();
-            assert!(status.device_frames >= last_frame, "o relógio voltou");
+            assert!(status.device_frames >= last_frame, "the clock went back");
             if status.device_frames > last_frame {
                 last_frame = status.device_frames;
                 last_advance = now;
@@ -574,19 +574,19 @@ mod tests {
             longest_stall = longest_stall.max(now - last_advance);
             assert!(
                 longest_stall < Duration::from_secs(2),
-                "o dispositivo parou de pedir áudio"
+                "the device stopped asking for audio"
             );
             while let Ok(error) = output.errors.pop() {
                 errors += 1;
                 println!("{:?}: {error}", start.elapsed());
             }
             engine.collect_unused();
-            let health = engine.output_health().expect("saída aberta");
+            let health = engine.output_health().expect("open output");
             if health.late + health.driver_xruns > failures {
                 failures = health.late + health.driver_xruns;
                 println!(
-                    "{:?}: {} atrasos e {} xruns; maior intervalo sem avanço {longest_stall:?}, \
-                     último comando há {:?}",
+                    "{:?}: {} late callbacks and {} xruns; longest stall {longest_stall:?}, \
+                     last command {:?} ago",
                     start.elapsed(),
                     health.late,
                     health.driver_xruns,
@@ -594,7 +594,7 @@ mod tests {
                 );
             }
 
-            // Ritmo de um fader sendo arrastado, com mute, solo e troca de saída de tempos em tempos.
+            // Pace of a fader being dragged, with an occasional mute, solo and output change.
             if now >= next_mixer_action {
                 next_mixer_action += Duration::from_millis(20);
                 let index = (mixer_actions / 100 % u32::from(tracks)) as u16;
@@ -611,30 +611,31 @@ mod tests {
                 };
                 engine
                     .set_current_track(usize::from(index), settings)
-                    .expect("ajuste do mixer");
+                    .expect("mixer change");
                 mixer_actions += 1;
             }
             if now >= next_action {
                 next_action += Duration::from_millis(1700);
                 match actions % 8 {
-                    // Segura 2 s da música atual e depois a leva quase ao fim, para emendar na fila.
+                    // Holds 2 s of the current song, then takes it almost to the end to join the
+                    // next in the queue.
                     6 => {
                         let status = engine.status();
                         let start = status.position_frames;
                         let end = start + 2 * u64::from(request.sample_rate);
-                        engine.hold(status.song.expect("música"), start, end)
+                        engine.hold(status.song.expect("song"), start, end)
                     }
                     7 => {
                         let status = engine.status();
                         let half_second = u64::from(request.sample_rate) / 2;
                         engine.schedule_jump(
-                            status.song.expect("música"),
+                            status.song.expect("song"),
                             status.position_frames + half_second,
-                            status.song_frames.expect("duração") - half_second,
+                            status.song_frames.expect("duration") - half_second,
                         )
                     }
                     0 => engine.seek(
-                        engine.status().song.expect("música"),
+                        engine.status().song.expect("song"),
                         u64::from(actions * 7919) % (30 * u64::from(request.sample_rate)),
                     ),
                     1 => engine.pause(),
@@ -647,48 +648,58 @@ mod tests {
                             engine.setup(song, &direct, &[], AtEnd::Continue, click, 0)
                         };
                         let first = actions as usize / 8;
-                        let queue = [first + 1, first + 2].map(|i| setup(i).expect("montar"));
+                        let queue = [first + 1, first + 2].map(|i| setup(i).expect("build"));
                         setup(first)
                             .and_then(|setup| engine.cue(&setup))
                             .and_then(|song| engine.set_queue(song, &queue, false))
                     }
                 }
-                .expect("comando de transporte");
+                .expect("transport command");
                 actions += 1;
             }
             if now >= next_report {
                 next_report += Duration::from_secs(300);
-                println!("{:?}: {last_frame} frames, {errors} erros", start.elapsed());
+                println!(
+                    "{:?}: {last_frame} frames, {errors} errors",
+                    start.elapsed()
+                );
             }
         }
 
         finished.store(true, Ordering::Relaxed);
         cancel.store(true, Ordering::Relaxed);
-        let loaded = loader.join().expect("carregamento em paralelo");
-        let health = engine.output_health().expect("saída aberta");
-        println!("{loaded} músicas carregadas, {health:?}");
+        let loaded = loader.join().expect("parallel loading");
+        let health = engine.output_health().expect("open output");
+        println!("{loaded} songs loaded, {health:?}");
         let elapsed = (last_advance - start).as_secs_f64();
         let measured = (last_frame - first_frame) as f64 / elapsed;
         let ppm = (measured / rate - 1.0) * 1e6;
         println!(
-            "{elapsed:.0} s, taxa medida {measured:.2} Hz ({ppm:+.0} ppm), maior intervalo sem \
-             avanço {longest_stall:?}, {actions} comandos, {mixer_actions} ajustes, {errors} erros"
+            "{elapsed:.0} s, measured rate {measured:.2} Hz ({ppm:+.0} ppm), longest stall \
+             {longest_stall:?}, {actions} commands, {mixer_actions} mixer changes, {errors} errors"
         );
         let clipped = engine.mixer_status().clipped_samples;
         assert_eq!(
             engine.life_tone_status().fault,
             None,
-            "o tom foi silenciado"
+            "the tone was silenced"
         );
         assert!(clipped.iter().all(|&n| n == 0), "clipping: {clipped:?}");
-        engine.stop().expect("parar");
+        engine.stop().expect("stop");
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(engine.status().state, TransportState::Stopped);
-        engine.disconnect(false).expect("desconectar");
+        engine.disconnect(false).expect("disconnect");
         engine.close_output(output);
-        assert_eq!(errors, 0, "o dispositivo relatou erros");
-        assert_eq!((health.driver_xruns, health.late), (0, 0), "houve falhas");
-        assert!(health.worst_load < 0.5, "callback lenta demais");
-        assert!(ppm.abs() < 1000.0, "o relógio não acompanha o tempo real");
+        assert_eq!(errors, 0, "the device reported errors");
+        assert_eq!(
+            (health.driver_xruns, health.late),
+            (0, 0),
+            "there were glitches"
+        );
+        assert!(health.worst_load < 0.5, "callback too slow");
+        assert!(
+            ppm.abs() < 1000.0,
+            "the clock does not keep up with real time"
+        );
     }
 }

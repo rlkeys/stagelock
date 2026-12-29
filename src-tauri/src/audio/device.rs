@@ -1,6 +1,6 @@
-//! Descrição das interfaces de áudio e enumeração dos backends do sistema (WASAPI, CoreAudio).
+//! Description of audio interfaces and enumeration of the system backends (WASAPI, CoreAudio).
 //!
-//! No Windows, os drivers ASIO são consultados por `asio_probe`, fora deste processo.
+//! On Windows, ASIO drivers are queried by `asio_probe`, outside this process.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -8,36 +8,36 @@ use cpal::traits::{DeviceTrait, HostTrait};
 use cpal::{DeviceDirection, HostId, SupportedBufferSize, SupportedStreamConfigRange};
 use serde::Serialize;
 
-/// Taxas oferecidas para shows; as demais que os drivers anunciam não interessam ao motor.
+/// Rates offered for shows; the others that drivers advertise are of no use to the engine.
 pub const SHOW_SAMPLE_RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
 
-/// Tamanhos de buffer em frames.
+/// Buffer sizes in frames.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BufferSizeRange {
     pub min: u32,
     pub max: u32,
-    /// Informado apenas pelo ASIO.
+    /// Reported only by ASIO.
     pub preferred: Option<u32>,
-    /// Informado apenas pelo ASIO, quando o driver aceita tamanhos em passos regulares.
+    /// Reported only by ASIO, when the driver accepts sizes in regular steps.
     pub step: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OutputDevice {
-    /// Estável entre execuções; é a forma textual de `cpal::DeviceId`.
+    /// Stable between runs; it is the text form of `cpal::DeviceId`.
     pub id: String,
     pub name: String,
     pub host: &'static str,
     pub max_output_channels: u16,
     pub sample_rates: Vec<u32>,
     pub default_sample_rate: Option<u32>,
-    /// Limites na taxa padrão. No WASAPI, variam com a taxa.
+    /// Limits at the default rate. On WASAPI they vary with the rate.
     pub buffer_size: Option<BufferSizeRange>,
 }
 
-/// Falha que impediu a consulta de um dispositivo ou de um backend inteiro.
+/// Failure that prevented querying a device or an entire backend.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceIssue {
@@ -60,7 +60,8 @@ impl DeviceList {
     }
 }
 
-/// Lista as saídas de um backend do `cpal`. Não usar com ASIO: carregaria os drivers no app.
+/// Lists the outputs of a `cpal` backend. Do not use with ASIO: it would load the drivers into the
+/// app.
 pub fn list_host(host_id: HostId) -> DeviceList {
     let host = host_id.name();
     let devices = catch_unwind(|| cpal::host_from_id(host_id).and_then(|host| host.devices()));
@@ -68,7 +69,7 @@ pub fn list_host(host_id: HostId) -> DeviceList {
     match devices {
         Ok(Ok(devices)) => scan(host, devices, |device| probe(host, device)),
         Ok(Err(error)) => backend_failure(host, error.to_string()),
-        Err(_) => backend_failure(host, "falha interna ao listar os dispositivos".into()),
+        Err(_) => backend_failure(host, "internal failure while listing the devices".into()),
     }
 }
 
@@ -83,8 +84,7 @@ fn backend_failure(host: &'static str, message: String) -> DeviceList {
     }
 }
 
-/// Consulta cada dispositivo isoladamente. O `cpal` pode entrar em panic se um deles for removido
-/// durante a listagem.
+/// Queries each device in isolation. `cpal` may panic if one of them is removed during the listing.
 fn scan<D>(
     host: &'static str,
     mut devices: impl Iterator<Item = D>,
@@ -95,11 +95,11 @@ fn scan<D>(
         let device = match catch_unwind(AssertUnwindSafe(|| devices.next())) {
             Ok(Some(device)) => device,
             Ok(None) => return list,
-            // O iterador pode não ter avançado: insistir poderia repetir a falha para sempre.
+            // The iterator may not have advanced: insisting could repeat the failure forever.
             Err(_) => {
                 list.append(backend_failure(
                     host,
-                    "a listagem foi interrompida; atualize para tentar de novo".into(),
+                    "the listing was interrupted; refresh to try again".into(),
                 ));
                 return list;
             }
@@ -111,13 +111,13 @@ fn scan<D>(
             Err(_) => list.issues.push(DeviceIssue {
                 host,
                 device: None,
-                message: "falha interna ao consultar um dispositivo".into(),
+                message: "internal failure while querying a device".into(),
             }),
         }
     }
 }
 
-/// Devolve `None` para dispositivos só de entrada.
+/// Returns `None` for input-only devices.
 fn probe(host: &'static str, device: &cpal::Device) -> Result<Option<OutputDevice>, DeviceIssue> {
     let issue = |name: Option<&str>, error: cpal::Error| DeviceIssue {
         host,
@@ -165,7 +165,7 @@ fn show_rates(ranges: &[SupportedStreamConfigRange]) -> Vec<u32> {
         .collect()
 }
 
-/// Alguns drivers informam taxa zero enquanto não há stream ativo.
+/// Some drivers report a rate of zero while there is no active stream.
 pub fn known_rate(rate: u32) -> Option<u32> {
     (rate > 0).then_some(rate)
 }
@@ -199,9 +199,9 @@ mod tests {
 
     fn output(name: &str) -> OutputDevice {
         OutputDevice {
-            id: format!("teste:{name}"),
+            id: format!("test:{name}"),
             name: name.into(),
-            host: "Teste",
+            host: "Test",
             max_output_channels: 12,
             sample_rates: vec![48_000],
             default_sample_rate: None,
@@ -248,16 +248,16 @@ mod tests {
     #[test]
     fn a_faulty_device_does_not_hide_the_others() {
         let list = scan(
-            "Teste",
-            ["a", "erro", "panic", "entrada", "b"].iter(),
+            "Test",
+            ["a", "error", "panic", "input", "b"].iter(),
             |d| match **d {
-                "erro" => Err(DeviceIssue {
-                    host: "Teste",
-                    device: Some("erro".into()),
-                    message: "ocupado".into(),
+                "error" => Err(DeviceIssue {
+                    host: "Test",
+                    device: Some("error".into()),
+                    message: "busy".into(),
                 }),
-                "panic" => panic!("dispositivo removido"),
-                "entrada" => Ok(None),
+                "panic" => panic!("device removed"),
+                "input" => Ok(None),
                 name => Ok(Some(output(name))),
             },
         );
@@ -270,12 +270,12 @@ mod tests {
     fn a_panicking_iterator_ends_the_scan_and_keeps_what_was_found() {
         let mut found = false;
         let devices = std::iter::from_fn(|| {
-            assert!(!found, "sempre falha após o primeiro");
+            assert!(!found, "always fails after the first one");
             found = true;
             Some("a")
         });
 
-        let list = scan("Teste", devices, |name| Ok(Some(output(name))));
+        let list = scan("Test", devices, |name| Ok(Some(output(name))));
 
         assert_eq!(names(&list), ["a"]);
         assert_eq!(list.issues.len(), 1);
@@ -295,23 +295,23 @@ mod tests {
             issues: vec![DeviceIssue {
                 host: "ASIO",
                 device: None,
-                message: "falhou".into(),
+                message: "failed".into(),
             }],
         };
 
         assert_eq!(
-            serde_json::to_value(list).expect("DeviceList é serializável"),
+            serde_json::to_value(list).expect("DeviceList is serializable"),
             serde_json::json!({
                 "devices": [{
-                    "id": "teste:x",
+                    "id": "test:x",
                     "name": "x",
-                    "host": "Teste",
+                    "host": "Test",
                     "maxOutputChannels": 12,
                     "sampleRates": [48_000],
                     "defaultSampleRate": null,
                     "bufferSize": { "min": 64, "max": 1024, "preferred": 256, "step": null }
                 }],
-                "issues": [{ "host": "ASIO", "device": null, "message": "falhou" }]
+                "issues": [{ "host": "ASIO", "device": null, "message": "failed" }]
             })
         );
     }

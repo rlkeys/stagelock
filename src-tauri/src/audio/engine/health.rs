@@ -1,11 +1,11 @@
-//! Medidas da saída aberta: tempo de cada callback, xruns e clipping.
+//! Measurements of the open output: time of each callback, xruns and clipping.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-/// Contadores de uma saída, compartilhados entre a callback e a UI. Recomeçam a cada abertura.
+/// Counters of an output, shared between the callback and the UI. They restart each time it opens.
 #[derive(Debug)]
 pub struct OutputStats {
     pub clips: ClipCounters,
@@ -21,8 +21,8 @@ impl OutputStats {
     }
 }
 
-/// Amostras cortadas em cada saída física, por passarem de 0 dBFS ou serem inválidas. Só a callback
-/// escreve.
+/// Samples clipped at each physical output for exceeding 0 dBFS or being invalid. Only the callback
+/// writes.
 #[derive(Debug)]
 pub struct ClipCounters(Box<[AtomicU64]>);
 
@@ -44,14 +44,14 @@ impl ClipCounters {
     }
 }
 
-/// Só a callback escreve, exceto `driver_xruns` e `lost_errors`.
+/// Only the callback writes, except `driver_xruns` and `lost_errors`.
 #[derive(Debug)]
 pub struct OutputHealth {
     sample_rate: u32,
     callbacks: AtomicU64,
     busy_nanos: AtomicU64,
     deadline_nanos: AtomicU64,
-    /// Maior fração do prazo já usada, em partes por milhão.
+    /// Largest fraction of the deadline used so far, in parts per million.
     worst_ppm: AtomicU64,
     over_half: AtomicU64,
     over_deadline: AtomicU64,
@@ -64,19 +64,19 @@ pub struct OutputHealth {
 #[serde(rename_all = "camelCase")]
 pub struct HealthStatus {
     pub callbacks: u64,
-    /// Fração do prazo do buffer usada pela callback: 1,0 é o prazo inteiro.
+    /// Fraction of the buffer deadline used by the callback: 1.0 is the whole deadline.
     pub average_load: f64,
     pub worst_load: f64,
-    /// Callbacks que passaram de metade do prazo.
+    /// Callbacks that took more than half the deadline.
     pub over_half: u64,
-    /// Callbacks que estouraram o prazo.
+    /// Callbacks that missed the deadline.
     pub over_deadline: u64,
-    /// Callbacks que o driver chamou com mais de um buffer de atraso. Indício de falha audível,
-    /// pois nem todo driver relata xruns.
+    /// Callbacks the driver called more than one buffer late. A sign of an audible glitch, since
+    /// not every driver reports xruns.
     pub late: u64,
-    /// Xruns relatados pelo driver.
+    /// Xruns reported by the driver.
     pub driver_xruns: u64,
-    /// Erros descartados por excesso.
+    /// Errors discarded because there were too many.
     pub lost_errors: u64,
 }
 
@@ -100,7 +100,7 @@ impl OutputHealth {
         }
     }
 
-    /// Duração do áudio de um buffer, que é também o prazo para produzi-lo.
+    /// Audio duration of a buffer, which is also the deadline to produce it.
     fn deadline(&self, frames: usize) -> u64 {
         (frames as u64).saturating_mul(1_000_000_000) / u64::from(self.sample_rate)
     }
@@ -147,10 +147,10 @@ impl OutputHealth {
     }
 }
 
-/// Cronometra as callbacks. Pertence à callback; ler o relógio não bloqueia nem aloca.
+/// Times the callbacks. Owned by the callback; reading the clock neither blocks nor allocates.
 #[derive(Debug, Default)]
 pub struct CallbackTimer {
-    /// Início da callback anterior e quantos frames ela entregou.
+    /// Start of the previous callback and how many frames it delivered.
     previous: Option<(Instant, usize)>,
 }
 
@@ -179,7 +179,7 @@ mod tests {
         let health = OutputHealth::new(48_000);
         let mut timer = CallbackTimer::default();
         let mut now = Instant::now();
-        // 480 frames valem 10 ms; 48 valem 1 ms.
+        // 480 frames are 10 ms; 48 are 1 ms.
         for (frames, busy_micros, wait_micros) in [
             (480, 1_000, 10_000),
             (480, 6_000, 10_000),
@@ -196,7 +196,7 @@ mod tests {
         let status = health.status();
         assert_eq!(status.callbacks, 6);
         assert_eq!((status.over_half, status.over_deadline), (2, 1));
-        // Só dois intervalos passam do dobro do buffer anterior: 2,5 ms e 21 ms.
+        // Only two intervals exceed twice the previous buffer: 2.5 ms and 21 ms.
         assert_eq!(status.late, 2);
         assert_eq!(status.worst_load, 1.5);
         assert!((status.average_load - 11.5 / 51.0).abs() < 1e-9);

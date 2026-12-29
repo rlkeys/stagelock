@@ -1,5 +1,5 @@
-//! Alocador dos testes: aborta se houver alocação dentro de `assert_no_alloc` e conta os bytes em
-//! uso por thread.
+//! Test allocator: aborts on any allocation inside `assert_no_alloc` and counts the bytes in use
+//! per thread.
 
 use std::alloc::{GlobalAlloc, Layout};
 use std::cell::Cell;
@@ -15,22 +15,22 @@ struct TestAllocator;
 #[global_allocator]
 static ALLOCATOR: TestAllocator = TestAllocator;
 
-/// Bytes alocados menos os liberados por esta thread.
+/// Bytes allocated minus bytes freed by this thread.
 pub fn live_bytes() -> isize {
     LIVE_BYTES.get()
 }
 
-// SAFETY: só repassa as chamadas; a contagem não aloca.
+// SAFETY: only forwards the calls; the counting does not allocate.
 unsafe impl GlobalAlloc for TestAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         LIVE_BYTES.set(LIVE_BYTES.get() + layout.size() as isize);
-        // SAFETY: mesmas condições exigidas de quem chamou.
+        // SAFETY: same conditions required from the caller.
         unsafe { AllocDisabler.alloc(layout) }
     }
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
         LIVE_BYTES.set(LIVE_BYTES.get() - layout.size() as isize);
-        // SAFETY: mesmas condições exigidas de quem chamou.
+        // SAFETY: same conditions required from the caller.
         unsafe { AllocDisabler.dealloc(pointer, layout) }
     }
 }
@@ -41,7 +41,7 @@ mod tests {
 
     const CHILD_ENV: &str = "STAGELOCK_FORBIDDEN_ALLOCATION";
 
-    /// Não é um teste em si: é o processo que deve ser abortado pelo teste seguinte.
+    /// Not a test in itself: this is the process that the next test expects to abort.
     #[test]
     fn forbidden_allocation_process() {
         if std::env::var_os(CHILD_ENV).is_some() {
@@ -52,12 +52,12 @@ mod tests {
     #[test]
     fn an_allocation_in_the_callback_would_be_caught() {
         let status = |forbid: bool| {
-            let mut child = Command::new(std::env::current_exe().expect("executável de teste"));
+            let mut child = Command::new(std::env::current_exe().expect("test executable"));
             child.args(["--exact", "test_alloc::tests::forbidden_allocation_process"]);
             if forbid {
                 child.env(CHILD_ENV, "1");
             }
-            child.output().expect("iniciar processo").status
+            child.output().expect("start the process").status
         };
         assert!(status(false).success());
         assert!(!status(true).success());

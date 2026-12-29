@@ -4,7 +4,7 @@ import { type DeviceList, fetchAudioDevices, fetchEngineInfo } from "./engine.ts
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
-test("consulta o comando engine_info do backend", async () => {
+test("calls the engine_info backend command", async () => {
   const info = { version: "0.1.0", audioHosts: ["ASIO", "WASAPI"] };
   vi.mocked(invoke).mockResolvedValue(info);
 
@@ -12,10 +12,10 @@ test("consulta o comando engine_info do backend", async () => {
   expect(invoke).toHaveBeenCalledWith("engine_info");
 });
 
-test("consulta o comando list_audio_devices do backend", async () => {
+test("calls the list_audio_devices backend command", async () => {
   const list: DeviceList = {
     devices: [],
-    issues: [{ host: "ASIO", device: "Interface X", message: "falhou" }],
+    issues: [{ host: "ASIO", device: "Interface X", message: "failed" }],
   };
   vi.mocked(invoke).mockResolvedValue(list);
 

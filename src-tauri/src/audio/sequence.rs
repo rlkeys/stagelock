@@ -1,7 +1,7 @@
-//! Sequência do show: a ordem das músicas, os ajustes de cada uma e o pré-carregamento.
+//! Show sequence: the order of the songs, the settings of each one and preloading.
 //!
-//! O motor recebe só as músicas prontas que vêm logo depois da atual. Uma que não esteja pronta
-//! interrompe a fila: nenhuma é pulada.
+//! The engine only receives the ready songs that come right after the current one. One that is not
+//! ready breaks the queue: none is ever skipped.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -20,37 +20,37 @@ use super::engine::{ClickSetup, Engine, EngineError, SongSetup};
 use super::loader::priority::LowPriority;
 use super::loader::{LoadError, RejectedFile, Song, SongSummary, load_folder, memory};
 
-/// Intervalo com que a thread acompanha o motor quando não há o que carregar.
+/// How often the thread follows the engine when there is nothing to load.
 const TICK: Duration = Duration::from_millis(100);
-/// Espera para tentar de novo quando a RAM não basta: outro programa pode tê-la liberado.
+/// Wait before trying again when RAM is not enough: another program may have freed some.
 const MEMORY_RETRY: Duration = Duration::from_secs(10);
-/// Tempo para a callback devolver uma música descartada.
+/// Time for the callback to return a discarded song.
 const RELEASE_TIMEOUT: Duration = Duration::from_secs(2);
-/// Intervalo entre leituras da próxima música, para o sistema não a mandar para o disco.
+/// Interval between reads of the next song, so the system does not page it out to disk.
 const KEEP_RESIDENT: Duration = Duration::from_secs(30);
 
-/// Identifica um item da sequência enquanto ela existir.
+/// Identifies a sequence item for as long as the sequence exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EntryId(u32);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackEntry {
-    /// Nome do arquivo. Pelo índice, um arquivo ausente mandaria a guia à saída de outra pista.
+    /// File name. By index, a missing file would send the guide to another track's output.
     pub name: String,
     pub settings: TrackSettings,
 }
 
-/// Click de uma música.
+/// Click of a song.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClickEntry {
     pub map: TempoMap,
-    /// Volume, mute, solo e saída.
+    /// Volume, mute, solo and output.
     pub settings: TrackSettings,
 }
 
-/// Lugar da música com nome, para ir direto a ele.
+/// Named place in the song, to go straight to it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Marker {
@@ -65,27 +65,27 @@ pub struct EntrySettings {
     pub at_end: AtEnd,
     pub actions: Vec<Action>,
     pub markers: Vec<Marker>,
-    /// `None`: sem click.
+    /// `None`: no click.
     pub click: Option<ClickEntry>,
-    /// Taxa em que os frames acima foram contados. Zero: a da saída.
+    /// Rate used to count the frames above. Zero: the output's.
     pub sample_rate: u32,
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SequenceError {
-    #[error("a música não está mais na sequência")]
+    #[error("the song is no longer in the sequence")]
     NoEntry,
-    #[error("a música está em uso; troque de música antes")]
+    #[error("the song is in use; change to another song first")]
     InUse,
-    #[error("a música ainda não está pronta para tocar")]
+    #[error("the song is not ready to play yet")]
     NotReady,
-    #[error("a marcação não existe")]
+    #[error("the marker does not exist")]
     NoMarker,
-    #[error("a música está tocando; pause ou pare antes")]
+    #[error("the song is playing; pause or stop it first")]
     Playing,
-    #[error("com a música tocando, é preciso informar em que ponto saltar")]
+    #[error("while the song is playing, the jump point must be given")]
     NeedsMoment,
-    /// Motivo dado pelo motor ou pelo mapa de andamento.
+    /// Reason given by the engine or by the tempo map.
     #[error("{0}")]
     Refused(String),
     #[error(transparent)]
@@ -95,16 +95,16 @@ pub enum SequenceError {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum EntryState {
-    /// Na fila para carregar. Há um motivo se faltar memória.
+    /// Waiting to load. There is a reason if memory is short.
     Waiting {
         reason: Option<String>,
     },
-    /// De 0 a 1.
+    /// From 0 to 1.
     Loading {
         fraction: f32,
     },
     Ready,
-    /// Carregada, mas estas pistas não têm saída definida.
+    /// Loaded, but these tracks have no output defined.
     NeedsRouting {
         tracks: Vec<String>,
     },
@@ -120,9 +120,9 @@ pub struct EntryStatus {
     pub folder: PathBuf,
     pub state: EntryState,
     pub settings: EntrySettings,
-    /// `None` se não estiver na memória.
+    /// `None` if it is not in memory.
     pub song: Option<SongSummary>,
-    /// Pistas configuradas cujo arquivo não foi carregado. A UI deve avisar.
+    /// Configured tracks whose file was not loaded. The UI should warn about them.
     pub absent_tracks: Vec<String>,
 }
 
@@ -130,18 +130,20 @@ pub struct EntryStatus {
 #[serde(rename_all = "camelCase")]
 pub struct SequenceStatus {
     pub entries: Vec<EntryStatus>,
-    /// Última música do motor que está na sequência.
+    /// Last song in the engine that belongs to the sequence.
     pub current: Option<EntryId>,
-    /// A próxima, se ainda não puder tocar. O motor vai parar em silêncio ao fim da atual.
+    /// The next song, if it cannot play yet. The engine will stop in silence at the end of the
+    /// current one.
     pub blocked: Option<EntryId>,
     pub click_files: ClickFiles,
-    /// Sons de click que não puderam ser usados: o sintetizado toca no lugar. A UI deve avisar.
+    /// Click sounds that could not be used: the synthesized one plays instead. The UI should warn
+    /// about them.
     pub rejected_click_files: Vec<RejectedFile>,
 }
 
 enum Problem {
     NeedsRouting(Vec<String>),
-    /// Ajustes recusados pelo motor. Some ao reconfigurar ou trocar de saída.
+    /// Settings refused by the engine. Cleared when reconfiguring or changing outputs.
     Settings(String),
     Load(String),
 }
@@ -162,11 +164,11 @@ struct LoadedClick {
 struct Loading {
     folder: PathBuf,
     cancel: Arc<AtomicBool>,
-    /// `f32` em bits. Atômico para a thread de baixa prioridade não disputar o lock.
+    /// `f32` bits. Atomic so the low-priority thread does not compete for the lock.
     fraction: Arc<AtomicU32>,
 }
 
-/// A memória não comporta esta música agora.
+/// Memory cannot hold this song right now.
 struct Full {
     folder: PathBuf,
     reason: String,
@@ -177,22 +179,22 @@ struct Full {
 struct State {
     entries: Vec<Entry>,
     next_id: u32,
-    /// Taxa da última saída aberta.
+    /// Rate of the last open output.
     sample_rate: Option<u32>,
-    /// Qual saída estava aberta na última consulta ao motor.
+    /// Which output was open when the engine was last checked.
     output: u64,
     current: Option<EntryId>,
-    /// Pedida pelo operador antes de estar pronta.
+    /// Requested by the operator before it was ready.
     wanted: Option<EntryId>,
-    /// Músicas na memória, por pasta, todas na taxa da saída.
+    /// Songs in memory, by folder, all at the output rate.
     songs: Vec<(PathBuf, Arc<Song>)>,
     loading: Option<Loading>,
-    /// Músicas que não couberam. Enquanto houver alguma, só as urgentes são tentadas.
+    /// Songs that did not fit. While there are any, only the urgent ones are tried.
     full: Vec<Full>,
     click_files: ClickFiles,
-    /// Na taxa da saída. `None` até a thread de carregamento prepará-los.
+    /// At the output rate. `None` until the loading thread prepares them.
     click: Option<LoadedClick>,
-    /// Para desalocar sem segurar o lock.
+    /// To be freed without holding the lock.
     unused: Vec<Arc<Song>>,
 }
 
@@ -220,12 +222,13 @@ impl State {
         self.index(self.wanted?).ok()
     }
 
-    /// Primeira música depois da atual.
+    /// First song after the current one.
     fn next_index(&self) -> usize {
         self.current_index().map_or(0, |index| index + 1)
     }
 
-    /// Atual, a pedida pelo operador e a próxima: têm direito a toda a memória disponível.
+    /// The current song, the one requested by the operator and the next: they may use all the
+    /// available memory.
     fn urgent(&self) -> impl Iterator<Item = usize> {
         [
             self.current_index(),
@@ -237,7 +240,8 @@ impl State {
         .filter(|&index| index < self.entries.len())
     }
 
-    /// Pastas da mais para a menos necessária, sem repetir. As já tocadas ficam de fora.
+    /// Folders from the most to the least needed, without duplicates. Songs already played are left
+    /// out.
     fn priorities(&self) -> Vec<&Path> {
         let count = self.entries.len();
         let after_wanted = self.wanted_index().map_or(count..count, |i| i..count);
@@ -255,7 +259,7 @@ impl State {
         folders
     }
 
-    /// Próxima pasta a carregar.
+    /// Next folder to load.
     fn next_load(&self) -> Option<PathBuf> {
         let failed = |folder: &Path| {
             let mut entries = self.entries.iter().filter(|entry| entry.folder == folder);
@@ -272,8 +276,8 @@ impl State {
         next.map(Path::to_path_buf)
     }
 
-    /// Descarta músicas menos necessárias que `folder` até liberar `bytes`. Se nem todas bastarem,
-    /// não descarta nenhuma.
+    /// Discards songs less needed than `folder` until `bytes` are freed. If all of them are not
+    /// enough, discards none.
     fn evict(&mut self, folder: &Path, bytes: u64) -> Option<Vec<Weak<Song>>> {
         let priorities = self.priorities();
         let rank = |folder: &Path| priorities.iter().position(|other| *other == folder);
@@ -282,7 +286,7 @@ impl State {
             let index = self.entries.iter().position(|entry| entry.folder == folder);
             index.unwrap_or(0)
         };
-        // Primeiro as já tocadas, da mais antiga à mais nova; depois, as mais distantes.
+        // First the ones already played, from oldest to newest; then the most distant ones.
         let mut candidates: Vec<_> = self
             .songs
             .iter()
@@ -311,7 +315,7 @@ impl State {
         Some(chosen.iter().filter_map(|path| self.forget(path)).collect())
     }
 
-    /// Tira a música da memória. Ela só é liberada quando o motor também deixar de usá-la.
+    /// Removes the song from memory. It is only freed once the engine stops using it too.
     fn forget(&mut self, folder: &Path) -> Option<Weak<Song>> {
         for entry in &mut self.entries {
             if entry.folder == folder {
@@ -325,9 +329,9 @@ impl State {
         Some(weak)
     }
 
-    /// Põe o estado de acordo com o motor e envia a ele as próximas músicas.
+    /// Brings the state in line with the engine and sends it the upcoming songs.
     fn refresh(&mut self, engine: &Engine) {
-        // Sem saída, não há como saber a taxa. O que está na memória continua lá.
+        // Without an output there is no way to know the rate. What is in memory stays there.
         let Some(sample_rate) = engine.sample_rate() else {
             return;
         };
@@ -345,7 +349,7 @@ impl State {
         }
         let output = engine.outputs_opened();
         if std::mem::replace(&mut self.output, output) != output {
-            // Outra interface pode ter as saídas que faltavam.
+            // Another interface may have the outputs that were missing.
             self.forget_refusals();
         }
         let playing = engine.current();
@@ -361,7 +365,8 @@ impl State {
         let sounds = self.click.as_ref().map(|click| &click.sounds);
         let songs = &self.songs;
         for entry in &mut self.entries {
-            // A que está no motor guarda os ajustes em uso; troca de som quando voltar a ele.
+            // The one in the engine holds the settings in use; it gets the new sounds when it
+            // returns there.
             if playing.is_none_or(|(_, tag)| tag != entry.id.0) {
                 entry.drop_old_click(sounds);
             }
@@ -383,14 +388,14 @@ impl State {
             let ready = following.iter().map_while(|entry| entry.setup.clone());
             let ready: Vec<_> = ready.collect();
             let more_pending = ready.len() < following.len();
-            // Se a música mudou neste instante ou a saída caiu, a próxima chamada corrige.
+            // If the song has just changed or the output was lost, the next call fixes it.
             if let Err(error) = engine.set_queue(song, &ready, more_pending) {
-                tracing::debug!(%error, "fila ainda não enviada");
+                tracing::debug!(%error, "queue not sent yet");
             }
         }
     }
 
-    /// Deixa o motor avaliar de novo os ajustes que recusou.
+    /// Lets the engine evaluate again the settings it refused.
     fn forget_refusals(&mut self) {
         for entry in &mut self.entries {
             entry
@@ -417,7 +422,7 @@ impl State {
 }
 
 impl Entry {
-    /// Se os sons do click mudaram, a preparação precisa ser refeita.
+    /// If the click sounds changed, the setup has to be rebuilt.
     fn drop_old_click(&mut self, sounds: Option<&Arc<ClickSounds>>) {
         if let Some(sounds) = sounds {
             self.setup.take_if(|setup| !setup.uses_sounds(sounds));
@@ -455,7 +460,7 @@ impl Entry {
         let at_end = self.settings.at_end.at_rate(from, to);
         let click = match (&self.settings.click, sounds) {
             (Some(_), None) => {
-                let reason = "os sons do click ainda não carregaram; tente de novo";
+                let reason = "the click sounds have not loaded yet; try again";
                 return Err(Problem::Settings(reason.into()));
             }
             (Some(click), Some(sounds)) => Some(ClickSetup {
@@ -479,7 +484,7 @@ impl Entry {
     }
 }
 
-/// Acesso à sequência, compartilhado entre os comandos da UI e a thread de carregamento.
+/// Access to the sequence, shared by the UI commands and the loading thread.
 #[derive(Clone)]
 pub struct Sequence(Arc<Shared>);
 
@@ -490,7 +495,7 @@ struct Shared {
 }
 
 impl Sequence {
-    /// Cria a sequência e a thread que a carrega, viva até o fim do app.
+    /// Creates the sequence and the thread that loads it, which lives until the app exits.
     pub fn spawn(engine: Engine) -> std::io::Result<Self> {
         let sequence = Self::new(engine);
         let preloader = Preloader::new(
@@ -517,13 +522,13 @@ impl Sequence {
         state.unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Aplica uma mudança e a leva ao motor e ao carregamento.
+    /// Applies a change and passes it on to the engine and the loader.
     fn edit<T>(
         &self,
         change: impl FnOnce(&mut State, &Engine) -> Result<T, SequenceError>,
     ) -> Result<T, SequenceError> {
         let mut state = self.state();
-        // A callback pode ter passado a outra música.
+        // The callback may have moved to another song.
         state.refresh(&self.0.engine);
         let result = change(&mut state, &self.0.engine)?;
         state.full.clear();
@@ -539,7 +544,7 @@ impl Sequence {
         Ok(result)
     }
 
-    /// Insere antes da posição `index`, ou no fim se ela não existir.
+    /// Inserts before position `index`, or at the end if it does not exist.
     pub fn insert(
         &self,
         index: usize,
@@ -550,7 +555,7 @@ impl Sequence {
             state.next_id += 1;
             let id = EntryId(state.next_id);
             let index = index.min(state.entries.len());
-            // Quem insere de novo uma pasta que falhou espera uma nova tentativa.
+            // Inserting a folder that failed again means asking for another attempt.
             state.forget_load_failure(&folder);
             let entry = Entry {
                 id,
@@ -564,7 +569,7 @@ impl Sequence {
         })
     }
 
-    /// Leva a música à posição `index`, contada sem ela.
+    /// Moves the song to position `index`, counted without it.
     pub fn move_to(&self, id: EntryId, index: usize) -> Result<(), SequenceError> {
         self.edit(|state, _| {
             let from = state.index(id)?;
@@ -588,8 +593,8 @@ impl Sequence {
         })
     }
 
-    /// Substitui os ajustes. Se a música estiver no motor, use `set_track`, `set_at_end`,
-    /// `set_markers`, `set_click` e `set_click_track`.
+    /// Replaces the settings. If the song is in the engine, use `set_track`, `set_at_end`,
+    /// `set_markers`, `set_click` and `set_click_track`.
     pub fn configure(&self, id: EntryId, settings: EntrySettings) -> Result<(), SequenceError> {
         self.edit(|state, engine| {
             if engine.current().is_some_and(|(_, tag)| tag == id.0) {
@@ -605,7 +610,7 @@ impl Sequence {
         })
     }
 
-    /// Muda o que ocorre no fim, mesmo com a música tocando.
+    /// Changes what happens at the end, even while the song is playing.
     pub fn set_at_end(&self, id: EntryId, at_end: AtEnd) -> Result<(), SequenceError> {
         self.edit(|state, engine| {
             let rate = engine.sample_rate();
@@ -625,8 +630,8 @@ impl Sequence {
         })
     }
 
-    /// Troca o mapa de andamento e os ajustes do click. A música que está no motor não pode estar
-    /// tocando; ela fica parada na mesma posição.
+    /// Replaces the tempo map and click settings. The song in the engine must not be playing; it
+    /// stays stopped at the same position.
     pub fn set_click(&self, id: EntryId, click: Option<ClickEntry>) -> Result<(), SequenceError> {
         self.edit(|state, engine| {
             let sounds = state.click.as_ref().map(|click| Arc::clone(&click.sounds));
@@ -645,8 +650,8 @@ impl Sequence {
                     .take_if(|problem| !matches!(problem, Problem::Load(_)));
                 return Ok(());
             };
-            // Recusado, tudo fica como estava: a sequência não pode perder a ligação com a música
-            // que está no motor.
+            // If refused, everything stays as it was: the sequence must not lose its link to the
+            // song in the engine.
             let result = match entry.prepare(&song, engine, sounds.as_ref()) {
                 Ok(setup) => engine
                     .cue(&setup)
@@ -671,19 +676,20 @@ impl Sequence {
         })
     }
 
-    /// Troca os sons do click do show inteiro. A música que está no motor mantém os atuais até ser
-    /// colocada nele de novo.
+    /// Replaces the click sounds for the whole show. The song in the engine keeps the current ones
+    /// until it is placed there again.
     pub fn set_click_files(&self, files: ClickFiles) -> Result<(), SequenceError> {
         self.edit(|state, _| {
             state.click_files = files;
             state.click = None;
-            // São arquivos curtos: não esperam a música em carregamento, que recomeça depois.
+            // These are short files: they do not wait for the song being loaded, which restarts
+            // afterwards.
             state.cancel_loading();
             Ok(())
         })
     }
 
-    /// Liga, ajusta ou desliga o Tom de Vida. Nenhuma música do show pode usar a saída dele.
+    /// Turns the life tone on, adjusts it or turns it off. No song in the show may use its output.
     pub fn set_life_tone(&self, settings: Option<LifeToneSettings>) -> Result<(), SequenceError> {
         self.edit(|state, engine| {
             if let Some(tone) = settings
@@ -692,13 +698,13 @@ impl Sequence {
                 return Err(EngineError::OutputInUse(tone.output).into());
             }
             engine.set_life_tone(settings)?;
-            // Uma música recusada por causa da saída anterior do tom pode servir agora.
+            // A song refused because of the tone's previous output may be fine now.
             state.forget_refusals();
             Ok(())
         })
     }
 
-    /// Lê os arquivos de novo, depois de corrigidos.
+    /// Reads the files again after they were fixed.
     pub fn reload(&self, id: EntryId) -> Result<(), SequenceError> {
         self.edit(|state, _| {
             let folder = state.entry(id)?.folder.clone();
@@ -714,15 +720,15 @@ impl Sequence {
                 }
             }
             if state.loading.as_ref().is_some_and(|l| l.folder == folder) {
-                // Pode já ter lido a versão antiga de algum arquivo.
+                // It may have already read the old version of some file.
                 state.cancel_loading();
             }
             Ok(())
         })
     }
 
-    /// Coloca a música no motor, parada no início. Se ela não estiver pronta, passa à frente no
-    /// carregamento e o pedido precisa ser repetido.
+    /// Puts the song in the engine, stopped at the beginning. If it is not ready, it moves to the
+    /// front of the loading order and the request must be repeated.
     pub fn go_to(&self, id: EntryId) -> Result<SongId, SequenceError> {
         self.edit(|state, engine| {
             let index = state.index(id)?;
@@ -741,9 +747,9 @@ impl Sequence {
         .ok_or(SequenceError::NotReady)
     }
 
-    /// Vai a uma marcação da música atual. Com ela parada, de imediato; tocando, só ao chegar ao
-    /// frame `at`, para não quebrar o tempo da banda. Sem `at`, espera o fim do compasso e entra no
-    /// início do compasso da marcação.
+    /// Goes to a marker of the current song. Immediately if it is stopped; if playing, only on
+    /// reaching frame `at`, so the band does not lose the beat. Without `at`, waits for the end of
+    /// the bar and enters at the start of the marker's bar.
     pub fn go_to_marker(
         &self,
         song: SongId,
@@ -771,8 +777,8 @@ impl Sequence {
         }
     }
 
-    /// Item da música atual, se ela ainda for esta. Consultar antes de mudar algo no motor: depois, a
-    /// callback já pode ter passado à próxima.
+    /// Item of the current song, if it is still this one. Check before changing anything in the
+    /// engine: afterwards, the callback may have already moved to the next one.
     fn entry_of(&self, song: SongId) -> Result<EntryId, SequenceError> {
         match self.0.engine.current() {
             Some((current, tag)) if current == song => Ok(EntryId(tag)),
@@ -782,7 +788,7 @@ impl Sequence {
         }
     }
 
-    /// Ajusta uma pista da música atual e guarda o ajuste na sequência.
+    /// Adjusts a track of the current song and stores the setting in the sequence.
     pub fn set_track(
         &self,
         song: SongId,
@@ -807,7 +813,7 @@ impl Sequence {
         Ok(())
     }
 
-    /// Ajusta o click da música atual e guarda o ajuste na sequência.
+    /// Adjusts the click of the current song and stores the setting in the sequence.
     pub fn set_click_track(
         &self,
         song: SongId,
@@ -889,8 +895,8 @@ type AvailableMemory = Box<dyn Fn() -> Result<u64, LoadError> + Send>;
 struct Preloader {
     sequence: Sequence,
     available: AvailableMemory,
-    /// Quanto as músicas podem ocupar ao carregar as que não são urgentes. O resto fica para o
-    /// vídeo e o sistema.
+    /// How much the songs may take up when loading non-urgent ones. The rest is left for video and
+    /// the system.
     shared_limit: u64,
 }
 
@@ -914,7 +920,7 @@ impl Preloader {
                 self.keep_next_resident();
             }
             let state = self.sequence.state();
-            // Um aviso perdido só atrasa o trabalho até o próximo intervalo.
+            // A missed notification only delays the work until the next interval.
             drop(self.sequence.0.changed.wait_timeout(state, TICK));
         }
     }
@@ -930,7 +936,7 @@ impl Preloader {
         }
     }
 
-    /// Prepara os sons do click, se faltarem.
+    /// Prepares the click sounds, if they are missing.
     fn load_click(&self) {
         let engine = &self.sequence.0.engine;
         let (files, sample_rate) = {
@@ -943,7 +949,7 @@ impl Preloader {
         };
         let (sounds, rejected) = ClickSounds::load(&files, sample_rate);
         let mut state = self.sequence.state();
-        // Se mudaram enquanto isso, a próxima chamada os prepara de novo.
+        // If they changed in the meantime, the next call prepares them again.
         if state.click_files == files && state.sample_rate == Some(sample_rate) {
             state.click = Some(LoadedClick {
                 sounds: Arc::new(sounds),
@@ -953,7 +959,7 @@ impl Preloader {
         }
     }
 
-    /// Acompanha o motor e carrega, no máximo, uma música. Falso se não havia o que carregar.
+    /// Follows the engine and loads one song at most. False if there was nothing to load.
     fn step(&self) -> bool {
         let engine = &self.sequence.0.engine;
         engine.collect_unused();
@@ -1000,7 +1006,7 @@ impl Preloader {
         true
     }
 
-    /// Guarda a música ou o motivo da falha. Devolve o que foi descartado para abrir espaço.
+    /// Stores the song or the reason for the failure. Returns what was discarded to make room.
     fn finish_load(
         &self,
         folder: PathBuf,
@@ -1010,9 +1016,9 @@ impl Preloader {
         let mut evicted = Vec::new();
         let mut state = self.sequence.state();
         let loading = state.loading.take();
-        // O pedido de cancelamento pode ter chegado depois da última leitura.
+        // The cancel request may have arrived after the last read.
         let cancelled = loading.is_some_and(|l| l.cancel.load(Ordering::Relaxed));
-        // A música pode ter sido removida, ou a saída trocada, durante o carregamento.
+        // The song may have been removed, or the output changed, during loading.
         let still_needed = state.entries.iter().any(|entry| entry.folder == folder)
             && state.sample_rate == Some(sample_rate);
         match result {
@@ -1022,13 +1028,13 @@ impl Preloader {
             Err(error @ (LoadError::NotEnoughMemory { .. } | LoadError::OutOfMemory)) => {
                 let missing = match error {
                     LoadError::NotEnoughMemory { required, usable } => required - usable,
-                    // Não se sabe quanto falta: libera uma música por vez.
+                    // There is no telling how much is missing: frees one song at a time.
                     _ => 1,
                 };
                 match state.evict(&folder, missing) {
                     Some(songs) => evicted = songs,
                     None => {
-                        tracing::info!(?folder, %error, "sem memória para pré-carregar");
+                        tracing::info!(?folder, %error, "not enough memory to preload");
                         state.full.push(Full {
                             folder,
                             reason: error.to_string(),
@@ -1038,7 +1044,7 @@ impl Preloader {
                 }
             }
             Err(error) => {
-                tracing::warn!(?folder, %error, "música não carregada");
+                tracing::warn!(?folder, %error, "song not loaded");
                 for entry in &mut state.entries {
                     if entry.folder == folder {
                         entry.problem = Some(Problem::Load(error.to_string()));
@@ -1053,7 +1059,7 @@ impl Preloader {
         evicted
     }
 
-    /// Espera a callback devolver as músicas descartadas, para não descartar outras à toa.
+    /// Waits for the callback to return the discarded songs, to avoid discarding others needlessly.
     fn wait_for_release(&self, songs: &[Weak<Song>]) {
         let start = Instant::now();
         while songs.iter().any(|song| song.strong_count() > 0) && start.elapsed() < RELEASE_TIMEOUT
@@ -1078,7 +1084,7 @@ mod tests {
 
     const RATE: u32 = 48_000;
     const FRAMES: usize = 9600;
-    /// Uma pista mono em `f32`.
+    /// One mono track in `f32`.
     const SONG_BYTES: u64 = FRAMES as u64 * 4;
 
     struct Show {
@@ -1086,7 +1092,7 @@ mod tests {
         engine: Engine,
         sequence: Sequence,
         preloader: Preloader,
-        /// RAM livre além da reserva do sistema.
+        /// Free RAM beyond the system reserve.
         free: Arc<AtomicU64>,
         device: SimulatedDevice,
         _output: OpenOutput,
@@ -1094,7 +1100,7 @@ mod tests {
 
     fn open(engine: &Engine, sample_rate: u32) -> (OpenOutput, SimulatedDevice) {
         let request = OutputRequest {
-            device_id: "asio:Teste".into(),
+            device_id: "asio:Test".into(),
             sample_rate,
             buffer_frames: None,
         };
@@ -1104,7 +1110,7 @@ mod tests {
             device = Some(simulated);
             Ok(output)
         });
-        (output.expect("abrir"), device.expect("dispositivo"))
+        (output.expect("open"), device.expect("device"))
     }
 
     fn settings(at_end: AtEnd) -> EntrySettings {
@@ -1128,7 +1134,7 @@ mod tests {
     }
 
     impl Show {
-        /// As músicas não urgentes podem levar o total na memória até `limit` músicas.
+        /// Non-urgent songs may bring the total in memory up to `limit` songs.
         fn new(limit: u64) -> Self {
             let engine = Engine::default();
             let (output, device) = open(&engine, RATE);
@@ -1152,10 +1158,10 @@ mod tests {
             }
         }
 
-        /// Cria a pasta com estes arquivos.
+        /// Creates the folder with these files.
         fn folder(&self, name: &str, files: &[&str]) -> PathBuf {
             let folder = self.root.join(name);
-            std::fs::create_dir_all(&folder).expect("criar pasta");
+            std::fs::create_dir_all(&folder).expect("create folder");
             let spec = hound::WavSpec {
                 channels: 1,
                 sample_rate: RATE,
@@ -1173,7 +1179,7 @@ mod tests {
             let added = self
                 .sequence
                 .insert(usize::MAX, folder, settings(AtEnd::Continue));
-            added.expect("inserir")
+            added.expect("insert")
         }
 
         fn load_all(&self) {
@@ -1185,15 +1191,15 @@ mod tests {
             status.entries.into_iter().map(|e| e.state).collect()
         }
 
-        /// Quais estão prontas.
+        /// Which ones are ready.
         fn ready(&self) -> Vec<bool> {
             let states = self.states();
             states.iter().map(|s| *s == EntryState::Ready).collect()
         }
 
         fn start(&mut self, id: EntryId) {
-            self.sequence.go_to(id).expect("colocar no motor");
-            self.engine.play().expect("tocar");
+            self.sequence.go_to(id).expect("cue in the engine");
+            self.engine.play().expect("play");
             self.device.run(100);
         }
 
@@ -1224,13 +1230,13 @@ mod tests {
         let ids: Vec<_> = ["1", "2", "3", "4"].map(|name| show.add(name)).into();
         show.load_all();
         show.start(ids[0]);
-        show.sequence.move_to(ids[3], 1).expect("mover");
-        show.sequence.remove(ids[1]).expect("remover");
+        show.sequence.move_to(ids[3], 1).expect("move");
+        show.sequence.remove(ids[1]).expect("remove");
         assert_eq!(show.sequence.remove(ids[0]), Err(SequenceError::InUse));
         let new = show
             .sequence
             .insert(2, show.folder("5", &["a.wav"]), settings(AtEnd::Stop))
-            .expect("inserir");
+            .expect("insert");
         show.load_all();
         let mut order = Vec::new();
         for _ in 0..4 {
@@ -1246,8 +1252,8 @@ mod tests {
         let ids = [show.add("1"), show.add("2"), show.add("3")];
         show.load_all();
         show.start(ids[0]);
-        show.sequence.remove(ids[1]).expect("remover");
-        // O bloco inteiro usa a lista antiga: o comando chega no seguinte.
+        show.sequence.remove(ids[1]).expect("remove");
+        // The whole block uses the old list: the command arrives in the next one.
         assert_eq!(show.current(), Some(ids[0]));
         show.device.run(FRAMES);
         assert_eq!(show.current(), Some(ids[2]));
@@ -1259,14 +1265,14 @@ mod tests {
     fn a_track_without_a_route_never_plays() {
         let mut show = Show::new(10);
         let first = show.add("1");
-        let folder = show.folder("2", &["a.wav", "guia.wav"]);
+        let folder = show.folder("2", &["a.wav", "guide.wav"]);
         let second = show
             .sequence
             .insert(1, folder, settings(AtEnd::Stop))
-            .expect("inserir");
+            .expect("insert");
         show.load_all();
         let missing = EntryState::NeedsRouting {
-            tracks: vec!["guia.wav".into()],
+            tracks: vec!["guide.wav".into()],
         };
         assert_eq!(show.states()[1], missing);
         show.start(first);
@@ -1276,12 +1282,12 @@ mod tests {
         assert_eq!(status.state, TransportState::Stopped);
         assert_eq!(status.position_frames, FRAMES as u64);
 
-        // Com a rota definida, fica preparada, sem começar sozinha.
+        // Once routed, it is prepared, but does not start by itself.
         let routed = EntrySettings {
-            tracks: vec![track("guia.wav", 1), track("a.wav", 0)],
+            tracks: vec![track("guide.wav", 1), track("a.wav", 0)],
             ..EntrySettings::default()
         };
-        show.sequence.configure(second, routed).expect("configurar");
+        show.sequence.configure(second, routed).expect("configure");
         show.device.run(100);
         assert_eq!(show.current(), Some(second));
         assert_eq!(show.engine.status().state, TransportState::Stopped);
@@ -1292,7 +1298,7 @@ mod tests {
             .collect();
         let expected = [
             ("a.wav", OutputRoute::Mono(0)),
-            ("guia.wav", OutputRoute::Mono(1)),
+            ("guide.wav", OutputRoute::Mono(1)),
         ];
         assert_eq!(routes, expected);
     }
@@ -1305,13 +1311,10 @@ mod tests {
             tracks: vec![track("a.wav", 0), track("b.wav", 1)],
             ..EntrySettings::default()
         };
-        let id = show
-            .sequence
-            .insert(0, folder, configured)
-            .expect("inserir");
+        let id = show.sequence.insert(0, folder, configured).expect("insert");
         show.load_all();
         assert_eq!(show.sequence.status().entries[0].absent_tracks, ["a.wav"]);
-        show.sequence.go_to(id).expect("colocar no motor");
+        show.sequence.go_to(id).expect("cue in the engine");
         let track = &show.engine.mixer_status().tracks[0];
         assert_eq!(track.settings.output, OutputRoute::Mono(1));
     }
@@ -1324,7 +1327,7 @@ mod tests {
         let id = show
             .sequence
             .insert(1, broken, settings(AtEnd::Stop))
-            .expect("inserir");
+            .expect("insert");
         show.add("3");
         show.load_all();
         assert!(matches!(show.states()[1], EntryState::Failed { .. }));
@@ -1334,7 +1337,7 @@ mod tests {
         assert_eq!(show.current(), Some(first));
 
         show.folder("2", &["a.wav"]);
-        show.sequence.reload(id).expect("recarregar");
+        show.sequence.reload(id).expect("reload");
         show.load_all();
         assert_eq!(show.ready(), [true; 3]);
     }
@@ -1357,8 +1360,8 @@ mod tests {
         show.load_all();
         assert_eq!(show.ready(), [false, true, true, true, false]);
 
-        // Trazida para a frente, mas não como a próxima, toma o lugar da mais distante.
-        show.sequence.move_to(ids[4], 3).expect("mover");
+        // Brought forward, but not as the next one, it takes the place of the most distant song.
+        show.sequence.move_to(ids[4], 3).expect("move");
         show.device.run(1);
         show.load_all();
         let status = show.sequence.status();
@@ -1380,10 +1383,10 @@ mod tests {
         assert_eq!(show.ready(), [false; 3]);
 
         show.free.store(SONG_BYTES, Ordering::Relaxed);
-        // Uma mudança na sequência libera uma nova tentativa.
+        // A change in the sequence allows another attempt.
         show.sequence
             .set_markers(ids[0], Vec::new())
-            .expect("mudar");
+            .expect("change");
         show.load_all();
         assert_eq!(show.ready(), [true, false, false]);
         show.start(ids[0]);
@@ -1399,7 +1402,7 @@ mod tests {
         let moved = AtomicBool::new(false);
         show.preloader.available = Box::new(move || {
             if !moved.swap(true, Ordering::Relaxed) {
-                sequence.move_to(ids[1], 0).expect("mover");
+                sequence.move_to(ids[1], 0).expect("move");
             }
             Ok(1 << 40)
         });
@@ -1418,7 +1421,7 @@ mod tests {
         assert_eq!(show.sequence.go_to(ids[2]), Err(SequenceError::NotReady));
         show.load_all();
         assert_eq!(show.ready(), [true, false, true]);
-        show.sequence.go_to(ids[2]).expect("colocar no motor");
+        show.sequence.go_to(ids[2]).expect("cue in the engine");
         assert_eq!(show.current(), Some(ids[2]));
     }
 
@@ -1437,21 +1440,21 @@ mod tests {
                 }),
             ],
             markers: vec![Marker {
-                name: "Refrão".into(),
+                name: "Chorus".into(),
                 at: 8000,
             }],
             ..settings(AtEnd::Stop)
         };
         show.sequence
             .configure(id, folder_settings)
-            .expect("configurar");
+            .expect("configure");
         show.load_all();
         show.start(id);
         show.device.run(5000);
         assert_eq!(show.engine.status().position_frames, 1000);
 
-        let song = show.engine.status().song.expect("música");
-        show.sequence.go_to_marker(song, 0, None).expect("marcação");
+        let song = show.engine.status().song.expect("song");
+        show.sequence.go_to_marker(song, 0, None).expect("marker");
         show.device.run(1);
         assert_eq!(show.engine.status().position_frames, 4000);
         let missing = show.sequence.go_to_marker(song, 1, None);
@@ -1463,20 +1466,20 @@ mod tests {
         let mut show = Show::new(10);
         let id = show.add("1");
         let marker = Marker {
-            name: "Final".into(),
+            name: "Ending".into(),
             at: 8000,
         };
         show.sequence
             .set_markers(id, vec![marker])
-            .expect("marcações");
+            .expect("markers");
         show.load_all();
         show.start(id);
-        let song = show.engine.status().song.expect("música");
+        let song = show.engine.status().song.expect("song");
         let refused = show.sequence.go_to_marker(song, 0, None);
         assert_eq!(refused, Err(SequenceError::NeedsMoment));
         show.sequence
             .go_to_marker(song, 0, Some(6000))
-            .expect("agendar");
+            .expect("schedule");
         show.device.run(5900);
         assert_eq!(show.engine.status().position_frames, 6000 + 2000);
     }
@@ -1487,15 +1490,15 @@ mod tests {
         let ids = [show.add("1"), show.add("2")];
         show.load_all();
         show.start(ids[0]);
-        let song = show.engine.status().song.expect("música");
+        let song = show.engine.status().song.expect("song");
         let quieter = TrackSettings {
             gain: 0.5,
             ..track("a.wav", 1).settings
         };
-        show.sequence.set_track(song, 0, quieter).expect("ajustar");
+        show.sequence.set_track(song, 0, quieter).expect("adjust");
         show.sequence
             .set_at_end(ids[0], AtEnd::Stop)
-            .expect("mudar o fim");
+            .expect("change the end");
         let changed = show.sequence.status().entries.remove(0).settings;
         assert_eq!(changed.tracks[0].settings, quieter);
         assert_eq!(changed.at_end, AtEnd::Stop);
@@ -1509,19 +1512,19 @@ mod tests {
         let mut show = Show::new(10);
         let id = show.add("1");
         show.load_all();
-        show.engine.disconnect(true).expect("desconectar");
+        show.engine.disconnect(true).expect("disconnect");
         let (output, device) = open(&show.engine, 44_100);
         show._output = output;
         show.device = device;
         assert_eq!(show.ready(), [false]);
         show.load_all();
         let song = show.sequence.status().entries.remove(0).song;
-        assert_eq!(song.expect("carregada").sample_rate, 44_100);
+        assert_eq!(song.expect("loaded").sample_rate, 44_100);
         show.start(id);
         assert_eq!(show.engine.status().position_frames, 100);
     }
 
-    /// Compassos de uma colcheia a 400 BPM, 3600 frames cada: cabem nas músicas de teste.
+    /// Bars of one eighth note at 400 BPM, 3600 frames each: they fit in the test songs.
     fn click(output: u16) -> ClickEntry {
         ClickEntry {
             map: TempoMap {
@@ -1545,10 +1548,10 @@ mod tests {
         let id = show.add("1");
         show.sequence
             .set_click(id, Some(click(1)))
-            .expect("definir o click");
+            .expect("set the click");
         show.load_all();
         show.start(id);
-        let song = show.engine.status().song.expect("música");
+        let song = show.engine.status().song.expect("song");
         assert!(show.engine.mixer_status().click.is_some());
         assert_eq!(
             show.sequence.set_click(id, None),
@@ -1560,16 +1563,16 @@ mod tests {
         };
         show.sequence
             .set_click_track(song, quieter)
-            .expect("ajustar");
+            .expect("adjust");
         let stored = show.sequence.status().entries.remove(0).settings.click;
         assert_eq!(stored.expect("click").settings, quieter);
 
-        // Pausada, aceita outro mapa sem perder a posição.
-        show.engine.pause().expect("pausar");
+        // While paused, it accepts another map without losing the position.
+        show.engine.pause().expect("pause");
         show.device.run(1000);
         let position = show.engine.status().position_frames;
         assert!(position > 0);
-        show.sequence.set_click(id, None).expect("tirar o click");
+        show.sequence.set_click(id, None).expect("remove the click");
         show.device.run(10);
         assert_eq!(show.engine.status().position_frames, position);
         assert_eq!(show.engine.mixer_status().click, None);
@@ -1585,27 +1588,27 @@ mod tests {
             .expect("click");
         show.load_all();
         show.start(ids[0]);
-        show.engine.pause().expect("pausar");
+        show.engine.pause().expect("pause");
         show.device.run(1000);
         let mut bad = click(0);
         bad.map.changes[0].gradual = true;
         let refused = show.sequence.set_click(ids[0], Some(bad));
         assert!(matches!(refused, Err(SequenceError::Refused(_))));
-        // Com os sons ainda carregando, a música não pode ficar sem click.
+        // With the sounds still loading, the song must not end up without a click.
         show.sequence
             .set_click_files(ClickFiles::default())
-            .expect("trocar os sons");
+            .expect("change the sounds");
         let refused = show.sequence.set_click(ids[0], Some(click(0)));
         assert!(matches!(refused, Err(SequenceError::Refused(_))));
         assert!(show.engine.mixer_status().click.is_some());
         let stored = show.sequence.status().entries.remove(0).settings;
         assert_eq!(stored.click, Some(click(0)));
 
-        // As mudanças seguintes ainda chegam ao motor.
+        // Later changes still reach the engine.
         show.sequence
             .set_at_end(ids[0], AtEnd::Stop)
-            .expect("mudar o fim");
-        show.engine.play().expect("tocar");
+            .expect("change the end");
+        show.engine.play().expect("play");
         show.device.run(FRAMES);
         assert_eq!(show.engine.status().state, TransportState::Stopped);
     }
@@ -1622,13 +1625,13 @@ mod tests {
             output: 1,
             level_db: -12.0,
         };
-        show.engine.set_life_tone(Some(tone)).expect("ligar");
-        show.sequence.insert(0, folder, far).expect("inserir");
+        show.engine.set_life_tone(Some(tone)).expect("turn on");
+        show.sequence.insert(0, folder, far).expect("insert");
         show.load_all();
         assert!(matches!(show.states()[0], EntryState::Failed { .. }));
-        show.engine.set_life_tone(None).expect("desligar");
+        show.engine.set_life_tone(None).expect("turn off");
         assert_eq!(show.ready(), [false]);
-        show.engine.disconnect(true).expect("desconectar");
+        show.engine.disconnect(true).expect("disconnect");
         (show._output, show.device) = open(&show.engine, RATE);
         assert_eq!(show.ready(), [true]);
     }
@@ -1640,14 +1643,14 @@ mod tests {
         let big = show.folder("2", &["a.wav", "b.wav"]);
         show.sequence
             .insert(1, big, settings(AtEnd::Stop))
-            .expect("inserir");
+            .expect("insert");
         let last = show.add("3");
         show.free.store(SONG_BYTES, Ordering::Relaxed);
         show.load_all();
         show.start(first);
         assert_eq!(show.sequence.go_to(last), Err(SequenceError::NotReady));
         show.load_all();
-        show.sequence.go_to(last).expect("colocar no motor");
+        show.sequence.go_to(last).expect("cue in the engine");
         assert_eq!(show.current(), Some(last));
     }
 
@@ -1659,7 +1662,7 @@ mod tests {
         let reloaded = AtomicBool::new(false);
         show.preloader.available = Box::new(move || {
             if !reloaded.swap(true, Ordering::Relaxed) {
-                sequence.reload(id).expect("recarregar");
+                sequence.reload(id).expect("reload");
             }
             Ok(1 << 40)
         });
@@ -1677,7 +1680,7 @@ mod tests {
             let added = show
                 .sequence
                 .insert(0, folder.clone(), settings(AtEnd::Stop));
-            added.expect("inserir");
+            added.expect("insert");
             show.load_all();
         };
         insert();
@@ -1693,12 +1696,10 @@ mod tests {
         let id = show.add("1");
         let mut bad = click(0);
         bad.map.changes.clear();
-        show.sequence.set_click(id, Some(bad)).expect("guardar");
+        show.sequence.set_click(id, Some(bad)).expect("store");
         show.load_all();
         assert!(matches!(show.states()[0], EntryState::Failed { .. }));
-        show.sequence
-            .set_click(id, Some(click(0)))
-            .expect("corrigir");
+        show.sequence.set_click(id, Some(click(0))).expect("fix");
         assert_eq!(show.ready(), [true]);
     }
 
@@ -1712,29 +1713,29 @@ mod tests {
         show.load_all();
         show.start(ids[0]);
         let files = ClickFiles {
-            strong: Some(show.root.join("ausente.wav")),
+            strong: Some(show.root.join("missing.wav")),
             weak: None,
         };
         show.sequence
             .set_click_files(files.clone())
-            .expect("trocar os sons");
-        // A próxima continua pronta enquanto os sons carregam.
+            .expect("change the sounds");
+        // The next song stays ready while the sounds load.
         assert_eq!(show.ready(), [true, true]);
         show.load_all();
         let status = show.sequence.status();
         assert_eq!(status.click_files, files);
         assert_eq!(status.rejected_click_files.len(), 1);
         assert_eq!(show.ready(), [true, true]);
-        let sounds = Arc::clone(&show.sequence.state().click.as_ref().expect("sons").sounds);
+        let sounds = Arc::clone(&show.sequence.state().click.as_ref().expect("sounds").sounds);
         let updated = |show: &Show| {
             let state = show.sequence.state();
             let setups = state.entries.iter().map(|e| e.setup.as_ref());
             setups
-                .map(|setup| setup.expect("pronta").uses_sounds(&sounds))
+                .map(|setup| setup.expect("ready").uses_sounds(&sounds))
                 .collect::<Vec<_>>()
         };
         assert_eq!(updated(&show), [false, true]);
-        show.sequence.go_to(ids[0]).expect("recolocar");
+        show.sequence.go_to(ids[0]).expect("cue again");
         assert_eq!(updated(&show), [true, true]);
     }
 
@@ -1742,20 +1743,20 @@ mod tests {
     fn a_marker_waits_for_the_bar_when_there_is_a_tempo_map() {
         let mut show = Show::new(10);
         let id = show.add("1");
-        // Compassos de 3600 frames. A marcação foi feita um pouco antes do tempo forte.
+        // 3600-frame bars. The marker was placed slightly before the downbeat.
         show.sequence.set_click(id, Some(click(0))).expect("click");
         let marker = Marker {
-            name: "Refrão".into(),
+            name: "Chorus".into(),
             at: 7100,
         };
         show.sequence
             .set_markers(id, vec![marker])
-            .expect("marcações");
-        // O aviso mínimo é de 4800 frames: o salto fica para o frame 7200.
+            .expect("markers");
+        // The minimum notice is 4800 frames: the jump is set for frame 7200.
         show.load_all();
         show.start(id);
-        let song = show.engine.status().song.expect("música");
-        show.sequence.go_to_marker(song, 0, None).expect("agendar");
+        let song = show.engine.status().song.expect("song");
+        show.sequence.go_to_marker(song, 0, None).expect("schedule");
         show.device.run(7099);
         assert_eq!(show.engine.status().position_frames, 7199);
         show.device.run(11);
@@ -1775,13 +1776,11 @@ mod tests {
         let id = show.add("1");
         let in_use = |output| Err(EngineError::OutputInUse(output).into());
         assert_eq!(show.sequence.set_life_tone(tone(0)), in_use(0));
-        show.sequence.set_life_tone(tone(1)).expect("ligar");
-        show.sequence
-            .set_click(id, Some(click(1)))
-            .expect("guardar");
+        show.sequence.set_life_tone(tone(1)).expect("turn on");
+        show.sequence.set_click(id, Some(click(1))).expect("store");
         show.load_all();
         assert!(matches!(show.states()[0], EntryState::Failed { .. }));
-        show.sequence.set_life_tone(None).expect("desligar");
+        show.sequence.set_life_tone(None).expect("turn off");
         assert_eq!(show.ready(), [true]);
         assert_eq!(show.sequence.set_life_tone(tone(1)), in_use(1));
     }

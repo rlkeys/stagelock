@@ -1,4 +1,4 @@
-//! Motor de áudio.
+//! Audio engine.
 
 #[cfg(windows)]
 pub mod asio_probe;
@@ -13,17 +13,17 @@ pub mod watchdog;
 
 use serde::Serialize;
 
-/// Informações estáticas do motor, exibidas pela UI.
+/// Static engine information, shown by the UI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineInfo {
     pub version: &'static str,
-    /// Backends de áudio disponíveis neste sistema (ex.: ASIO, WASAPI, CoreAudio).
+    /// Audio backends available on this system (e.g. ASIO, WASAPI, CoreAudio).
     pub audio_hosts: Vec<&'static str>,
 }
 
 impl EngineInfo {
-    /// Consulta apenas quais backends existem; não abre drivers nem dispositivos.
+    /// Only checks which backends exist; opens no drivers or devices.
     pub fn collect() -> Self {
         Self {
             version: env!("CARGO_PKG_VERSION"),
@@ -56,7 +56,7 @@ mod tests {
         };
 
         assert_eq!(
-            serde_json::to_value(info).expect("EngineInfo é serializável"),
+            serde_json::to_value(info).expect("EngineInfo is serializable"),
             serde_json::json!({ "version": "1.2.3", "audioHosts": ["ASIO"] })
         );
     }

@@ -1,17 +1,17 @@
--- Grava em reaper_tempo.txt o instante de cada pulso segundo o REAPER, para o teste
+-- Writes to reaper_tempo.txt the time of each beat according to REAPER, for the test
 -- `gradual_changes_match_reaper` (src/audio/click/tempo.rs).
 --
--- Uso: abra um projeto novo e vazio, Actions > Show action list > New action > Load ReaScript,
--- escolha este arquivo e execute-o. O projeto pode ser descartado depois.
+-- Usage: open a new, empty project, Actions > Show action list > New action > Load ReaScript,
+-- choose this file and run it. The project can be discarded afterwards.
 
 if reaper.CountMediaItems(0) > 0 or reaper.CountTempoTimeSigMarkers(0) > 0 then
-  reaper.MB("Abra um projeto novo e vazio antes de executar.", "StageLock", 0)
+  reaper.MB("Open a new, empty project before running this.", "StageLock", 0)
   return
 end
 
--- compasso, pulso, BPM, numerador, denominador, gradual
--- Fora do primeiro pulso, a fórmula fica zerada (mantém a anterior): com ela, o REAPER move a mudança
--- para o compasso seguinte.
+-- bar, beat, BPM, numerator, denominator, gradual
+-- Away from the first beat, the time signature is zero (keeps the previous one): with one, REAPER
+-- moves the change to the next bar.
 local changes = {
   { 0, 0, 100, 4, 4, false },
   { 2, 0, 100, 4, 4, true },

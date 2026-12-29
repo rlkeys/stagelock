@@ -1,7 +1,7 @@
-//! Processamento de áudio, independente do dispositivo.
+//! Audio processing, independent of the device.
 //!
-//! Tudo em `Renderer`, exceto a criação, roda na callback: sem alocar, desalocar, bloquear ou
-//! causar panic.
+//! Everything in `Renderer`, except its creation, runs in the callback: it must not allocate, free,
+//! block or panic.
 
 use std::sync::Arc;
 
@@ -12,31 +12,31 @@ use super::life_tone::ToneGenerator;
 use super::mixer::{Crossfade, Deck};
 use super::timeline::{AtEnd, Repeat, fade_frames};
 
-/// Uma troca pode devolver a música que esperava o fade e, depois, a que estava tocando.
+/// A change may return the song that was waiting for the fade and then the one that was playing.
 const RETIRED_PER_CUE: usize = 2;
 
 pub enum Command {
     Play,
     Pause,
     Stop,
-    /// Ignorado, como os demais que citam a música, se ela não for mais a atual.
+    /// Ignored, like the others that name a song, if it is no longer the current one.
     Seek {
         song: SongId,
         frame: u64,
     },
-    /// Troca a música e esvazia a fila, que pertencia à sequência anterior.
+    /// Changes the song and empties the queue, which belonged to the previous sequence.
     Cue(Box<Deck>),
-    /// Substitui as próximas músicas, sem afetar a atual.
+    /// Replaces the upcoming songs, without affecting the current one.
     Queue(Box<Upcoming>),
-    /// Sai do trecho repetido ao fim da passada atual.
+    /// Leaves the repeated section at the end of the current pass.
     ReleaseRepeat,
-    /// Repete um trecho até ser liberado, sem alterar a linha do tempo.
+    /// Repeats a section until released, without changing the timeline.
     Hold {
         song: SongId,
         start: u64,
         end: u64,
     },
-    /// Ao chegar a `at`, segue de `to`, sem perder o tempo. Substitui o salto anterior.
+    /// On reaching `at`, continues from `to` without losing the beat. Replaces the previous jump.
     ScheduleJump {
         song: SongId,
         at: u64,
@@ -45,16 +45,16 @@ pub enum Command {
     CancelJump,
 }
 
-/// Próximas músicas, em ordem.
+/// Upcoming songs, in order.
 pub struct Upcoming {
-    /// Identifica esta lista para o `Engine`.
+    /// Identifies this list to the `Engine`.
     pub serial: u64,
-    /// Música atual quando a lista foi montada. Se já for outra, a lista está desatualizada.
+    /// Current song when the list was built. If it is another one by now, the list is outdated.
     after: SongId,
     decks: Vec<Deck>,
-    /// Índice da próxima. As posições anteriores guardam músicas já tocadas, à espera do descarte.
+    /// Index of the next one. Earlier positions hold songs already played, waiting to be dropped.
     next: usize,
-    /// Há outra música depois destas, mas ela ainda não está pronta.
+    /// Another song follows these, but it is not ready yet.
     more_pending: bool,
 }
 
@@ -70,20 +70,20 @@ impl Upcoming {
     }
 }
 
-/// O que a callback não usa mais, para ser desalocado fora dela.
+/// What the callback no longer uses, to be freed outside it.
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "a música só existe para ser descartada")
+    expect(dead_code, reason = "the song only exists to be dropped")
 )]
 pub enum Retired {
     Deck(Box<Deck>),
     Upcoming(Box<Upcoming>),
 }
 
-/// Andamento do trecho repetido em que a posição está.
+/// Progress of the repeated section containing the position.
 #[derive(Default)]
 struct RepeatProgress {
-    /// Passadas completas.
+    /// Completed passes.
     passes: u32,
     released: bool,
 }
@@ -102,17 +102,17 @@ enum TransitionKind {
     Timeline,
 }
 
-/// Desvios do curso normal da música. Um salto do transporte ou outra música descarta todos.
+/// Detours from the normal course of the song. A transport jump or another song discards them all.
 #[derive(Default)]
 struct Detours {
-    /// Do trecho da linha do tempo em que a posição está.
+    /// Of the timeline section containing the position.
     repeat: RepeatProgress,
     live: Option<LiveRepeat>,
-    /// Frame do salto agendado e destino.
+    /// Frame of the scheduled jump and its destination.
     scheduled: Option<(u64, u64)>,
-    /// Salto em andamento. Decidido ao entrar no crossfade, para não mudar no meio dele.
+    /// Jump in progress. Decided when the crossfade begins, so it does not change halfway through.
     transition: Option<(Crossfade, TransitionKind)>,
-    /// Frame da parada e duração do fade que termina nela.
+    /// Frame of the stop and length of the fade that ends there.
     stop: Option<(u64, u64)>,
 }
 
@@ -123,20 +123,21 @@ pub struct Renderer {
     deck: Option<Box<Deck>>,
     upcoming: Option<Box<Upcoming>>,
     state: TransportState,
-    /// Próximo frame a ser lido.
+    /// Next frame to be read.
     position: u64,
-    /// Frames de silêncio que faltam para a próxima música, no estado `Waiting`.
+    /// Frames of silence left before the next song, in the `Waiting` state.
     wait: u64,
     detours: Detours,
-    /// Ordens recebidas depois de um salto que ainda espera o fade: valem a partir do destino.
+    /// Orders received after a jump that is still waiting for the fade: they apply from the
+    /// destination on.
     next_detours: Detours,
-    /// Troca e salto que esperam o fade de saída terminar.
+    /// Song change and jump waiting for the fade-out to finish.
     next_deck: Option<Box<Deck>>,
     jump: Option<u64>,
-    /// Ganho do fade, de 0 a `fade_frames`. Inteiro para não acumular erro.
+    /// Fade gain, from 0 to `fade_frames`. An integer, so errors do not accumulate.
     gain: u32,
     fade_frames: u32,
-    /// Independente do transporte: soa mesmo sem música.
+    /// Independent of the transport: plays even without a song.
     life_tone: ToneGenerator,
 }
 
@@ -150,11 +151,11 @@ impl Renderer {
         life_tone: ToneGenerator,
         sample_rate: u32,
     ) -> Self {
-        // Uma saída nova nunca começa tocando.
+        // A new output never starts playing.
         let last = clock.now();
         let same_song = last.song == deck.as_ref().map(|deck| deck.id);
         let (state, position) = match last.state {
-            // A música foi trocada sem que a saída anterior chegasse a saber.
+            // The song was changed without the previous output ever knowing.
             _ if !same_song => (TransportState::Stopped, 0),
             state if state.is_running() => (TransportState::Paused, last.position),
             state => (state, last.position),
@@ -178,17 +179,18 @@ impl Renderer {
         }
     }
 
-    /// Aplica os comandos pendentes e lê os ajustes do mixer. Chamar uma vez no início de cada callback.
+    /// Applies pending commands and reads the mixer settings. Call once at the start of each
+    /// callback.
     pub fn take_commands(&mut self) {
         while let Ok(command) = self.commands.peek() {
             let retired = match command {
                 Command::Cue(_) => RETIRED_PER_CUE,
-                // A troca em andamento também vai devolver uma música.
+                // The change in progress will return a song too.
                 Command::Queue(_) => 1 + usize::from(self.next_deck.is_some()),
                 _ => 0,
             };
             if self.retired.slots() < retired {
-                // Sem espaço para devolver o que sai de uso; tenta de novo na próxima callback.
+                // No room to return what goes out of use; tries again on the next callback.
                 break;
             }
             let Ok(command) = self.commands.pop() else {
@@ -203,7 +205,7 @@ impl Renderer {
 
     fn apply(&mut self, command: Command) {
         match command {
-            // Durante a espera ou depois do fim, não há mais o que tocar da música atual.
+            // While waiting or after the end, there is nothing left to play of the current song.
             Command::Play if self.state != TransportState::Playing && self.is_at_end() => {
                 self.advance(TransportState::Playing);
             }
@@ -236,14 +238,15 @@ impl Renderer {
                 }
             }
             Command::Queue(upcoming) if !self.is_current(upcoming.after) => {
-                // O `Engine` envia outra quando percebe que a música mudou.
+                // The `Engine` sends another one when it notices the song has changed.
                 self.retire(Retired::Upcoming(upcoming));
             }
             Command::Queue(upcoming) => {
                 if let Some(old) = self.upcoming.replace(upcoming) {
                     self.retire(Retired::Upcoming(old));
                 }
-                // Parou no fim porque a próxima não estava pronta: agora ela pode ser preparada.
+                // It stopped at the end because the next song was not ready: now it can be
+                // prepared.
                 if self.state == TransportState::Stopped && self.is_at_end() {
                     self.advance(TransportState::Stopped);
                 }
@@ -271,8 +274,8 @@ impl Renderer {
         self.next_detours = Detours::default();
     }
 
-    /// Onde ficam as ordens do operador: um salto do transporte à espera descarta as anteriores a
-    /// ele, mas não as que vieram depois.
+    /// Where the operator's orders are kept: a pending transport jump discards the ones before it,
+    /// but not the ones that came after.
     fn orders(&mut self) -> &mut Detours {
         if self.jump.is_some() {
             &mut self.next_detours
@@ -281,8 +284,8 @@ impl Renderer {
         }
     }
 
-    /// Libera o trecho em que a posição está, o do operador antes do da linha do tempo. Fora de
-    /// ambos, desiste do que o operador criou mais adiante.
+    /// Releases the section containing the position, the operator's before the timeline's. Outside
+    /// both, gives up on the one the operator created further ahead.
     fn release_repeat(&mut self) {
         let position = self.position;
         let in_timeline =
@@ -298,7 +301,7 @@ impl Renderer {
         }
     }
 
-    /// Preenche `out`, intercalado em `channels` canais, e avança os relógios.
+    /// Fills `out`, interleaved in `channels` channels, and advances the clocks.
     pub fn process(&mut self, out: &mut [f32], channels: usize) {
         if channels == 0 {
             return;
@@ -334,7 +337,7 @@ impl Renderer {
         });
     }
 
-    /// A música atual ou a que vai substituí-la ao fim do fade.
+    /// The current song or the one that will replace it at the end of the fade.
     fn target(&self) -> Option<&Deck> {
         self.next_deck.as_deref().or(self.deck.as_deref())
     }
@@ -367,7 +370,7 @@ impl Renderer {
         }
     }
 
-    /// Trecho em que a posição está e que vai se repetir. Se houver dois, o que termina antes.
+    /// Section containing the position that will repeat. If there are two, the one that ends first.
     fn repeating(&self) -> Option<(u64, u64)> {
         if self.jump.is_some() {
             return None;
@@ -391,7 +394,7 @@ impl Renderer {
             .filter(|repeat| repeat.start <= self.position)
     }
 
-    /// O trecho atual ou o seguinte.
+    /// The current section or the next one.
     fn next_repeat(&self) -> Option<Repeat> {
         self.deck.as_ref()?.timeline.next_repeat(self.position)
     }
@@ -400,12 +403,12 @@ impl Renderer {
         self.deck.as_ref()?.timeline.next_stop(self.position)
     }
 
-    /// Se a música deve soar. Do contrário, o que estiver soando está em fade de saída.
+    /// Whether the song should sound. Otherwise, whatever is sounding is fading out.
     fn is_sounding(&self) -> bool {
         self.state == TransportState::Playing && self.jump.is_none() && self.next_deck.is_none()
     }
 
-    /// Se a música atual terminou e continua sendo a escolhida.
+    /// Whether the current song has ended and is still the chosen one.
     fn is_at_end(&self) -> bool {
         self.deck.is_some()
             && self.position >= self.song_frames()
@@ -413,7 +416,7 @@ impl Renderer {
             && self.next_deck.is_none()
     }
 
-    /// Conclui o que só pode acontecer em silêncio e trata o fim da música.
+    /// Completes what can only happen in silence and handles the end of the song.
     fn settle(&mut self) {
         if self.position >= self.song_frames() {
             self.gain = 0;
@@ -432,12 +435,12 @@ impl Renderer {
                 deck.skip_ramps();
             }
         }
-        // Termina: cada volta consome uma música da fila ou deixa de tocar.
+        // This terminates: each iteration consumes a song from the queue or stops playing.
         while self.is_sounding() && self.position >= self.song_frames() {
             self.finish_song();
         }
         if self.is_sounding() && self.position == 0 && self.gain == 0 {
-            // Não há som anterior a emendar, e um fade amaciaria o primeiro ataque.
+            // There is no previous sound to blend with, and a fade would soften the first attack.
             self.gain = self.fade_frames;
         }
     }
@@ -461,8 +464,8 @@ impl Renderer {
         }
     }
 
-    /// Passa ao início da próxima música. Se ela não estiver pronta, para no fim da atual; se não
-    /// houver outra, volta ao início da atual.
+    /// Moves to the start of the next song. If it is not ready, stops at the end of the current
+    /// one; if there is no other, goes back to the start of the current one.
     fn advance(&mut self, state: TransportState) {
         self.gain = 0;
         self.detours = Detours::default();
@@ -474,7 +477,7 @@ impl Renderer {
             Some(slot)
         });
         if let (Some(next), Some(deck)) = (next, &mut self.deck) {
-            // A música terminada fica no lugar da próxima até a fila ser substituída.
+            // The finished song takes the place of the next one until the queue is replaced.
             std::mem::swap(&mut **deck, next);
             deck.read_controls();
             deck.skip_ramps();
@@ -486,7 +489,7 @@ impl Renderer {
         }
     }
 
-    /// Frames que podem ser processados de uma vez, até a próxima mudança. Zero em silêncio.
+    /// Frames that can be processed at once, up to the next change. Zero in silence.
     fn run_length(&self, available: usize) -> usize {
         let limit = if self.state == TransportState::Waiting {
             self.wait
@@ -503,8 +506,8 @@ impl Renderer {
         available.min(usize::try_from(limit).unwrap_or(usize::MAX))
     }
 
-    /// Próximo frame em que algo pode começar ou terminar: fim da música, parada, salto, trecho
-    /// repetido e os fades que os antecedem.
+    /// Next frame where something may start or end: end of the song, stop, jump, repeated section
+    /// and the fades that precede them.
     fn next_boundary(&self) -> u64 {
         let Detours {
             live,
@@ -542,7 +545,7 @@ impl Renderer {
         }
     }
 
-    /// Toca um trecho que termina, no máximo, na próxima mudança.
+    /// Plays a stretch that ends, at most, at the next change.
     fn play(&mut self, run: &mut [f32], channels: usize, frames: u64) {
         let repeat = self.current_repeat();
         if self.detours.transition.is_none() {
@@ -563,7 +566,7 @@ impl Renderer {
             .take_if(|(at, _)| *at <= self.position)
             .is_some()
         {
-            // Já em silêncio, mesmo que outro fade de saída estivesse em andamento.
+            // Already in silence, even if another fade-out was in progress.
             if self.is_sounding() {
                 self.state = TransportState::Paused;
             }
@@ -589,13 +592,13 @@ impl Renderer {
         }
     }
 
-    /// Salto que deve começar agora, se houver. Uma ordem do operador vale mais que a linha do tempo.
+    /// Jump that should start now, if any. An operator order outranks the timeline.
     fn choose_transition(&mut self) -> Option<(Crossfade, TransitionKind)> {
         let position = self.position;
         let fade = u64::from(self.fade_frames);
         self.detours.scheduled.take_if(|(at, _)| *at <= position);
         let stop = self.detours.stop.map_or(0, |(at, _)| at);
-        // Mais curto que o normal se a ordem chegou, ou um salto caiu, perto do fim.
+        // Shorter than usual if the order arrived, or a jump landed, close to the end.
         let begin = |at: u64, to: u64| {
             let frames = at.checked_sub(position)?;
             (frames > 0 && frames <= fade && at > stop).then_some(Crossfade { at, to, frames })
@@ -606,7 +609,7 @@ impl Renderer {
             self.detours.scheduled = None;
             return Some((crossfade, TransitionKind::Scheduled));
         }
-        // Um salto de maior prioridade logo depois do fim do trecho não pode ser impedido por ele.
+        // A higher-priority jump right after the end of the section must not be blocked by it.
         let overtaken = |end: u64, other: Option<u64>| {
             other.is_some_and(|at| at.checked_sub(end).is_some_and(|after| after < fade))
         };
@@ -632,17 +635,17 @@ impl Renderer {
         Some((crossfade, TransitionKind::Timeline))
     }
 
-    /// Se o trecho da linha do tempo em que a posição está ainda volta ao início.
+    /// Whether the timeline section containing the position will still go back to its start.
     fn will_repeat(&self, repeat: &Repeat) -> bool {
         let progress = &self.detours.repeat;
         let next = progress.passes.saturating_add(1);
         !progress.released && repeat.passes.is_none_or(|passes| next < passes)
     }
 
-    /// Chega ao silêncio no último frame antes da parada, para não soar o que vem depois dela.
+    /// Reaches silence on the last frame before the stop, so nothing after it is heard.
     fn fade_into_stop(&mut self, run: &mut [f32], channels: usize) {
         if self.detours.stop.is_none() {
-            // Um salto antes da parada, ou no mesmo frame, a evita.
+            // A jump before the stop, or at the same frame, avoids it.
             let jump = self.detours.transition.map(|(crossfade, _)| crossfade.at);
             let left = |stop: u64| stop - self.position;
             self.detours.stop = self
@@ -683,7 +686,8 @@ impl Renderer {
 
     fn retire(&mut self, unused: Retired) {
         if let Err(rtrb::PushError::Full(unused)) = self.retired.push(unused) {
-            // `take_commands` garante o espaço. Se isso falhasse, vazar seria melhor que desalocar.
+            // `take_commands` guarantees the room. If that failed, leaking would be better than
+            // freeing.
             std::mem::forget(unused);
         }
     }
@@ -726,7 +730,7 @@ mod tests {
         output: OutputRoute::Pair(0),
     };
 
-    /// Todas as pistas nas saídas 1-2, sem alterar o volume.
+    /// All tracks on outputs 1-2, without changing the volume.
     fn deck(song: Arc<Song>) -> Box<Deck> {
         let controls = MixControls::new(&vec![DEFAULT; song.stems.len()]);
         Box::new(Deck::new(
@@ -749,7 +753,7 @@ mod tests {
         song(vec![vec![vec![value; frames]]])
     }
 
-    /// Cada amostra identifica o próprio frame, sem perda em `f32`.
+    /// Each sample identifies its own frame, without loss in `f32`.
     fn ramp(frames: usize) -> Arc<Song> {
         song(vec![vec![(0..frames).map(|i| i as f32).collect()]])
     }
@@ -788,10 +792,10 @@ mod tests {
         }
 
         fn send(&mut self, command: Command) {
-            assert!(self.commands.push(command).is_ok(), "fila cheia");
+            assert!(self.commands.push(command).is_ok(), "queue full");
         }
 
-        /// Uma callback estéreo; devolve o canal esquerdo.
+        /// One stereo callback; returns the left channel.
         fn run(&mut self, frames: usize) -> Vec<f32> {
             let mut out = vec![f32::NAN; frames * 2];
             assert_no_alloc(|| {
@@ -854,7 +858,7 @@ mod tests {
         assert_eq!(out, [0.5, 0.5]);
     }
 
-    /// A mesma sequência de comandos, nos mesmos frames, com blocos de tamanhos diferentes.
+    /// The same sequence of commands, at the same frames, with blocks of different sizes.
     #[test]
     fn the_result_does_not_depend_on_the_block_size() {
         let render = |block: usize| {
@@ -883,7 +887,7 @@ mod tests {
 
         let reference = render(1);
         for block in [64, 441, 4096] {
-            assert!(render(block) == reference, "bloco de {block} frames");
+            assert!(render(block) == reference, "block of {block} frames");
         }
     }
 
@@ -895,7 +899,7 @@ mod tests {
         rig.send(Command::Pause);
         let out = rig.run(1000);
 
-        assert!(out[0] > 990.0, "o fade deve partir do som atual");
+        assert!(out[0] > 990.0, "the fade must start from the current sound");
         assert_eq!(out[FADE - 1..], [0.0; 1000 - FADE + 1]);
         let position = (1000 + FADE) as u64;
         assert_eq!(rig.clock.transport(), (Paused, position));
@@ -912,7 +916,7 @@ mod tests {
         rig.send(Command::Play);
         rig.run(1000);
         rig.send(Command::Stop);
-        // O fade ainda não terminou, mas a posição já é a de destino.
+        // The fade has not finished yet, but the position is already the destination.
         rig.run(10);
         assert_eq!(rig.clock.transport(), (Stopped, 0));
         rig.run(1000);
@@ -935,7 +939,7 @@ mod tests {
         rig.send(seek(4000));
         let out = rig.run(1000);
         assert_eq!(rig.clock.transport().0, Playing);
-        // Restavam FADE - 10 frames do fade de saída.
+        // FADE - 10 frames of the fade-out were left.
         assert_eq!(out[999], (4000 + 999 - (FADE - 10)) as f32);
 
         rig.send(Command::Pause);
@@ -977,7 +981,7 @@ mod tests {
         }
 
         let step = largest_step(&out);
-        assert!(step <= 1.01 / FADE as f32, "salto de {step}");
+        assert!(step <= 1.01 / FADE as f32, "step of {step}");
     }
 
     #[test]
@@ -992,7 +996,7 @@ mod tests {
         assert!(largest_step(&out) <= 1.01 / FADE as f32);
         assert_eq!(rig.clock.transport(), (Stopped, 0));
         let Ok(Retired::Deck(retired)) = rig.retired.pop() else {
-            panic!("música não devolvida");
+            panic!("song not returned");
         };
         assert!(Arc::ptr_eq(&retired.song, &old));
 
@@ -1012,7 +1016,7 @@ mod tests {
         rig.run(10);
         rig.run(1000);
 
-        // Fila cheia: a última troca espera, sem perder nenhuma música.
+        // Queue full: the last change waits, and no song is lost.
         assert!(songs.iter().all(|song| Arc::strong_count(song) == 2));
 
         while rig.retired.pop().is_ok() {}
@@ -1077,7 +1081,7 @@ mod tests {
 
         let reference = render(1);
         for block in [64, 441, 4096] {
-            assert!(render(block) == reference, "bloco de {block} frames");
+            assert!(render(block) == reference, "block of {block} frames");
         }
     }
 
@@ -1108,7 +1112,7 @@ mod tests {
         rig.run(1000);
         controls.set(0, DEFAULT);
         rig.send(Command::Play);
-        // Só resta o fade do transporte.
+        // Only the transport fade is left.
         assert_eq!(rig.run(FADE)[FADE - 1], 1.0);
     }
 
@@ -1129,7 +1133,7 @@ mod tests {
             SongId::FIRST,
             song,
             Arc::new(controls),
-            Arc::new(timeline.expect("linha do tempo")),
+            Arc::new(timeline.expect("timeline")),
             None,
         ))
     }
@@ -1147,12 +1151,12 @@ mod tests {
         Action::Repeat(Repeat { start, end, passes })
     }
 
-    /// Amostras de `ramp` neste intervalo.
+    /// Samples of `ramp` in this range.
     fn frames(range: std::ops::Range<usize>) -> Vec<f32> {
         range.map(|i| i as f32).collect()
     }
 
-    /// Toca `total` frames em callbacks de `block`, enviando cada comando antes do frame indicado.
+    /// Plays `total` frames in callbacks of `block`, sending each command before the given frame.
     fn play_in_blocks(
         rig: &mut Rig,
         block: usize,
@@ -1171,7 +1175,7 @@ mod tests {
         out
     }
 
-    /// O último é maior que qualquer música dos testes.
+    /// The last one is longer than any song in the tests.
     const BLOCKS: [usize; 5] = [1, 64, 441, 4096, 50_000];
 
     #[test]
@@ -1194,9 +1198,9 @@ mod tests {
             );
 
             let expected = [1000, 10, 1, 700, 2000].map(|end| frames(0..end)).concat();
-            assert!(out[..3711] == expected, "bloco de {block} frames");
+            assert!(out[..3711] == expected, "block of {block} frames");
             assert!(out[3711..].iter().all(|&sample| sample == 0.0));
-            // Não há outra: a última volta ao início.
+            // There is no other: the last one goes back to the beginning.
             assert_eq!(rig.clock.transport(), (Stopped, 0));
             rig.send(Command::Play);
             assert_eq!(rig.run(3), [0.0, 1.0, 2.0]);
@@ -1234,7 +1238,7 @@ mod tests {
                 ],
             );
             assert_eq!(out[999], 999.0);
-            assert_eq!(out[1000..1777], [0.0; 777], "bloco de {block} frames");
+            assert_eq!(out[1000..1777], [0.0; 777], "block of {block} frames");
             assert_eq!(out[1777..], [0.5; 4000 - 1777]);
         }
     }
@@ -1349,7 +1353,7 @@ mod tests {
             );
             assert_eq!(out[5000 - FADE - 1], 1.0);
             assert!(out[4998] > 0.0);
-            assert_eq!(out[4999..8000], [0.0; 3001], "bloco de {block} frames");
+            assert_eq!(out[4999..8000], [0.0; 3001], "block of {block} frames");
             assert!(largest_step(&out) <= 1.01 / FADE as f32);
             assert_eq!(rig.clock.transport(), (Playing, 6000));
         }
@@ -1375,7 +1379,7 @@ mod tests {
 
     #[test]
     fn a_section_repeats_the_exact_number_of_times() {
-        // O trecho vai até o fim da música, que só termina depois da última passada.
+        // The section goes up to the end of the song, which only ends after the last pass.
         for (start, end) in [(1000, 7000), (0, 6000), (4000, 10_000)] {
             for block in BLOCKS {
                 let mut rig = Rig::new(None);
@@ -1395,7 +1399,7 @@ mod tests {
                 assert_eq!(
                     out[end + 6000..end + 6000 + rest],
                     frames(start..10_000),
-                    "bloco de {block} frames"
+                    "block of {block} frames"
                 );
                 assert_eq!(rig.clock.transport(), (Stopped, 0));
             }
@@ -1404,7 +1408,7 @@ mod tests {
 
     #[test]
     fn repeating_does_not_click() {
-        // Um período não cabe um número inteiro de vezes no trecho.
+        // A period does not fit in the section a whole number of times.
         let wave = (0..20_000).map(|i| (i as f32 * 0.01).sin()).collect();
         let mut rig = Rig::new(None);
         let actions = [repeat(3000, 8123, Some(2))];
@@ -1415,9 +1419,9 @@ mod tests {
         )));
         rig.send(Command::Play);
         let step = largest_step(&rig.run(20_000));
-        assert!(step <= 0.01 + 2.0 / FADE as f32, "salto de {step}");
+        assert!(step <= 0.01 + 2.0 / FADE as f32, "step of {step}");
 
-        // Conteúdo igual dos dois lados: nenhuma variação de volume.
+        // Same content on both sides: no volume change at all.
         let mut rig = Rig::new(None);
         rig.send(Command::Cue(deck_with(
             constant(1.0, 20_000),
@@ -1434,7 +1438,7 @@ mod tests {
             (500, None),
             (2000, Some(1)),
             (13_000, Some(3)),
-            // O crossfade de volta já começou: toca mais uma vez.
+            // The crossfade back has already started: plays once more.
             (6900, Some(2)),
         ] {
             let render = |block| {
@@ -1451,9 +1455,9 @@ mod tests {
             let out = render(64);
             let last = out.iter().position(|&sample| sample == 9999.0);
             let expected = passes.map(|passes: usize| 9999 + (passes - 1) * 6000);
-            assert_eq!(last, expected, "liberado em {release_at}");
+            assert_eq!(last, expected, "released at {release_at}");
             for block in BLOCKS {
-                assert!(render(block) == out, "bloco de {block} frames");
+                assert!(render(block) == out, "block of {block} frames");
             }
         }
     }
@@ -1465,7 +1469,7 @@ mod tests {
             let actions = [repeat(1000, 7000, Some(2))];
             rig.send(Command::Cue(deck_with(ramp(10_000), &actions, AtEnd::Stop)));
             rig.send(Command::Play);
-            // Na segunda e última passada.
+            // On the second and last pass.
             rig.run(8000);
             rig.send(command);
             rig.run(1000);
@@ -1503,7 +1507,7 @@ mod tests {
                     vec![(0, Command::Cue(song)), (0, Command::Play), (at, command)],
                 );
                 let step = largest_step(&out);
-                assert!(step <= 1.01 / FADE as f32, "salto de {step} em {at}");
+                assert!(step <= 1.01 / FADE as f32, "step of {step} at {at}");
             }
         }
     }
@@ -1518,7 +1522,7 @@ mod tests {
         Command::ScheduleJump { song, at, to }
     }
 
-    /// Posição ao fim de `total` frames, igual com qualquer bloco, sem saltos no volume.
+    /// Position after `total` frames, the same with any block size, without volume jumps.
     fn position_after(
         actions: &[Action],
         total: usize,
@@ -1536,13 +1540,14 @@ mod tests {
         };
         let reference = render(1, ramp(20_000));
         for block in BLOCKS {
-            assert!(render(block, ramp(20_000)) == reference, "bloco de {block}");
+            assert!(render(block, ramp(20_000)) == reference, "block of {block}");
         }
-        // Começa em silêncio: um ataque no primeiro frame não seria um clique do motor.
+        // Starts in silence: an attack on the first frame would not be a click caused by the
+        // engine.
         let level = |i: usize| (i as f32 / FADE as f32).min(1.0);
         let level = song(vec![vec![(0..20_000).map(level).collect()]]);
         let step = largest_step(&render(64, level).0);
-        assert!(step <= 2.01 / FADE as f32, "salto de {step}");
+        assert!(step <= 2.01 / FADE as f32, "step of {step}");
         reference.1
     }
 
@@ -1552,7 +1557,7 @@ mod tests {
             let end = position_after(&[], 6500, || vec![(1000, schedule(6000, to))]);
             assert_eq!(end, to + 500);
         }
-        // Só uma vez, e a última ordem vale.
+        // Only once, and the last order wins.
         let once = position_after(&[], 12_000, || {
             vec![(100, schedule(5000, 9000)), (200, schedule(6000, 1000))]
         });
@@ -1561,7 +1566,7 @@ mod tests {
             vec![(100, schedule(5000, 9000)), (200, Command::CancelJump)]
         });
         assert_eq!(cancelled, 7000);
-        // Atrasada: é descartada, sem saltar fora de hora.
+        // Late: it is discarded, without jumping at the wrong time.
         let late = position_after(&[], 7000, || vec![(6000, schedule(5000, 9000))]);
         assert_eq!(late, 7000);
     }
@@ -1581,25 +1586,25 @@ mod tests {
     #[test]
     fn the_operator_wins_over_a_repeat_of_the_timeline() {
         let actions = [repeat(1000, 7000, None)];
-        // O compasso termina junto com o trecho, um pouco antes ou um pouco depois.
+        // The bar ends together with the section, slightly before it or slightly after it.
         for at in [6990, 7000, 7010] {
             let end = position_after(&actions, at as usize + 500, || {
                 vec![(100, schedule(at, 12_000))]
             });
-            assert_eq!(end, 12_500, "salto em {at}");
+            assert_eq!(end, 12_500, "jump at {at}");
         }
         for end in [6990, 7000, 7010] {
             let position = position_after(&actions, end as usize + 500, || {
                 vec![(3000, hold(2000, end))]
             });
-            assert_eq!(position, 2500, "trecho até {end}");
+            assert_eq!(position, 2500, "section up to {end}");
         }
     }
 
     #[test]
     fn holding_inside_a_repeat_keeps_its_count() {
         let actions = [repeat(1000, 11_000, Some(2))];
-        // Segunda passada: segura uma vez, libera e sai do trecho sem uma terceira.
+        // Second pass: holds once, releases and leaves the section without a third.
         let end = position_after(&actions, 10_000 + 1000 + 10_000 + 5000 + 500, || {
             vec![(12_000, hold(2000, 7000)), (18_000, Command::ReleaseRepeat)]
         });
@@ -1613,7 +1618,7 @@ mod tests {
             let end = position_after(&actions, at as usize + 500, || {
                 vec![(100, schedule(at, 9000))]
             });
-            assert_eq!(end, 9500, "salto em {at}");
+            assert_eq!(end, 9500, "jump at {at}");
         }
         let stopped = position_after(&actions, 7000, || vec![(100, schedule(6100, 9000))]);
         assert_eq!(stopped, 6000);
@@ -1653,7 +1658,7 @@ mod tests {
         assert_eq!(rig.run(6000)[5999], 5999.0);
         assert_eq!(rig.clock.activity(), Activity::default());
         let Ok(Retired::Upcoming(returned)) = rig.retired.pop() else {
-            panic!("lista não devolvida");
+            panic!("list not returned");
         };
         assert_eq!(returned.serial, 7);
     }
@@ -1697,7 +1702,7 @@ mod tests {
             let (_, position) = rig.clock.transport();
             assert!((10_000..20_000).contains(&position), "{position}");
             assert!(rig.clock.activity().repeating);
-            // Outro salto descarta a ordem.
+            // Another jump discards the order.
             rig.send(seek(0));
             rig.run(FADE + 25_000);
             assert!(rig.clock.transport().1 > 20_000);
@@ -1722,7 +1727,7 @@ mod tests {
         rig.run(50_000);
         rig.send(Command::ReleaseRepeat);
         rig.run(25_000);
-        // Saiu do primeiro trecho e está preso no segundo, que ainda não foi liberado.
+        // It left the first section and is held in the second, which has not been released yet.
         assert_eq!(rig.clock.transport().1, 35_000);
         rig.run(20_000);
         assert_eq!(rig.clock.transport().1, 35_000);
@@ -1731,7 +1736,7 @@ mod tests {
         assert_eq!(rig.clock.transport().1, 45_000);
     }
 
-    /// Uma música em silêncio, só com o click.
+    /// A silent song, with only the click.
     fn clicking(frames: usize, actions: &[Action], at_end: AtEnd) -> Box<Deck> {
         let timeline = Timeline::new(actions, at_end, frames as u64, RATE);
         let click = test_click(frames as u64, 100, OutputRoute::Pair(0));
@@ -1739,12 +1744,12 @@ mod tests {
             SongId::FIRST,
             song(vec![vec![vec![0.0; frames]]]),
             Arc::new(MixControls::new(&[DEFAULT])),
-            Arc::new(timeline.expect("linha do tempo")),
+            Arc::new(timeline.expect("timeline")),
             Some(Arc::new(click)),
         ))
     }
 
-    /// Onde cada click começa e se é forte.
+    /// Where each click starts and whether it is strong.
     fn onsets(out: &[f32]) -> Vec<(usize, bool)> {
         let previous = std::iter::once(&0.0).chain(out);
         let starts = out.iter().zip(previous).enumerate();
@@ -1758,7 +1763,7 @@ mod tests {
     fn the_click_stays_on_the_beat_through_repeats_jumps_and_the_next_song() {
         let play = |block| {
             let mut rig = Rig::new(None);
-            // O primeiro compasso toca 2 vezes e a música emenda na próxima após 2 compassos.
+            // The first bar plays twice and the song joins the next one after 2 bars.
             let first = clicking(96_000, &[repeat(0, 48_000, Some(2))], AtEnd::Continue);
             rig.send(Command::Cue(first));
             rig.run(1);
@@ -1766,7 +1771,7 @@ mod tests {
             rig.send(queue([next], false));
             rig.send(Command::Play);
             let song = SongId::FIRST;
-            // Na segunda música, salta do fim do primeiro compasso de volta ao início dele.
+            // In the second song, jumps from the end of the first bar back to its start.
             let jump = Command::ScheduleJump {
                 song,
                 at: 48_000,
@@ -1778,7 +1783,7 @@ mod tests {
         let expected: Vec<_> = (0..20).map(|beat| (beat * 12_000, beat % 4 == 0)).collect();
         assert_eq!(onsets(&reference), expected);
         for block in [64, 4096] {
-            assert!(play(block) == reference, "bloco de {block} frames");
+            assert!(play(block) == reference, "block of {block} frames");
         }
     }
 

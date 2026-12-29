@@ -1,16 +1,17 @@
-//! Mantém a tela acesa e o computador acordado enquanto a saída de áudio está em uso.
+//! Keeps the screen on and the computer awake while the audio output is in use.
 //!
-//! Além de o operador não poder encontrar a tela apagada, religá-la pode segurar o sistema por mais
-//! de um buffer e atrasar o áudio: medido em 3 de 10 vezes, cerca de 1,5 s depois de acender.
+//! The operator must not find the screen off; besides, turning it back on can hold the system for
+//! more than one buffer and delay the audio: measured in 3 out of 10 attempts, about 1.5 s after it
+//! lit up.
 //!
-//! Não impede que alguém apague a tela ou suspenda o computador de propósito. No macOS ainda não faz
-//! nada.
+//! It does not stop anyone from turning off the screen or suspending the computer on purpose. On
+//! macOS it does nothing yet.
 
 use std::marker::PhantomData;
 
-/// O pedido vale enquanto este valor existir, na thread que o criou.
+/// The request lasts as long as this value exists, on the thread that created it.
 pub struct KeepAwake {
-    /// O Windows guarda o pedido por thread: o valor não pode mudar de thread.
+    /// Windows keeps the request per thread: the value cannot move to another one.
     _same_thread: PhantomData<*const ()>,
 }
 
@@ -24,9 +25,9 @@ mod system {
     pub const AWAKE: EXECUTION_STATE = ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED;
     pub const NORMAL: EXECUTION_STATE = ES_CONTINUOUS;
 
-    /// Devolve o estado anterior, ou zero se falhar.
+    /// Returns the previous state, or zero on failure.
     pub fn set(state: EXECUTION_STATE) -> EXECUTION_STATE {
-        // SAFETY: a função só recebe opções e não acessa memória do app.
+        // SAFETY: the function only takes flags and does not access app memory.
         unsafe { SetThreadExecutionState(state) }
     }
 }
@@ -35,7 +36,7 @@ impl KeepAwake {
     pub fn start() -> Self {
         #[cfg(windows)]
         if system::set(system::AWAKE) == 0 {
-            tracing::warn!("não foi possível impedir a tela de apagar");
+            tracing::warn!("could not keep the screen on");
         }
         Self {
             _same_thread: PhantomData,

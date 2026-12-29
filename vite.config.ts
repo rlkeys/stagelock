@@ -4,10 +4,10 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  // Mantém visíveis os erros do Rust durante `tauri dev`.
+  // Keeps Rust errors visible during `tauri dev`.
   clearScreen: false,
   server: {
-    // Porta fixa: precisa coincidir com `devUrl` em tauri.conf.json.
+    // Fixed port: must match `devUrl` in tauri.conf.json.
     port: 1420,
     strictPort: true,
     watch: {

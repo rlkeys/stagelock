@@ -1,6 +1,6 @@
-//! Linha do tempo de uma música: o que ocorre no fim e as ações presas a uma posição.
+//! Timeline of a song: what happens at the end and the actions tied to a position.
 //!
-//! Montada e validada fora da callback, que só a consulta.
+//! Built and validated outside the callback, which only reads it.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -9,12 +9,12 @@ use serde::{Deserialize, Serialize};
 const FADE_MS: u32 = 5;
 const MIN_REPEAT_MS: u32 = 100;
 
-/// Duração dos fades do transporte e do crossfade dos saltos e repetições.
+/// Length of the transport fades and of the crossfade in jumps and repeats.
 pub fn fade_frames(sample_rate: u32) -> u32 {
     (sample_rate * FADE_MS / 1000).max(1)
 }
 
-/// Frame mais próximo em outra taxa. Zero em `from` indica que já está na taxa certa.
+/// Nearest frame at another rate. Zero in `from` means it is already at the right rate.
 pub fn convert_frame(frame: u64, from: u32, to: u32) -> u64 {
     if from == 0 || from == to {
         return frame;
@@ -27,12 +27,12 @@ pub fn convert_frame(frame: u64, from: u32, to: u32) -> u64 {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AtEnd {
-    /// Prepara a próxima música, parada no início.
+    /// Prepares the next song, stopped at the beginning.
     #[default]
     Stop,
-    /// Emenda a próxima no frame seguinte.
+    /// Joins the next song at the following frame.
     Continue,
-    /// Emenda a próxima depois de um silêncio, em frames.
+    /// Joins the next song after a silence, in frames.
     ContinueAfter(u64),
 }
 
@@ -66,7 +66,7 @@ impl AtEnd {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Action {
-    /// Pausa neste frame, já em silêncio. O Play continua dele.
+    /// Pauses at this frame, already in silence. Play continues from it.
     Stop {
         at: u64,
     },
@@ -74,7 +74,7 @@ pub enum Action {
 }
 
 impl Action {
-    /// O arredondamento não pode levar o fim de um trecho para além do fim da música.
+    /// Rounding must not push the end of a section past the end of the song.
     pub fn at_rate(self, from: u32, to: u32, song_frames: u64) -> Self {
         let convert = |frame| match convert_frame(frame, from, to) {
             converted if converted == song_frames + 1 && from != to => song_frames,
@@ -91,36 +91,36 @@ impl Action {
     }
 }
 
-/// Trecho repetido, de `start` até antes de `end`.
+/// Repeated section, from `start` up to but not including `end`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Repeat {
     pub start: u64,
     pub end: u64,
-    /// Total de vezes que o trecho toca. `None`: até o operador liberar.
+    /// Total times the section plays. `None`: until the operator releases it.
     pub passes: Option<u32>,
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum TimelineError {
-    #[error("há uma ação fora da música")]
+    #[error("there is an action outside the song")]
     OutOfSong,
-    #[error("o trecho repetido precisa ter pelo menos {MIN_REPEAT_MS} ms")]
+    #[error("the repeated section must be at least {MIN_REPEAT_MS} ms long")]
     ShortRepeat,
-    #[error("um trecho precisa tocar pelo menos 2 vezes para ser repetido")]
+    #[error("a section must play at least 2 times to be repeated")]
     Passes,
-    #[error("há trechos repetidos sobrepostos")]
+    #[error("there are overlapping repeated sections")]
     Overlap,
-    #[error("há uma parada perto demais do início ou do fim de um trecho repetido")]
+    #[error("there is a stop too close to the start or end of a repeated section")]
     StopNearRepeat,
 }
 
 #[derive(Debug, Default)]
 pub struct Timeline {
-    /// Em ordem, sem repetidos.
+    /// In order, without duplicates.
     stops: Box<[u64]>,
-    /// Em ordem, sem sobreposição.
+    /// In order, without overlaps.
     repeats: Box<[Repeat]>,
-    /// Pode mudar com a música tocando.
+    /// May change while the song is playing.
     at_end: AtomicU64,
 }
 
@@ -151,7 +151,7 @@ impl Timeline {
         if repeats.windows(2).any(|pair| pair[1].start < pair[0].end) {
             return Err(TimelineError::Overlap);
         }
-        // O fade da parada não pode atravessar um salto. Parar exatamente no início é possível.
+        // The fade of a stop cannot cross a jump. Stopping exactly at the start is allowed.
         let fade = u64::from(fade_frames(sample_rate));
         let too_close = |stop: u64, repeat: &Repeat| {
             (stop > repeat.start && stop - repeat.start < fade) || stop.abs_diff(repeat.end) < fade
@@ -177,20 +177,20 @@ impl Timeline {
         self.at_end.store(at_end.pack(), Ordering::Relaxed);
     }
 
-    /// Primeira parada depois de `position`. A do próprio frame já foi cumprida.
+    /// First stop after `position`. The one at that very frame has already been honored.
     pub fn next_stop(&self, position: u64) -> Option<u64> {
         let index = self.stops.partition_point(|&stop| stop <= position);
         self.stops.get(index).copied()
     }
 
-    /// Trecho repetido que contém `position` ou, se nenhum contiver, o seguinte.
+    /// Repeated section containing `position` or, if none does, the next one.
     pub fn next_repeat(&self, position: u64) -> Option<Repeat> {
         let index = self.repeats.partition_point(|r| r.end <= position);
         self.repeats.get(index).copied()
     }
 }
 
-/// Validação de um trecho, dentro ou fora da linha do tempo.
+/// Validation of a section, whether or not it is on the timeline.
 pub fn check_repeat(
     repeat: &Repeat,
     song_frames: u64,
@@ -237,7 +237,7 @@ mod tests {
             Action::Stop { at: 5000 },
             repeat(20_000, 24_800),
         ])
-        .expect("linha do tempo");
+        .expect("timeline");
 
         assert_eq!(timeline.next_stop(0), Some(5000));
         assert_eq!(timeline.next_stop(5000), Some(26_000));
@@ -281,7 +281,7 @@ mod tests {
             (20_240, true),
         ] {
             let result = build(&[repeat(10_000, 20_000), Action::Stop { at }]);
-            assert_eq!(result.is_ok(), allowed, "parada em {at}");
+            assert_eq!(result.is_ok(), allowed, "stop at {at}");
         }
         assert!(build(&[repeat(0, FRAMES)]).is_ok());
     }

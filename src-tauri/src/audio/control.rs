@@ -1,4 +1,4 @@
-//! Thread `audio-control`: dona de todo acesso ao `cpal`, do início ao fim do app.
+//! `audio-control` thread: owns all access to `cpal`, from the start to the end of the app.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvError, RecvTimeoutError, Sender};
@@ -18,18 +18,18 @@ use super::engine::health::HealthStatus;
 use super::engine::output::{self, OpenOutput, OutputError, OutputInfo, OutputRequest};
 use super::engine::{Engine, EngineError, Renderer};
 
-/// Intervalo para liberar músicas substituídas e verificar a saída aberta.
+/// How often replaced songs are freed and the open output is checked.
 const HOUSEKEEPING: Duration = Duration::from_millis(100);
-/// Um driver travado não pode impedir o app de fechar.
+/// A hung driver must not keep the app from closing.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
-/// Intervalo com que quem espera uma resposta verifica se a thread travou.
+/// How often those waiting for a reply check whether the thread is stuck.
 const STUCK_CHECK: Duration = Duration::from_millis(100);
-/// Tempo sem o relógio avançar para considerar a saída perdida: ao ser desconectada, uma interface
-/// pode apenas parar de pedir áudio, sem relatar erro.
+/// Time without the clock advancing after which the output is considered lost: a disconnected
+/// interface may simply stop asking for audio, without reporting an error.
 const STALL_LIMIT: Duration = Duration::from_secs(1);
-/// O mesmo, até o primeiro buffer: alguns drivers demoram a partir.
+/// The same, up to the first buffer: some drivers take a while to start.
 const START_LIMIT: Duration = Duration::from_secs(5);
-/// Espera antes de cada tentativa de reabrir uma saída perdida. A última se repete.
+/// Wait before each attempt to reopen a lost output. The last one repeats.
 const RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(1),
     Duration::from_secs(2),
@@ -38,11 +38,11 @@ const RETRY_DELAYS: [Duration; 3] = [
 
 #[derive(Debug, thiserror::Error)]
 pub enum AudioControlError {
-    #[error("não foi possível criar a thread de controle de áudio: {0}")]
+    #[error("could not create the audio control thread: {0}")]
     Spawn(#[from] std::io::Error),
-    #[error("a thread de controle de áudio foi encerrada")]
+    #[error("the audio control thread has ended")]
     Stopped,
-    #[error("o driver de áudio não está respondendo; se continuar assim, reinicie o StageLock")]
+    #[error("the audio driver is not responding; if this persists, restart StageLock")]
     NotResponding,
     #[error(transparent)]
     Engine(#[from] EngineError),
@@ -56,9 +56,9 @@ pub enum OutputState {
     #[default]
     Closed,
     Open,
-    /// A saída falhou e o app tenta reabri-la.
+    /// The output failed and the app is trying to reopen it.
     Reconnecting,
-    /// O driver travou durante uma operação.
+    /// The driver hung during an operation.
     NotResponding,
 }
 
@@ -66,17 +66,17 @@ pub enum OutputState {
 #[serde(rename_all = "camelCase")]
 pub struct OutputStatus {
     pub state: OutputState,
-    /// Última saída aberta.
+    /// Last open output.
     pub info: Option<OutputInfo>,
-    /// Motivo da falha mais recente.
+    /// Reason for the most recent failure.
     pub last_error: Option<String>,
-    /// Quantas vezes a saída foi recuperada desde o início do app.
+    /// How many times the output has been recovered since the app started.
     pub reconnections: u32,
-    /// `None` sem saída aberta.
+    /// `None` without an open output.
     pub health: Option<HealthStatus>,
 }
 
-/// Tempo máximo de cada operação que depende do driver.
+/// Time limit of each operation that depends on the driver.
 #[derive(Clone, Copy)]
 struct Limits {
     open: Duration,
@@ -90,10 +90,10 @@ const LIMITS: Limits = Limits {
     list: Duration::from_secs(15),
 };
 
-/// O que a `audio-control` informa aos demais. Continua legível se ela travar.
+/// What `audio-control` reports to the others. Still readable if it hangs.
 #[derive(Default)]
 struct Monitor {
-    /// Quando a operação em andamento passa a ser considerada travada.
+    /// When the operation in progress will be considered stuck.
     deadline: Mutex<Option<Instant>>,
     status: Mutex<OutputStatus>,
 }
@@ -103,7 +103,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Monitor {
-    /// Executa algo que pode travar dentro de um driver.
+    /// Runs something that may hang inside a driver.
     fn watch<T>(&self, limit: Duration, operation: impl FnOnce() -> T) -> T {
         *lock(&self.deadline) = Some(Instant::now() + limit);
         let result = operation();
@@ -116,10 +116,10 @@ impl Monitor {
     }
 }
 
-/// Resposta a um pedido. Quem espera pode desistir, e quem responde fica sabendo.
+/// Reply to a request. The requester may give up, and the replier will know.
 struct Reply<T> {
     sender: Sender<T>,
-    /// Marcado por quem chegar primeiro: a resposta ou a desistência.
+    /// Set by whichever comes first: the reply or the withdrawal.
     settled: Arc<AtomicBool>,
 }
 
@@ -143,15 +143,15 @@ impl<T> Reply<T> {
         self.settled.load(Ordering::Acquire)
     }
 
-    /// Falso se quem pediu já desistiu.
+    /// False if the requester has already given up.
     fn send(self, value: T) -> bool {
         !self.settled.swap(true, Ordering::AcqRel) && self.sender.send(value).is_ok()
     }
 }
 
 impl<T> PendingReply<T> {
-    /// Espera enquanto a `audio-control` estiver trabalhando. Só o tempo da operação atual conta:
-    /// aguardar a vez atrás de uma listagem lenta não é uma falha.
+    /// Waits while `audio-control` is working. Only the time of the current operation counts:
+    /// waiting in line behind a slow listing is not a failure.
     fn wait(self, monitor: &Monitor) -> Result<T, AudioControlError> {
         loop {
             match self.receiver.recv_timeout(STUCK_CHECK) {
@@ -162,7 +162,7 @@ impl<T> PendingReply<T> {
                     if !self.settled.swap(true, Ordering::AcqRel) {
                         return Err(AudioControlError::NotResponding);
                     }
-                    // A resposta foi enviada neste instante.
+                    // The reply was sent at this very moment.
                     return self
                         .receiver
                         .recv()
@@ -182,13 +182,13 @@ enum Command {
         reply: Reply<Result<OutputInfo, AudioControlError>>,
     },
     CloseOutput {
-        /// Fecha mesmo durante a reprodução.
+        /// Closes even during playback.
         force: bool,
         reply: Reply<Result<(), AudioControlError>>,
     },
 }
 
-/// Acesso à thread `audio-control`, que vive enquanto existir alguma cópia deste valor.
+/// Access to the `audio-control` thread, which lives as long as any copy of this value.
 #[derive(Clone)]
 pub struct AudioControl {
     commands: Sender<Command>,
@@ -233,7 +233,7 @@ impl AudioControl {
         &self.info
     }
 
-    /// Estado da saída. Nunca bloqueia, mesmo com o driver travado.
+    /// Output state. Never blocks, even with a hung driver.
     pub fn output_status(&self) -> OutputStatus {
         let mut status = lock(&self.monitor.status).clone();
         if self.monitor.is_stuck() {
@@ -243,17 +243,17 @@ impl AudioControl {
         status
     }
 
-    /// Bloqueia até a listagem terminar, o que pode levar segundos com drivers ASIO lentos.
+    /// Blocks until the listing finishes, which may take seconds with slow ASIO drivers.
     pub fn list_devices(&self) -> Result<DeviceList, AudioControlError> {
         self.request(|reply| Command::ListDevices { reply })
     }
 
-    /// Bloqueia até o dispositivo abrir ou falhar. Substitui a saída atual, se não estiver tocando.
+    /// Blocks until the device opens or fails. Replaces the current output, if it is not playing.
     pub fn open_output(&self, request: OutputRequest) -> Result<OutputInfo, AudioControlError> {
         self.request(|reply| Command::OpenOutput { request, reply })?
     }
 
-    /// Também desiste de recuperar uma saída perdida.
+    /// Also gives up on recovering a lost output.
     pub fn close_output(&self) -> Result<(), AudioControlError> {
         self.request(|reply| Command::CloseOutput {
             force: false,
@@ -261,15 +261,15 @@ impl AudioControl {
         })?
     }
 
-    /// Libera o dispositivo antes de o app encerrar: alguns drivers ASIO ficam presos se o processo
-    /// terminar com o stream aberto.
+    /// Releases the device before the app exits: some ASIO drivers get stuck if the process ends
+    /// with the stream open.
     pub fn shutdown(&self) {
         let (reply, pending) = reply_channel();
         let command = Command::CloseOutput { force: true, reply };
         if self.commands.send(command).is_ok()
             && pending.receiver.recv_timeout(SHUTDOWN_TIMEOUT).is_err()
         {
-            tracing::warn!("a saída de áudio não fechou a tempo");
+            tracing::warn!("the audio output did not close in time");
         }
     }
 
@@ -285,9 +285,9 @@ impl AudioControl {
     }
 }
 
-/// Acesso aos dispositivos, substituído nos testes.
+/// Access to the devices, replaced in tests.
 trait Devices {
-    /// Verifica se o dispositivo responde, sem arriscar o app. Tem prazo próprio.
+    /// Checks that the device responds, without risking the app. Has its own time limit.
     fn check(&mut self, request: &OutputRequest) -> Result<(), OutputError>;
     fn open(
         &mut self,
@@ -331,7 +331,7 @@ enum Connection {
 struct OpenConnection {
     output: OpenOutput,
     request: OutputRequest,
-    /// Última vez em que o relógio do dispositivo avançou, e até onde.
+    /// Last time the device clock advanced, and how far.
     advanced_at: Instant,
     frames: u64,
     started: bool,
@@ -355,14 +355,14 @@ impl LostConnection {
     }
 }
 
-/// Estado da thread `audio-control`.
+/// State of the `audio-control` thread.
 struct Worker<D> {
     engine: Engine,
     devices: D,
     monitor: Arc<Monitor>,
     limits: Limits,
     connection: Connection,
-    /// Existe enquanto houver uma saída aberta ou em recuperação.
+    /// Exists while an output is open or being recovered.
     awake: Option<KeepAwake>,
     #[cfg(windows)]
     asio: AsioInventory,
@@ -415,7 +415,7 @@ impl<D: Devices> Worker<D> {
         }
     }
 
-    /// Ignora pedidos de quem já desistiu de esperar.
+    /// Ignores requests from those who have already given up waiting.
     fn handle(&mut self, command: Command) {
         match command {
             Command::ListDevices { reply } if !reply.is_abandoned() => {
@@ -426,8 +426,9 @@ impl<D: Devices> Worker<D> {
                 let result = self.open_output(request);
                 let opened = result.is_ok();
                 if !reply.send(result) && opened {
-                    // Quem pediu já recebeu um erro: a saída não pode ficar aberta sem ninguém saber.
-                    tracing::warn!("a saída abriu tarde demais e será fechada");
+                    // The requester already got an error: the output must not stay open without
+                    // anyone knowing.
+                    tracing::warn!("the output opened too late and will be closed");
                     self.discard_late_output();
                 }
             }
@@ -443,12 +444,12 @@ impl<D: Devices> Worker<D> {
 
     fn discard_late_output(&mut self) {
         if let Err(error) = self.close_output(true) {
-            tracing::warn!(%error, "não foi possível fechar a saída");
+            tracing::warn!(%error, "could not close the output");
         }
         lock(&self.monitor.status).last_error = Some(AudioControlError::NotResponding.to_string());
     }
 
-    /// Libera músicas substituídas e verifica se a saída continua funcionando.
+    /// Frees replaced songs and checks that the output is still working.
     fn check_output(&mut self, now: Instant) {
         let Connection::Open(open) = &mut self.connection else {
             return;
@@ -456,7 +457,7 @@ impl<D: Devices> Worker<D> {
         self.engine.collect_unused();
         let mut failure = None;
         while let Ok(error) = open.output.errors.pop() {
-            tracing::warn!(%error, "erro na saída de áudio");
+            tracing::warn!(%error, "audio output error");
             if is_fatal(error.kind()) {
                 failure = Some(error.to_string());
             }
@@ -473,7 +474,7 @@ impl<D: Devices> Worker<D> {
             START_LIMIT
         };
         if failure.is_none() && now.saturating_duration_since(open.advanced_at) > limit {
-            failure = Some("a interface parou de pedir áudio".into());
+            failure = Some("the interface stopped asking for audio".into());
         }
         if let Some(reason) = failure {
             self.lose_output(reason, now);
@@ -485,7 +486,7 @@ impl<D: Devices> Worker<D> {
         else {
             return;
         };
-        tracing::error!(reason, "saída de áudio perdida");
+        tracing::error!(reason, "audio output lost");
         {
             let mut status = lock(&self.monitor.status);
             status.state = OutputState::Reconnecting;
@@ -497,13 +498,13 @@ impl<D: Devices> Worker<D> {
         });
         let mut request = open.request;
         if request.device_id.starts_with("asio:") {
-            // O usuário pode ter acabado de escolher outro tamanho no painel do driver.
+            // The user may have just chosen another size in the driver panel.
             request.buffer_frames = None;
         }
         self.connection = Connection::Lost(LostConnection::new(request, 0, now));
     }
 
-    /// Tenta reabrir uma saída perdida, se já for hora.
+    /// Tries to reopen a lost output, if it is time.
     fn reconnect(&mut self, now: Instant) {
         let Connection::Lost(lost) = &self.connection else {
             return;
@@ -515,9 +516,9 @@ impl<D: Devices> Worker<D> {
         match self.connect(request.clone()) {
             Ok(_) => lock(&self.monitor.status).reconnections += 1,
             Err(error) => {
-                tracing::warn!(%error, attempts, "a saída de áudio ainda não voltou");
+                tracing::warn!(%error, attempts, "the audio output is not back yet");
                 lock(&self.monitor.status).last_error = Some(error.to_string());
-                // A tentativa pode ter demorado: a espera conta a partir do fim dela.
+                // The attempt may have taken a while: the wait counts from its end.
                 let after = now.max(Instant::now());
                 self.connection = Connection::Lost(LostConnection::new(request, attempts, after));
             }
@@ -528,7 +529,7 @@ impl<D: Devices> Worker<D> {
         if matches!(self.connection, Connection::Open(_)) {
             self.close_output(false)?;
         }
-        // Se a saída anterior foi perdida, a música continua pausada onde parou.
+        // If the previous output was lost, the song stays paused where it stopped.
         self.connection = Connection::Closed;
         let result = self.connect(request);
         if let Err(error) = &result {
@@ -548,7 +549,7 @@ impl<D: Devices> Worker<D> {
             })
         })?;
         let info = output.info.clone();
-        tracing::info!(?info, "saída de áudio aberta");
+        tracing::info!(?info, "audio output opened");
         self.connection = Connection::Open(OpenConnection {
             output,
             request,
@@ -573,7 +574,7 @@ impl<D: Devices> Worker<D> {
                 self.monitor.watch(self.limits.close, || {
                     self.engine.close_output(open.output);
                 });
-                tracing::info!("saída de áudio fechada");
+                tracing::info!("audio output closed");
             }
         }
         lock(&self.monitor.status).state = OutputState::Closed;
@@ -587,7 +588,7 @@ impl<D: Devices> Worker<D> {
             list.append(match host {
                 #[cfg(windows)]
                 HostId::Asio => {
-                    // Cada driver é consultado em outro processo, com prazo próprio.
+                    // Each driver is queried in another process, with its own time limit.
                     let stream_open = matches!(&self.connection, Connection::Open(open)
                         if open.output.info.host == HostId::Asio.name());
                     self.asio.list(stream_open, asio_probe::list_drivers)
@@ -598,18 +599,18 @@ impl<D: Devices> Worker<D> {
             });
         }
         for issue in &list.issues {
-            tracing::warn!(?issue, "dispositivo de áudio indisponível");
+            tracing::warn!(?issue, "audio device unavailable");
         }
         tracing::info!(
             devices = list.devices.len(),
             elapsed = ?start.elapsed(),
-            "dispositivos de áudio listados"
+            "audio devices listed"
         );
         list
     }
 }
 
-/// Se a saída deixou de funcionar. Os demais erros são avisos.
+/// Whether the output has stopped working. Other errors are warnings.
 fn is_fatal(kind: ErrorKind) -> bool {
     !matches!(
         kind,
@@ -617,8 +618,8 @@ fn is_fatal(kind: ErrorKind) -> bool {
     )
 }
 
-/// Última listagem ASIO, reutilizada enquanto houver um stream ASIO aberto: consultar os drivers
-/// nesse momento poderia interromper a reprodução.
+/// Last ASIO listing, reused while an ASIO stream is open: querying the drivers at that point could
+/// interrupt playback.
 #[cfg(windows)]
 #[derive(Default)]
 struct AsioInventory {
@@ -636,7 +637,7 @@ impl AsioInventory {
             issues: vec![device::DeviceIssue {
                 host: HostId::Asio.name(),
                 device: None,
-                message: "feche a saída ASIO para listar os drivers".into(),
+                message: "close the ASIO output to list the drivers".into(),
             }],
         })
     }
@@ -654,11 +655,11 @@ mod tests {
 
     #[derive(Default)]
     struct Shared {
-        /// O dispositivo está conectado.
+        /// The device is connected.
         present: bool,
         device: Option<SimulatedDevice>,
         requests: Vec<OutputRequest>,
-        /// Enquanto existir um valor, abrir bloqueia até o outro lado liberar.
+        /// While there is a value, opening blocks until the other side releases it.
         hang: Option<Receiver<()>>,
     }
 
@@ -675,7 +676,7 @@ mod tests {
 
         fn run(&self, frames: usize) {
             let mut shared = lock(&self.0);
-            shared.device.as_mut().expect("dispositivo").run(frames);
+            shared.device.as_mut().expect("device").run(frames);
         }
 
         fn is_open(&self) -> bool {
@@ -693,7 +694,7 @@ mod tests {
             if shared.present {
                 Ok(())
             } else {
-                Err(OutputError::Driver("desconectada".into()))
+                Err(OutputError::Driver("disconnected".into()))
             }
         }
 
@@ -704,7 +705,7 @@ mod tests {
         ) -> Result<OpenOutput, OutputError> {
             let hang = lock(&self.0).hang.take();
             if let Some(release) = hang {
-                // O teste pode terminar sem liberar.
+                // The test may end without releasing it.
                 let _ = release.recv();
             }
             let (output, device) = simulated::open(request, renderer);
@@ -715,7 +716,7 @@ mod tests {
 
     fn request() -> OutputRequest {
         OutputRequest {
-            device_id: "asio:Teste".into(),
+            device_id: "asio:Test".into(),
             sample_rate: RATE,
             buffer_frames: Some(64),
         }
@@ -750,8 +751,8 @@ mod tests {
             solo: false,
             output: OutputRoute::Pair(0),
         };
-        engine.cue_song(Arc::new(song), &[track]).expect("preparar");
-        engine.play().expect("tocar");
+        engine.cue_song(Arc::new(song), &[track]).expect("cue");
+        engine.play().expect("play");
     }
 
     fn state<D>(worker: &Worker<D>) -> OutputState {
@@ -762,13 +763,13 @@ mod tests {
     fn a_lost_output_comes_back_paused_where_it_stopped() {
         let devices = FakeDevices::new();
         let mut worker = worker(&devices);
-        worker.open_output(request()).expect("abrir");
+        worker.open_output(request()).expect("open");
         play_song(&worker.engine);
         devices.run(1000);
         let mut now = Instant::now();
         worker.check_output(now);
 
-        // Desconectada: nenhum erro, só o silêncio do driver.
+        // Disconnected: no error, only silence from the driver.
         lock(&devices.0).present = false;
         worker.check_output(now + STALL_LIMIT);
         assert_eq!(state(&worker), OutputState::Open);
@@ -779,25 +780,25 @@ mod tests {
         assert_eq!(worker.engine.play(), Err(EngineError::NoOutput));
 
         worker.reconnect(now);
-        assert_eq!(lock(&devices.0).requests.len(), 1, "cedo demais");
+        assert_eq!(lock(&devices.0).requests.len(), 1, "too early");
         now += RETRY_DELAYS[0];
         worker.reconnect(now);
         assert_eq!(state(&worker), OutputState::Reconnecting);
         assert_eq!(lock(&devices.0).requests.len(), 2);
 
         lock(&devices.0).present = true;
-        // A espera seguinte conta a partir do fim da tentativa.
+        // The next wait counts from the end of the attempt.
         worker.reconnect(now + RETRY_DELAYS[1] + Duration::from_secs(1));
         assert_eq!(state(&worker), OutputState::Open);
         assert_eq!(lock(&worker.monitor.status).reconnections, 1);
         let last = lock(&devices.0).requests.last().cloned();
-        assert_eq!(last.expect("pedido").buffer_frames, None);
+        assert_eq!(last.expect("request").buffer_frames, None);
 
         devices.run(500);
         let status = worker.engine.status();
         assert_eq!(status.state, TransportState::Paused);
         assert_eq!(status.position_frames, 1000);
-        worker.engine.play().expect("retomar");
+        worker.engine.play().expect("resume");
         devices.run(500);
         assert_eq!(worker.engine.status().position_frames, 1500);
     }
@@ -806,7 +807,7 @@ mod tests {
     fn a_reset_request_reopens_the_output_but_a_warning_does_not() {
         let devices = FakeDevices::new();
         let mut worker = worker(&devices);
-        worker.open_output(request()).expect("abrir");
+        worker.open_output(request()).expect("open");
         devices.run(64);
         let now = Instant::now();
         for (kind, expected) in [
@@ -814,7 +815,7 @@ mod tests {
             (ErrorKind::StreamInvalidated, OutputState::Reconnecting),
         ] {
             let mut shared = lock(&devices.0);
-            shared.device.as_mut().expect("dispositivo").fail(kind);
+            shared.device.as_mut().expect("device").fail(kind);
             drop(shared);
             worker.check_output(now);
             assert_eq!(state(&worker), expected);
@@ -828,13 +829,13 @@ mod tests {
     fn closing_gives_up_on_a_lost_output() {
         let devices = FakeDevices::new();
         let mut worker = worker(&devices);
-        worker.open_output(request()).expect("abrir");
+        worker.open_output(request()).expect("open");
         play_song(&worker.engine);
         devices.run(1000);
-        worker.lose_output("teste".into(), Instant::now());
+        worker.lose_output("test".into(), Instant::now());
         assert_eq!(worker.engine.status().position_frames, 1000);
 
-        worker.close_output(false).expect("fechar");
+        worker.close_output(false).expect("close");
         worker.reconnect(Instant::now() + Duration::from_secs(60));
 
         assert_eq!(state(&worker), OutputState::Closed);
@@ -852,22 +853,22 @@ mod tests {
             ..LIMITS
         };
         let control = AudioControl::spawn_with(Engine::default(), devices.clone(), limits)
-            .expect("criar a thread");
+            .expect("create the thread");
 
         let refused = |result| matches!(result, Err(AudioControlError::NotResponding));
         assert!(refused(control.open_output(request()).map(|_| ())));
         assert_eq!(control.output_status().state, OutputState::NotResponding);
         assert!(refused(control.close_output()));
 
-        release.send(()).expect("liberar o driver");
-        // Atendido só depois que a abertura atrasada termina.
+        release.send(()).expect("release the driver");
+        // Only served after the late opening finishes.
         while control.monitor.is_stuck() {
             thread::sleep(Duration::from_millis(1));
         }
-        control.close_output().expect("fechar");
+        control.close_output().expect("close");
         assert!(!devices.is_open());
         assert_eq!(control.output_status().state, OutputState::Closed);
-        control.open_output(request()).expect("abrir de novo");
+        control.open_output(request()).expect("open again");
         assert_eq!(control.output_status().state, OutputState::Open);
     }
 
@@ -879,16 +880,16 @@ mod tests {
             issues: vec![device::DeviceIssue {
                 host: "ASIO",
                 device: Some("x".into()),
-                message: "falhou".into(),
+                message: "failed".into(),
             }],
         };
         let mut inventory = AsioInventory::default();
 
-        let unknown = inventory.list(true, || panic!("não deve consultar drivers"));
+        let unknown = inventory.list(true, || panic!("must not query drivers"));
         assert_eq!(unknown.issues.len(), 1);
         assert_eq!(inventory.list(false, || found.clone()), found);
         assert_eq!(
-            inventory.list(true, || panic!("não deve consultar drivers")),
+            inventory.list(true, || panic!("must not query drivers")),
             found
         );
         assert_eq!(
@@ -897,25 +898,26 @@ mod tests {
         );
     }
 
-    /// Roteiro manual: toca um tom baixo e relata cada mudança da saída enquanto alguém muda o buffer
-    /// no painel do driver ou desconecta a interface. Retoma a música 3 s depois de cada recuperação.
+    /// Manual test: plays a quiet tone and reports every output change while someone changes the
+    /// buffer in the driver panel or disconnects the interface. Resumes the song 3 s after each
+    /// recovery.
     ///
     /// `cargo test --release -- --ignored --nocapture recovery`
     ///
-    /// Variáveis: `STAGELOCK_DEVICE`, `STAGELOCK_MINUTES` e `STAGELOCK_APP`, o caminho do executável
-    /// do app, usado para consultar os drivers ASIO.
+    /// Variables: `STAGELOCK_DEVICE`, `STAGELOCK_MINUTES` and `STAGELOCK_APP`, the path to the app
+    /// executable, used to query the ASIO drivers.
     #[test]
-    #[ignore = "exige uma interface de áudio e uma pessoa"]
+    #[ignore = "requires an audio interface and a person"]
     fn recovery_on_real_hardware() {
-        let minutes = std::env::var("STAGELOCK_MINUTES").map_or(3, |n| n.parse().expect("minutos"));
+        let minutes = std::env::var("STAGELOCK_MINUTES").map_or(3, |n| n.parse().expect("minutes"));
         let request = OutputRequest {
-            device_id: std::env::var("STAGELOCK_DEVICE").expect("defina STAGELOCK_DEVICE"),
+            device_id: std::env::var("STAGELOCK_DEVICE").expect("set STAGELOCK_DEVICE"),
             sample_rate: RATE,
             buffer_frames: None,
         };
         let engine = Engine::default();
-        let control = AudioControl::spawn(engine.clone()).expect("criar a thread");
-        println!("{:?}", control.open_output(request).expect("abrir"));
+        let control = AudioControl::spawn(engine.clone()).expect("create the thread");
+        println!("{:?}", control.open_output(request).expect("open"));
         let frames = RATE as usize * 60 * (minutes as usize + 1);
         let step = std::f32::consts::TAU / 100.0;
         let tone = (0..frames).map(|i| ((i % 100) as f32 * step).sin() * 0.03);
@@ -946,12 +948,12 @@ mod tests {
             resume_at = waiting
                 .then(|| resume_at.unwrap_or_else(|| Instant::now() + Duration::from_secs(3)));
             if resume_at.is_some_and(|at| Instant::now() >= at) {
-                engine.play().expect("retomar");
+                engine.play().expect("resume");
                 resume_at = None;
             }
         }
         let status = control.output_status();
-        println!("{} recuperações, {:?}", status.reconnections, status.health);
+        println!("{} recoveries, {:?}", status.reconnections, status.health);
         control.shutdown();
     }
 

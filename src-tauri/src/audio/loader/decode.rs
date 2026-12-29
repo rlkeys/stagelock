@@ -1,4 +1,4 @@
-//! Leitura de WAV, AIFF, FLAC e MP3 com `symphonia`.
+//! Reads WAV, AIFF, FLAC and MP3 with `symphonia`.
 
 use std::fs::File;
 use std::io::ErrorKind;
@@ -16,18 +16,18 @@ use super::StemError;
 
 const SAMPLE_RATES: std::ops::RangeInclusive<u32> = 8_000..=384_000;
 
-/// Características de um arquivo, obtidas sem decodificá-lo.
+/// Properties of a file, obtained without decoding it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StemInfo {
     pub sample_rate: u32,
     pub channels: usize,
-    /// Duração do áudio na taxa original, já sem `delay` e `padding`.
+    /// Audio length at the original rate, already without `delay` and `padding`.
     pub frames: u64,
-    /// Silêncio que o codificador MP3 acrescentou no início.
+    /// Silence the MP3 encoder added at the start.
     pub delay: u64,
-    /// Silêncio que o codificador MP3 acrescentou no fim.
+    /// Silence the MP3 encoder added at the end.
     pub padding: u64,
-    /// O MP3 não informa `delay`: o stem pode soar atrasado em relação aos demais.
+    /// The MP3 does not state its `delay`: the stem may sound late relative to the others.
     pub unknown_delay: bool,
 }
 
@@ -73,24 +73,24 @@ pub fn inspect(path: &Path, cancel: &AtomicBool) -> Result<StemInfo, StemError> 
         .params
         .sample_rate
         .filter(|rate| SAMPLE_RATES.contains(rate))
-        .ok_or_else(|| StemError::Unsupported("taxa de amostragem inválida".into()))?;
+        .ok_or_else(|| StemError::Unsupported("invalid sample rate".into()))?;
     let channels = source.params.channels.as_ref().map_or(0, |c| c.count());
     if !(1..=2).contains(&channels) {
         return Err(StemError::Channels(channels));
     }
 
     let is_mp3 = source.format.format_info().format == FORMAT_ID_MP3;
-    // Para codificadores que não reconhece, o `symphonia` informa atraso zero, impossível em MP3.
+    // For encoders it does not recognize, `symphonia` reports a zero delay, impossible in MP3.
     let known_delay = source.track.delay.filter(|&delay| delay > 0);
     let delay = u64::from(known_delay.unwrap_or(0));
     let padding = u64::from(source.track.padding.unwrap_or(0));
     let frames = match source.track.num_frames {
         Some(frames) if !is_mp3 => frames,
         declared => {
-            // Sem cabeçalho Xing, a duração que o `symphonia` informa para MP3 é só uma estimativa.
+            // Without a Xing header, the length `symphonia` reports for MP3 is only an estimate.
             let mp3_frame = is_mp3.then(|| mp3_frame_length(sample_rate));
             let total = count_frames(&mut source, mp3_frame, cancel)?;
-            // Um quadro a menos já desalinharia o restante do stem.
+            // A single missing frame would already misalign the rest of the stem.
             if known_delay.is_some() && declared.is_some_and(|n| total < n + delay + padding) {
                 return Err(StemError::Truncated);
             }
@@ -111,13 +111,13 @@ pub fn inspect(path: &Path, cancel: &AtomicBool) -> Result<StemInfo, StemError> 
     })
 }
 
-/// Amostras por canal em cada quadro MP3, definidas pela norma.
+/// Samples per channel in each MP3 frame, as defined by the standard.
 fn mp3_frame_length(sample_rate: u32) -> u64 {
     if sample_rate >= 32_000 { 1152 } else { 576 }
 }
 
-/// Percorre o arquivo sem decodificar. Em MP3, conta quadros de tamanho fixo porque o `symphonia`
-/// 0.6.1 informa uma duração errada nos pacotes que contêm `delay` ou `padding`.
+/// Goes through the file without decoding it. For MP3, counts fixed-size frames because `symphonia`
+/// 0.6.1 reports a wrong duration for packets containing `delay` or `padding`.
 fn count_frames(
     source: &mut Source,
     mp3_frame: Option<u64>,
@@ -135,8 +135,8 @@ fn count_frames(
     Ok(total)
 }
 
-/// Decodifica o arquivo inteiro para `f32` planar, na taxa original. Qualquer trecho ilegível é um
-/// erro: pulá-lo adiantaria o restante do stem em relação aos demais.
+/// Decodes the whole file to planar `f32`, at the original rate. Any unreadable stretch is an
+/// error: skipping it would make the rest of the stem early relative to the others.
 pub fn decode(
     path: &Path,
     info: &StemInfo,
@@ -144,7 +144,8 @@ pub fn decode(
     mut on_frames: impl FnMut(u64),
 ) -> Result<Vec<Vec<f32>>, StemError> {
     let mut source = open(path)?;
-    // O modo `gapless` cortaria o fim dos MP3 cuja duração é estimada; o corte é feito aqui.
+    // `gapless` mode would cut the end of MP3s whose length is estimated; the trimming is done
+    // here.
     let options = AudioDecoderOptions::default().gapless(false).verify(true);
     let mut decoder =
         symphonia::default::get_codecs().make_audio_decoder(&source.params, &options)?;
@@ -170,7 +171,7 @@ pub fn decode(
         }
         let buffer = decoder.decode(&packet)?;
         if buffer.num_planes() != info.channels || buffer.spec().rate() != info.sample_rate {
-            return Err(StemError::Corrupted("o formato muda no meio".into()));
+            return Err(StemError::Corrupted("the format changes midway".into()));
         }
         buffer.copy_to_vecs_planar(&mut block);
         let length = buffer.frames();
@@ -198,14 +199,14 @@ pub fn decode(
     }
     if decoder.finalize().verify_ok == Some(false) {
         return Err(StemError::Corrupted(
-            "o áudio não confere com a verificação (MD5) do arquivo".into(),
+            "the audio does not match the file's checksum (MD5)".into(),
         ));
     }
     if invalid_samples > 0 {
         tracing::warn!(
             path = %path.display(),
             invalid_samples,
-            "amostras inválidas (NaN ou infinito) substituídas por silêncio"
+            "invalid samples (NaN or infinity) replaced with silence"
         );
     }
     Ok(channels)
@@ -245,14 +246,14 @@ mod tests {
                     bits_per_sample: bits,
                     sample_format: format,
                 };
-                // Mais longo que um pacote do leitor, com o segundo canal invertido.
+                // Longer than one reader packet, with the second channel inverted.
                 let signal = |frame: usize, channel: usize| {
                     let value = (frame % 1000) as f32 / 1000.0 - 0.5;
                     if channel == 0 { value } else { -value }
                 };
                 write_wav(&path, spec, 5000, signal);
 
-                let (info, decoded) = load(&path).expect("WAV válido");
+                let (info, decoded) = load(&path).expect("valid WAV");
 
                 assert_eq!((info.frames, info.channels), (5000, channels as usize));
                 assert_eq!(decoded.len(), channels as usize);
@@ -261,7 +262,7 @@ mod tests {
                     for (n, &sample) in samples.iter().enumerate() {
                         assert!(
                             (sample - signal(n, c)).abs() < 1.0 / 32_000.0,
-                            "{bits} bits {format:?}, canal {c}, frame {n}"
+                            "{bits} bits {format:?}, channel {c}, frame {n}"
                         );
                     }
                 }
@@ -269,7 +270,7 @@ mod tests {
         }
     }
 
-    /// Duração ímpar: em 24 bits mono, o bloco de áudio exige um byte de alinhamento.
+    /// Odd length: in 24-bit mono, the audio chunk requires a padding byte.
     #[test]
     fn aiff_formats_keep_values_and_channel_order() {
         let dir = TempDir::new();
@@ -288,7 +289,7 @@ mod tests {
             for channels in [1, 2] {
                 write_aiff(&path, format, 44_100, channels, 5001, signal);
 
-                let (info, decoded) = load(&path).expect("AIFF válido");
+                let (info, decoded) = load(&path).expect("valid AIFF");
 
                 assert_eq!(info.sample_rate, 44_100);
                 assert_eq!((info.frames, info.channels), (5001, channels));
@@ -297,7 +298,7 @@ mod tests {
                     for (n, &sample) in samples.iter().enumerate() {
                         assert!(
                             (sample - signal(n, c)).abs() < 1.0 / 32_000.0,
-                            "{format:?}, canal {c}, frame {n}"
+                            "{format:?}, channel {c}, frame {n}"
                         );
                     }
                 }
@@ -319,7 +320,7 @@ mod tests {
             [0.25, f32::NAN, f32::INFINITY, -0.25][frame]
         });
 
-        let (_, decoded) = load(&path).expect("WAV válido");
+        let (_, decoded) = load(&path).expect("valid WAV");
 
         assert_eq!(decoded, [[0.25, 0.0, 0.0, -0.25]]);
     }
@@ -340,7 +341,7 @@ mod tests {
 
     #[test]
     fn untagged_mp3_is_decoded_to_the_end_and_flagged() {
-        let (info, decoded) = load(&fixture("pulse_untagged.mp3")).expect("MP3 válido");
+        let (info, decoded) = load(&fixture("pulse_untagged.mp3")).expect("valid MP3");
 
         assert!(info.unknown_delay);
         assert_eq!(info.frames % 1152, 0);
@@ -355,27 +356,27 @@ mod tests {
         let mut bytes = std::fs::read(fixture("pulse_lame.mp3")).expect("fixture");
         assert_eq!(&bytes[156..159], b"Lav");
         bytes[156..160].copy_from_slice(b"Outr");
-        std::fs::write(&path, bytes).expect("gravar");
+        std::fs::write(&path, bytes).expect("write");
 
-        let (info, _) = load(&path).expect("MP3 válido");
+        let (info, _) = load(&path).expect("valid MP3");
 
         assert!(info.unknown_delay);
     }
 
-    /// O `symphonia` estima a duração pelos primeiros quadros; aqui os seguintes são menores.
+    /// `symphonia` estimates the length from the first frames; here the following ones are smaller.
     #[test]
     fn untagged_mp3_is_not_cut_at_the_estimated_duration() {
         let dir = TempDir::new();
         let path = dir.join("a.mp3");
         let start = std::fs::read(fixture("pulse_untagged.mp3")).expect("fixture");
         let rest = std::fs::read(fixture("pulse_untagged_32k.mp3")).expect("fixture");
-        std::fs::write(&path, [start, rest.repeat(10)].concat()).expect("gravar");
+        std::fs::write(&path, [start, rest.repeat(10)].concat()).expect("write");
 
-        let (info, decoded) = load(&path).expect("MP3 válido");
+        let (info, decoded) = load(&path).expect("valid MP3");
 
-        let estimate = open(&path).expect("abrir").track.num_frames;
+        let estimate = open(&path).expect("open").track.num_frames;
         assert!(estimate.is_some_and(|estimate| estimate < info.frames / 2));
-        // Onze trechos de 0,5 s, com o último pulso presente.
+        // Eleven stretches of 0.5 s, with the last pulse present.
         assert!(info.frames >= 11 * 22_050);
         assert!(
             decoded[0][info.frames as usize - 22_050..]
@@ -388,7 +389,7 @@ mod tests {
     fn mp3_with_a_large_cover_is_accepted() {
         let dir = TempDir::new();
         let path = dir.join("a.mp3");
-        // Tag ID3v2.3 com um quadro APIC de 2 MB.
+        // ID3v2.3 tag with a 2 MB APIC frame.
         let picture = 2_u32 << 20;
         let size = picture + 10;
         let mut bytes = b"ID3\x03\x00\x00".to_vec();
@@ -399,9 +400,9 @@ mod tests {
         bytes.extend(b"\0image/jpeg\0\x03\0");
         bytes.resize(20 + picture as usize, 0xAA);
         bytes.extend(std::fs::read(fixture("pulse_lame.mp3")).expect("fixture"));
-        std::fs::write(&path, bytes).expect("gravar");
+        std::fs::write(&path, bytes).expect("write");
 
-        let (info, decoded) = load(&path).expect("MP3 válido");
+        let (info, decoded) = load(&path).expect("valid MP3");
 
         assert_eq!(info.frames, 22_050);
         assert_eq!(pulse_position(&decoded[0]), 11_025);
@@ -410,7 +411,7 @@ mod tests {
     #[test]
     fn truncated_files_are_rejected() {
         let dir = TempDir::new();
-        let wav = dir.join("inteiro.wav");
+        let wav = dir.join("whole.wav");
         write_wav(
             &wav,
             WavSpec {
@@ -422,14 +423,14 @@ mod tests {
             22_050,
             |_, _| 0.1,
         );
-        let aiff = dir.join("inteiro.aif");
+        let aiff = dir.join("whole.aif");
         write_aiff(&aiff, AiffFormat::Pcm(16), 44_100, 2, 22_050, |_, _| 0.1);
         for source in [wav, aiff, fixture("pulse.flac"), fixture("pulse_lame.mp3")] {
-            let bytes = std::fs::read(&source).expect("ler");
+            let bytes = std::fs::read(&source).expect("read");
             let path = dir
-                .join("cortado")
-                .with_extension(source.extension().expect("extensão"));
-            std::fs::write(&path, &bytes[..bytes.len() * 19 / 20]).expect("gravar");
+                .join("truncated")
+                .with_extension(source.extension().expect("extension"));
+            std::fs::write(&path, &bytes[..bytes.len() * 19 / 20]).expect("write");
 
             let result = load(&path);
 
@@ -447,7 +448,7 @@ mod tests {
         let mut bytes = std::fs::read(fixture("pulse.flac")).expect("fixture");
         let position = bytes.len() - 400;
         bytes[position..position + 16].fill(0x55);
-        std::fs::write(&path, bytes).expect("gravar");
+        std::fs::write(&path, bytes).expect("write");
 
         assert!(load(&path).is_err());
     }
@@ -460,10 +461,10 @@ mod tests {
         for position in (500..original.len() - 600).step_by(97) {
             let mut bytes = original.clone();
             bytes[position..position + 500].fill(0x55);
-            std::fs::write(&path, bytes).expect("gravar");
+            std::fs::write(&path, bytes).expect("write");
 
             if let Ok((info, _)) = load(&path) {
-                assert_eq!(info.frames, 22_050, "dano em {position}");
+                assert_eq!(info.frames, 22_050, "damage at {position}");
             }
         }
     }
@@ -472,18 +473,18 @@ mod tests {
     fn files_without_audio_are_rejected() {
         let dir = TempDir::new();
         let cases: [(&str, Vec<u8>); 4] = [
-            ("vazio.wav", Vec::new()),
-            ("lixo.wav", vec![0x5A; 50_000]),
-            ("lixo.mp3", b"texto qualquer".repeat(1000)),
-            ("cabecalho.wav", b"RIFF\x24\0\0\0WAVE".to_vec()),
+            ("empty.wav", Vec::new()),
+            ("junk.wav", vec![0x5A; 50_000]),
+            ("junk.mp3", b"some text".repeat(1000)),
+            ("header.wav", b"RIFF\x24\0\0\0WAVE".to_vec()),
         ];
         for (name, bytes) in cases {
             let path = dir.join(name);
-            std::fs::write(&path, bytes).expect("gravar");
+            std::fs::write(&path, bytes).expect("write");
             assert!(load(&path).is_err(), "{name}");
         }
         assert!(matches!(
-            load(&dir.join("inexistente.wav")),
+            load(&dir.join("nonexistent.wav")),
             Err(StemError::Read(_))
         ));
     }
@@ -509,7 +510,7 @@ mod tests {
     #[test]
     fn stops_when_cancelled() {
         let path = fixture("pulse_lame.mp3");
-        let info = inspect(&path, &AtomicBool::new(false)).expect("MP3 válido");
+        let info = inspect(&path, &AtomicBool::new(false)).expect("valid MP3");
         let cancelled = AtomicBool::new(true);
 
         assert!(matches!(

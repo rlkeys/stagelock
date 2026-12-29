@@ -1,4 +1,4 @@
-//! Cálculo e orçamento de RAM. O áudio fica inteiro em memória durante o show.
+//! RAM calculation and budget. The audio stays entirely in memory during the show.
 
 use sysinfo::{MemoryRefreshKind, System};
 
@@ -6,17 +6,17 @@ use super::LoadError;
 use super::decode::StemInfo;
 use super::resample::resampled_frames;
 
-/// RAM que precisa sobrar para o sistema e para os demais buffers do app.
+/// RAM that must be left for the system and the app's other buffers.
 const RESERVE_BYTES: u64 = 1 << 30;
 
-/// RAM física livre neste momento; já desconta as músicas carregadas.
+/// Physical RAM free right now; loaded songs are already discounted.
 pub fn available_bytes() -> Result<u64, LoadError> {
     let mut system = System::new().map_err(|error| LoadError::MemoryQuery(error.to_string()))?;
     system.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
     Ok(system.available_memory())
 }
 
-/// RAM instalada, ou zero se não for possível consultar.
+/// Installed RAM, or zero if it cannot be determined.
 pub fn total_bytes() -> u64 {
     let Ok(mut system) = System::new() else {
         return 0;
@@ -25,7 +25,7 @@ pub fn total_bytes() -> u64 {
     system.total_memory()
 }
 
-/// Memória livre que permite usar `bytes`, descontada a reserva do sistema.
+/// Free memory that allows `bytes` to be used, after the system reserve.
 pub fn with_reserve(bytes: u64) -> u64 {
     bytes.saturating_add(RESERVE_BYTES)
 }
@@ -36,8 +36,8 @@ fn pcm_bytes(frames: u64, channels: usize) -> u64 {
         .saturating_mul(size_of::<f32>() as u64)
 }
 
-/// Pico de RAM do carregamento: todos os buffers finais mais o maior original em resampling, já
-/// que os stems são processados um por vez.
+/// Peak RAM of a load: all final buffers plus the largest original being resampled, since stems are
+/// processed one at a time.
 pub fn required_bytes<'a>(stems: impl IntoIterator<Item = &'a StemInfo>, target_rate: u32) -> u64 {
     let mut total = 0_u64;
     let mut largest_source = 0;
@@ -118,6 +118,6 @@ mod tests {
 
     #[test]
     fn reads_the_available_memory_of_this_machine() {
-        assert!(available_bytes().expect("RAM disponível") > 0);
+        assert!(available_bytes().expect("available RAM") > 0);
     }
 }

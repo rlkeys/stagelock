@@ -1,7 +1,7 @@
-//! Prioridade das threads que carregam músicas e que vigiam o áudio.
+//! Priority of the threads that load songs and watch the audio.
 
-/// Reduz a prioridade da thread atual enquanto existir, para que o carregamento ceda a CPU ao áudio
-/// e à UI. No macOS não faz nada: a thread de áudio do CoreAudio já é de tempo real.
+/// Lowers the priority of the current thread for as long as it exists, so loading yields the CPU to
+/// the audio and the UI. Does nothing on macOS: the CoreAudio thread is already real-time.
 pub struct LowPriority {
     #[cfg(windows)]
     previous: Option<i32>,
@@ -14,17 +14,17 @@ mod system {
         THREAD_PRIORITY_HIGHEST,
     };
 
-    /// Valor que `GetThreadPriority` devolve quando falha.
+    /// Value returned by `GetThreadPriority` on failure.
     const UNKNOWN: i32 = i32::MAX;
 
     pub fn current() -> Option<i32> {
-        // SAFETY: o pseudo-handle da thread atual é sempre válido.
+        // SAFETY: the pseudo-handle of the current thread is always valid.
         let priority = unsafe { GetThreadPriority(GetCurrentThread()) };
         (priority != UNKNOWN).then_some(priority)
     }
 
     pub fn set(priority: i32) -> bool {
-        // SAFETY: o pseudo-handle da thread atual é sempre válido.
+        // SAFETY: the pseudo-handle of the current thread is always valid.
         unsafe { SetThreadPriority(GetCurrentThread(), priority) != 0 }
     }
 
@@ -37,11 +37,11 @@ mod system {
     }
 }
 
-/// Aumenta a prioridade da thread atual, para que ela rode mesmo com a CPU ocupada.
+/// Raises the priority of the current thread, so it runs even when the CPU is busy.
 pub fn raise_current_thread() {
     #[cfg(windows)]
     if !system::raise() {
-        tracing::warn!("não foi possível aumentar a prioridade da thread");
+        tracing::warn!("could not raise the thread priority");
     }
 }
 
@@ -61,7 +61,7 @@ impl LowPriority {
 #[cfg(windows)]
 impl Drop for LowPriority {
     fn drop(&mut self) {
-        // A thread pertence a um pool e será usada para outras coisas.
+        // The thread belongs to a pool and will be used for other things.
         if let Some(previous) = self.previous {
             system::set(previous);
         }
@@ -74,9 +74,9 @@ mod tests {
 
     #[test]
     fn the_previous_priority_is_restored() {
-        let before = system::current().expect("prioridade da thread");
+        let before = system::current().expect("thread priority");
         let low = LowPriority::enter();
-        assert!(system::current().expect("prioridade da thread") < before);
+        assert!(system::current().expect("thread priority") < before);
         drop(low);
         assert_eq!(system::current(), Some(before));
     }

@@ -1,4 +1,4 @@
-//! Relógio mestre e posição do transporte, publicados pela callback de áudio.
+//! Master clock and transport position, published by the audio callback.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -10,27 +10,27 @@ pub enum TransportState {
     Stopped,
     Playing,
     Paused,
-    /// A música terminou e a próxima começa sozinha após um silêncio.
+    /// The song has ended and the next one starts by itself after a silence.
     Waiting,
 }
 
 const STATE_BITS: u32 = 2;
 const SONG_BITS: u32 = 19;
 
-/// Uma música colocada no motor. A mesma música colocada duas vezes recebe números diferentes.
+/// A song placed in the engine. The same song placed twice gets different numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SongId(u32);
 
 impl SongId {
     pub const FIRST: Self = Self(1);
 
-    /// Repete-se só depois de centenas de milhares de músicas.
+    /// Only repeats after hundreds of thousands of songs.
     pub fn next(self) -> Self {
         Self(self.0 % ((1 << SONG_BITS) - 1) + 1)
     }
 }
 
-/// Situação do transporte em um único instante.
+/// Transport state at a single instant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Transport {
     pub state: TransportState,
@@ -38,30 +38,31 @@ pub struct Transport {
     pub position: u64,
 }
 
-/// O que está prestes a mudar o curso da música, para a UI.
+/// What is about to change the course of the song, for the UI.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Activity {
-    /// Silêncio que falta para a próxima música.
+    /// Silence left before the next song.
     pub wait: u64,
-    /// Está em um trecho que vai se repetir.
+    /// Inside a section that will repeat.
     pub repeating: bool,
     pub jump_scheduled: bool,
 }
 
-/// Só a callback escreve, exceto quando não há saída aberta.
+/// Only the callback writes, except when no output is open.
 #[derive(Debug, Default)]
 pub struct EngineClock {
-    /// Frames entregues ao dispositivo desde o início do app. Nunca volta, nem ao trocar de saída.
+    /// Frames delivered to the device since the app started. Never goes back, not even when the
+    /// output changes.
     device_frames: AtomicU64,
-    /// Posição, música e estado no mesmo valor, para que nunca sejam lidos de momentos diferentes.
+    /// Position, song and state in a single value, so they are never read from different moments.
     transport: AtomicU64,
     activity: AtomicU64,
-    /// Início e fim do trecho em repetição, em 32 bits cada. Zero se não houver.
+    /// Start and end of the repeating section, 32 bits each. Zero if there is none.
     repeating: AtomicU64,
 }
 
 impl TransportState {
-    /// Se há som, ou ele voltará sem comando do operador.
+    /// Whether there is sound, or it will return without an operator command.
     pub fn is_running(self) -> bool {
         matches!(self, Self::Playing | Self::Waiting)
     }
@@ -110,13 +111,13 @@ impl EngineClock {
         self.activity.store(packed, Ordering::Relaxed);
     }
 
-    /// Trecho em que a posição está e do qual não sairá sozinha.
+    /// Section containing the position, which playback will not leave by itself.
     pub fn repeating(&self) -> Option<(u64, u64)> {
         let packed = self.repeating.load(Ordering::Relaxed);
         (packed != 0).then_some((packed >> 32, packed & u64::from(u32::MAX)))
     }
 
-    /// Uma música que coubesse na memória nunca passaria de 32 bits; se passar, nada é informado.
+    /// A song that fits in memory never exceeds 32 bits; if one did, nothing would be reported.
     pub(super) fn set_repeating(&self, section: Option<(u64, u64)>) {
         let packed = section
             .filter(|(_, end)| *end <= u64::from(u32::MAX))
@@ -152,7 +153,7 @@ mod tests {
         let clock = EngineClock::default();
         assert_eq!(clock.transport(), (TransportState::Stopped, 0));
 
-        // Um ano a 192 kHz.
+        // One year at 192 kHz.
         let position = 192_000 * 60 * 60 * 24 * 365;
         for state in [
             TransportState::Playing,

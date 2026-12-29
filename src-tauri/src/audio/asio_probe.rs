@@ -1,8 +1,8 @@
-//! Consulta de drivers ASIO em processos auxiliares.
+//! Queries ASIO drivers in helper processes.
 //!
-//! Drivers ASIO são DLLs de terceiros carregadas no processo que os consulta. Um driver com
-//! defeito pode travar ou derrubar esse processo; por isso cada um é consultado em uma cópia
-//! descartável deste executável, iniciada com `--asio-probe <driver>`.
+//! ASIO drivers are third-party DLLs loaded into the process that queries them. A faulty driver can
+//! hang or crash that process, so each one is queried in a disposable copy of this executable,
+//! started with `--asio-probe <driver>`.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::windows::process::CommandExt;
@@ -20,10 +20,10 @@ use super::device::{
 };
 
 const PROBE_ARG: &str = "--asio-probe";
-/// Separa a resposta de qualquer texto que o driver escreva na saída padrão.
+/// Separates the reply from any text the driver writes to standard output.
 const REPLY_MARKER: &str = "@@stagelock-asio-probe@@";
 const REPLY_TIMEOUT: Duration = Duration::from_secs(8);
-/// Prazo para o driver ser descarregado depois de responder.
+/// Time limit for the driver to unload after replying.
 const EXIT_TIMEOUT: Duration = Duration::from_secs(2);
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -40,17 +40,18 @@ struct DriverReport {
 
 type Reply = Result<DriverReport, String>;
 
-/// Lista todos os drivers ASIO instalados, consultando um por vez.
+/// Lists all installed ASIO drivers, querying one at a time.
 pub fn list_drivers() -> DeviceList {
-    // Lê apenas o registro do Windows; não carrega drivers.
+    // Only reads the Windows registry; does not load drivers.
     let names = asio_sys::Asio::new().driver_names();
     collect(names, probe_driver)
 }
 
-/// Verifica se o driver carrega e responde antes de abri-lo no app, onde uma falha não teria volta.
+/// Checks that the driver loads and responds before opening it in the app, where a failure would be
+/// final.
 pub fn check_driver(name: &str) -> Result<(), String> {
     match probe_driver(name)? {
-        report if report.output_channels == 0 => Err("o driver não tem saídas de áudio".into()),
+        report if report.output_channels == 0 => Err("the driver has no audio outputs".into()),
         _ => Ok(()),
     }
 }
@@ -60,17 +61,16 @@ fn app_executable() -> std::io::Result<std::path::PathBuf> {
     std::env::current_exe()
 }
 
-/// O executável dos testes não atende a consultas: os testes com hardware informam o do app.
+/// The test executable does not answer queries: hardware tests point to the app's.
 #[cfg(test)]
 fn app_executable() -> std::io::Result<std::path::PathBuf> {
     std::env::var_os("STAGELOCK_APP")
         .map(Into::into)
-        .ok_or_else(|| std::io::Error::other("defina STAGELOCK_APP"))
+        .ok_or_else(|| std::io::Error::other("set STAGELOCK_APP"))
 }
 
 fn probe_driver(name: &str) -> Reply {
-    let exe =
-        app_executable().map_err(|error| format!("executável do app não encontrado: {error}"))?;
+    let exe = app_executable().map_err(|error| format!("app executable not found: {error}"))?;
     let mut command = Command::new(exe);
     command.arg(PROBE_ARG).arg(name);
     query(command, REPLY_TIMEOUT)
@@ -113,14 +113,14 @@ fn query(mut command: Command, timeout: Duration) -> Reply {
         .stderr(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
-        .map_err(|error| format!("não foi possível iniciar a consulta: {error}"))?;
+        .map_err(|error| format!("could not start the query: {error}"))?;
 
     let (sender, receiver) = mpsc::channel();
     if let Some(stdout) = child.stdout.take() {
-        // Leitura em thread própria porque um pipe não aceita prazo. Ela termina com o auxiliar.
+        // Read on its own thread because a pipe has no time limit. It ends with the helper.
         thread::spawn(move || {
             if let Some(reply) = find_reply(stdout) {
-                // O receptor pode já ter desistido por prazo.
+                // The receiver may have already timed out.
                 let _ = sender.send(reply);
             }
         });
@@ -131,18 +131,18 @@ fn query(mut command: Command, timeout: Duration) -> Reply {
     match reply {
         Ok(reply) => reply,
         Err(RecvTimeoutError::Timeout) => Err(format!(
-            "o driver não respondeu em {} s",
+            "the driver did not respond within {} s",
             timeout.as_secs_f32()
         )),
         Err(RecvTimeoutError::Disconnected) => Err(match exit {
-            Some(status) => format!("o driver falhou durante a consulta ({status})"),
-            None => "o driver falhou durante a consulta".into(),
+            Some(status) => format!("the driver failed during the query ({status})"),
+            None => "the driver failed during the query".into(),
         }),
     }
 }
 
-/// Encerra o auxiliar que não sair sozinho. Não espera após encerrar: um processo preso no kernel
-/// bloquearia a `audio-control`.
+/// Kills a helper that does not exit by itself. Does not wait afterwards: a process stuck in the
+/// kernel would block `audio-control`.
 fn wait_or_kill(
     child: &mut Child,
     timeout: Duration,
@@ -156,24 +156,24 @@ fn wait_or_kill(
             Ok(None) | Err(_) => break,
         }
     }
-    tracing::warn!(replied, "encerrando consulta ASIO que não terminou");
+    tracing::warn!(replied, "killing an ASIO query that did not finish");
     if let Err(error) = child.kill() {
-        tracing::warn!(%error, "não foi possível encerrar a consulta ASIO");
+        tracing::warn!(%error, "could not kill the ASIO query");
     }
     None
 }
 
-/// `None` se a saída terminar sem resposta.
+/// `None` if the output ends without a reply.
 fn find_reply(stdout: impl Read) -> Option<Reply> {
     let mut reader = BufReader::new(stdout);
     let mut line = Vec::new();
     while reader.read_until(b'\n', &mut line).ok()? > 0 {
-        // Drivers podem escrever texto fora de UTF-8.
+        // Drivers may write text that is not UTF-8.
         let text = String::from_utf8_lossy(&line);
         if let Some((_, json)) = text.split_once(REPLY_MARKER) {
             return Some(
                 serde_json::from_str(json)
-                    .unwrap_or_else(|error| Err(format!("resposta inválida: {error}"))),
+                    .unwrap_or_else(|error| Err(format!("invalid reply: {error}"))),
             );
         }
         line.clear();
@@ -181,7 +181,7 @@ fn find_reply(stdout: impl Read) -> Option<Reply> {
     None
 }
 
-/// Se este processo foi iniciado como auxiliar, atende à consulta e devolve `true`.
+/// If this process was started as a helper, answers the query and returns `true`.
 pub fn run_if_requested() -> bool {
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() != Some(PROBE_ARG) {
@@ -194,8 +194,8 @@ pub fn run_if_requested() -> bool {
     let asio = asio_sys::Asio::new();
     let loaded = asio
         .load_driver(&name)
-        .map_err(|error| format!("o driver não pôde ser carregado: {error}"));
-    // Responde antes de descarregar o driver, que também pode falhar nesse momento.
+        .map_err(|error| format!("the driver could not be loaded: {error}"));
+    // Replies before unloading the driver, which may also fail at that point.
     send_reply(&loaded.as_ref().map_err(Clone::clone).and_then(inspect));
     true
 }
@@ -203,7 +203,7 @@ pub fn run_if_requested() -> bool {
 fn send_reply(reply: &Reply) {
     if let Ok(json) = serde_json::to_string(reply) {
         let mut stdout = std::io::stdout().lock();
-        // Sem o app do outro lado não há a quem relatar a falha.
+        // Without the app on the other side, there is no one to report the failure to.
         let _ = writeln!(stdout, "\n{REPLY_MARKER}{json}").and_then(|()| stdout.flush());
     }
 }
@@ -211,16 +211,16 @@ fn send_reply(reply: &Reply) {
 fn inspect(driver: &asio_sys::Driver) -> Reply {
     let channels = driver
         .channels()
-        .map_err(|error| format!("canais indisponíveis: {error}"))?;
+        .map_err(|error| format!("channels unavailable: {error}"))?;
     let buffer = driver
         .buffersize_range()
-        .map_err(|error| format!("tamanhos de buffer indisponíveis: {error}"))?;
+        .map_err(|error| format!("buffer sizes unavailable: {error}"))?;
     if channels.outs > 0 {
         let format = driver
             .output_data_type()
-            .map_err(|error| format!("formato de amostra indisponível: {error}"))?;
+            .map_err(|error| format!("sample format unavailable: {error}"))?;
         if !is_playable(&format) {
-            return Err(format!("formato de amostra não suportado: {format:?}"));
+            return Err(format!("unsupported sample format: {format:?}"));
         }
     }
     let (preferred, step) = match buffer.preferred {
@@ -228,12 +228,12 @@ fn inspect(driver: &asio_sys::Driver) -> Reply {
         BufferPreference::Stepped { preferred, step } => (preferred, Some(step)),
     };
     let frames = |size: i32| {
-        u32::try_from(size).map_err(|_| format!("o driver informou um buffer inválido: {size}"))
+        u32::try_from(size).map_err(|_| format!("the driver reported an invalid buffer: {size}"))
     };
 
     Ok(DriverReport {
         output_channels: u16::try_from(channels.outs)
-            .map_err(|_| format!("número de saídas inválido: {}", channels.outs))?,
+            .map_err(|_| format!("invalid number of outputs: {}", channels.outs))?,
         sample_rates: SHOW_SAMPLE_RATES
             .into_iter()
             .filter(|&rate| driver.can_sample_rate(rate.into()).unwrap_or(false))
@@ -246,7 +246,7 @@ fn inspect(driver: &asio_sys::Driver) -> Reply {
     })
 }
 
-/// Formatos que o backend ASIO do `cpal` sabe reproduzir.
+/// Formats that the `cpal` ASIO backend can play.
 fn is_playable(format: &AsioSampleType) -> bool {
     use AsioSampleType::*;
     matches!(
@@ -280,7 +280,7 @@ mod tests {
         }
     }
 
-    /// Não é um teste em si: é o processo auxiliar simulado, iniciado por `fake_driver`.
+    /// Not a test in itself: this is the simulated helper process, started by `fake_driver`.
     #[test]
     fn fake_driver_process() {
         let Ok(behavior) = std::env::var(FAKE_ENV) else {
@@ -288,22 +288,22 @@ mod tests {
         };
         match behavior.as_str() {
             "ok" => {
-                print!("texto do driver");
+                print!("driver text");
                 send_reply(&Ok(report()));
             }
-            "trava" => thread::sleep(Duration::from_secs(60)),
-            "trava ao sair" => {
+            "hang" => thread::sleep(Duration::from_secs(60)),
+            "hang on exit" => {
                 send_reply(&Ok(report()));
                 thread::sleep(Duration::from_secs(60));
             }
-            "cai" => std::process::abort(),
-            "json inválido" => println!("{REPLY_MARKER}{{"),
-            other => send_reply(&Err(format!("erro de {other}"))),
+            "crash" => std::process::abort(),
+            "invalid json" => println!("{REPLY_MARKER}{{"),
+            other => send_reply(&Err(format!("error from {other}"))),
         }
     }
 
     fn fake_driver(behavior: &str, timeout: Duration) -> Reply {
-        let mut command = Command::new(std::env::current_exe().expect("executável de teste"));
+        let mut command = Command::new(std::env::current_exe().expect("test executable"));
         command
             .args([
                 "--exact",
@@ -323,30 +323,33 @@ mod tests {
     fn a_hung_driver_is_abandoned_at_the_deadline() {
         let start = Instant::now();
 
-        let error = fake_driver("trava", Duration::from_millis(500)).expect_err("deve expirar");
+        let error = fake_driver("hang", Duration::from_millis(500)).expect_err("must time out");
 
-        assert!(error.contains("não respondeu"), "{error}");
+        assert!(error.contains("did not respond"), "{error}");
         assert!(start.elapsed() < Duration::from_secs(20));
     }
 
     #[test]
     fn a_driver_that_hangs_on_unload_is_still_listed() {
-        assert_eq!(fake_driver("trava ao sair", REPLY_TIMEOUT), Ok(report()));
+        assert_eq!(fake_driver("hang on exit", REPLY_TIMEOUT), Ok(report()));
     }
 
     #[test]
     fn faulty_drivers_are_named_and_do_not_hide_the_others() {
-        let names = ["cai", "json inválido", "recusa", "ok"];
+        let names = ["crash", "invalid json", "refuse", "ok"];
 
         let list = collect(names.map(String::from).to_vec(), |name| {
             fake_driver(name, REPLY_TIMEOUT)
         });
 
         let failed: Vec<_> = list.issues.iter().map(|i| i.device.as_deref()).collect();
-        assert_eq!(failed, [Some("cai"), Some("json inválido"), Some("recusa")]);
-        assert!(list.issues[0].message.contains("falhou"), "{list:?}");
-        assert!(list.issues[1].message.contains("inválida"), "{list:?}");
-        assert_eq!(list.issues[2].message, "erro de recusa");
+        assert_eq!(
+            failed,
+            [Some("crash"), Some("invalid json"), Some("refuse")]
+        );
+        assert!(list.issues[0].message.contains("failed"), "{list:?}");
+        assert!(list.issues[1].message.contains("invalid"), "{list:?}");
+        assert_eq!(list.issues[2].message, "error from refuse");
         assert_eq!(list.devices.len(), 1);
         assert_eq!(list.devices[0].id, "asio:ok");
         assert_eq!(list.devices[0].max_output_channels, 4);
@@ -354,7 +357,7 @@ mod tests {
 
     #[test]
     fn input_only_drivers_are_skipped() {
-        let list = collect(vec!["entrada".into()], |_| {
+        let list = collect(vec!["input".into()], |_| {
             Ok(DriverReport {
                 output_channels: 0,
                 ..report()

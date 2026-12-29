@@ -1,4 +1,4 @@
-// Evita abrir um console junto com a janela no Windows em release.
+// Prevents a console from opening along with the window on Windows in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {

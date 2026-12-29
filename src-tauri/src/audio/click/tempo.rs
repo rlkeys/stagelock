@@ -1,6 +1,6 @@
-//! Mapa de andamento de uma música e a posição de cada batida, em frames.
+//! Tempo map of a song and the position of each beat, in frames.
 //!
-//! Calculados fora da callback, que só consulta a tabela pronta.
+//! Computed outside the callback, which only looks up the finished table.
 
 use serde::{Deserialize, Serialize};
 
@@ -8,77 +8,77 @@ const BPM: std::ops::RangeInclusive<f64> = 20.0..=400.0;
 const MAX_BEATS: u32 = 32;
 const UNITS: [u32; 5] = [1, 2, 4, 8, 16];
 
-/// Andamento da música. Os stems nunca são esticados: é o click que se ajusta a eles.
+/// Tempo of the song. Stems are never stretched: the click adapts to them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TempoMap {
-    /// Frame do primeiro tempo do compasso 0. Antes dele, silêncio ou anacruse, não há click.
+    /// Frame of the first beat of bar 0. There is no click before it, only silence or a pickup.
     pub first_beat: u64,
-    /// Em ordem. A primeira fica no início do compasso 0.
+    /// In order. The first one is at the start of bar 0.
     pub changes: Vec<TempoChange>,
 }
 
-/// Andamento e fórmula que valem a partir de um pulso.
+/// Tempo and time signature that apply from a given beat on.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TempoChange {
-    /// Contado a partir de 0.
+    /// Counted from 0.
     pub bar: u32,
-    /// Pulso do compasso, contado a partir de 0. Fora do primeiro, a fórmula não pode mudar.
+    /// Beat of the bar, counted from 0. The time signature can only change on beat 0.
     #[serde(default)]
     pub beat: u32,
-    /// Semínimas por minuto, qualquer que seja a fórmula.
+    /// Quarter notes per minute, whatever the time signature.
     pub bpm: f64,
-    /// Numerador da fórmula: batidas por compasso.
+    /// Numerator of the time signature: beats per bar.
     pub beats: u32,
-    /// Denominador da fórmula: a figura de cada batida.
+    /// Denominator of the time signature: the note value of each beat.
     pub unit: u32,
-    /// O andamento muda aos poucos até o da mudança seguinte, à mesma razão a cada segundo.
+    /// The tempo moves gradually to that of the next change, at a constant rate over time.
     #[serde(default)]
     pub gradual: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum TempoError {
-    #[error("o mapa de andamento precisa começar no primeiro compasso")]
+    #[error("the tempo map must start at the first bar")]
     Start,
-    #[error("as mudanças de andamento estão fora de ordem")]
+    #[error("the tempo changes are out of order")]
     Order,
-    #[error("o andamento precisa estar entre {} e {} BPM", BPM.start(), BPM.end())]
+    #[error("the tempo must be between {} and {} BPM", BPM.start(), BPM.end())]
     Bpm,
-    #[error("a fórmula de compasso não é válida")]
+    #[error("the time signature is not valid")]
     Signature,
-    #[error("a fórmula de compasso só pode mudar no início de um compasso")]
+    #[error("the time signature can only change at the start of a bar")]
     SignatureInsideBar,
-    #[error("há uma mudança de andamento em um pulso que o compasso não tem")]
+    #[error("there is a tempo change on a beat the bar does not have")]
     NoBeat,
-    #[error("falta o andamento final de uma mudança gradual")]
+    #[error("a gradual change is missing its final tempo")]
     OpenRamp,
-    #[error("o primeiro tempo está fora da música")]
+    #[error("the first beat is outside the song")]
     OutOfSong,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Beat {
     pub frame: u64,
-    /// Primeiro tempo do compasso.
+    /// First beat of the bar.
     pub strong: bool,
 }
 
-/// Batidas e compassos de uma música, em ordem.
+/// Beats and bars of a song, in order.
 #[derive(Debug)]
 pub struct BeatGrid {
     beats: Box<[Beat]>,
-    /// Início de cada compasso. O último pode ser o próprio fim da música.
+    /// Start of each bar. The last one may be the very end of the song.
     bars: Box<[u64]>,
 }
 
-/// Trecho entre duas mudanças.
+/// Section between two changes.
 struct Section {
     change: TempoChange,
-    /// Segundos desde o primeiro tempo.
+    /// Seconds since the first beat.
     start: f64,
-    /// Variação do andamento, em BPM por segundo.
+    /// Tempo slope, in BPM per second.
     slope: f64,
 }
 
@@ -96,7 +96,7 @@ impl Section {
         section
     }
 
-    /// Semínimas do início do trecho até uma batida.
+    /// Quarter notes from the start of the section to a beat.
     fn quarters(&self, bar: u32, beat: u32) -> f64 {
         let change = &self.change;
         let bars = f64::from(bar) - f64::from(change.bar);
@@ -104,11 +104,11 @@ impl Section {
         beats * 4.0 / f64::from(change.unit)
     }
 
-    /// Instante de uma batida. Parte sempre do início do trecho, para não acumular erro.
+    /// Time of a beat. Always computed from the start of the section, so errors do not accumulate.
     fn time(&self, bar: u32, beat: u32) -> f64 {
         let quarters = self.quarters(bar, beat);
         let bpm = self.change.bpm;
-        // Raiz de slope/2·t² + bpm·t = 60·quarters, na forma que também vale com slope zero.
+        // Root of slope/2·t² + bpm·t = 60·quarters, in the form that also holds for a zero slope.
         let root = (bpm * bpm + 120.0 * self.slope * quarters).max(0.0).sqrt();
         self.start + 120.0 * quarters / (bpm + root)
     }
@@ -137,7 +137,7 @@ impl TempoMap {
             return Err(TempoError::Order);
         }
         for change in &self.changes {
-            // NaN também fica fora do intervalo.
+            // NaN is out of range too.
             if !BPM.contains(&change.bpm) {
                 return Err(TempoError::Bpm);
             }
@@ -165,7 +165,7 @@ impl TempoMap {
 }
 
 impl BeatGrid {
-    /// `map_rate` é a taxa em que o primeiro tempo foi contado; zero se for a da música.
+    /// `map_rate` is the rate used to count the first beat; zero if it is the song's.
     pub fn new(
         map: &TempoMap,
         map_rate: u32,
@@ -176,7 +176,7 @@ impl BeatGrid {
         let rate = f64::from(sample_rate);
         let map_rate = if map_rate == 0 { sample_rate } else { map_rate };
         let first = map.first_beat as f64 * rate / f64::from(map_rate);
-        // O único arredondamento.
+        // The only rounding.
         let frame = |time: f64| (first + time * rate).round() as u64;
         if frame(0.0) >= song_frames {
             return Err(TempoError::OutOfSong);
@@ -217,7 +217,7 @@ impl BeatGrid {
         })
     }
 
-    /// Batida que soa em `position` e a anterior a ela.
+    /// The beat sounding at `position` and the one before it.
     pub fn beats_at(&self, position: u64) -> (Option<Beat>, Option<Beat>) {
         let count = self.beats.partition_point(|beat| beat.frame <= position);
         let back = |n: usize| {
@@ -227,7 +227,7 @@ impl BeatGrid {
         (back(1), back(2))
     }
 
-    /// Primeiro compasso que começa depois de `position`.
+    /// First bar that starts after `position`.
     pub fn next_bar(&self, position: u64) -> Option<usize> {
         let index = self.bars.partition_point(|&start| start <= position);
         (index < self.bars.len()).then_some(index)
@@ -237,8 +237,8 @@ impl BeatGrid {
         self.bars.get(bar).copied()
     }
 
-    /// Início do compasso a que uma marcação se refere. Uma marcação feita à mão, pouco antes do
-    /// tempo forte, pertence ao compasso que começa nele.
+    /// Start of the bar a marker refers to. A marker placed by hand slightly before the downbeat
+    /// belongs to the bar that starts there.
     pub fn bar_of(&self, marker: u64) -> Option<u64> {
         let index = self.beats.partition_point(|beat| beat.frame <= marker);
         let after = self.beats.get(index);
@@ -276,7 +276,7 @@ mod tests {
     }
 
     fn grid(map: &TempoMap, frames: u64, rate: u32) -> BeatGrid {
-        BeatGrid::new(map, 0, frames, rate).expect("mapa válido")
+        BeatGrid::new(map, 0, frames, rate).expect("valid map")
     }
 
     #[test]
@@ -286,10 +286,10 @@ mod tests {
             let grid = grid(&map(777, &[change(0, 127.3, 4, 4)]), song, rate);
             assert!(grid.beats.len() > 76_000);
             for (index, beat) in grid.beats.iter().enumerate() {
-                // 127,3 BPM em inteiros: cada batida dura 600/1273 s.
+                // 127.3 BPM in integers: each beat lasts 600/1273 s.
                 let exact = index as u128 * 600 * u128::from(rate);
                 let error = (u128::from(beat.frame) - 777) * 1273;
-                assert!(error.abs_diff(exact) * 2 <= 1273 + 1, "batida {index}");
+                assert!(error.abs_diff(exact) * 2 <= 1273 + 1, "beat {index}");
                 assert_eq!(beat.strong, index % 4 == 0);
             }
         }
@@ -297,7 +297,7 @@ mod tests {
 
     #[test]
     fn signatures_and_tempos_change_at_the_bar() {
-        // 2 compassos de 4/4 a 120, 1 de 6/8 a 120 e o resto em 3/4 a 60.
+        // 2 bars of 4/4 at 120, 1 of 6/8 at 120 and the rest in 3/4 at 60.
         let changes = [
             change(0, 120.0, 4, 4),
             change(2, 120.0, 6, 8),
@@ -324,16 +324,13 @@ mod tests {
                 ..change(0, from, 4, 4)
             };
             let grid = grid(&map(0, &[ramp, change(5, to, 4, 4)]), 48_000 * 60, 48_000);
-            // 20 batidas à média de 120 BPM levam 10 s.
+            // 20 beats at an average of 120 BPM take 10 s.
             assert_eq!(grid.bars[5], 480_000);
             for (index, beat) in grid.beats[..=20].iter().enumerate() {
                 let t = beat.frame as f64 / 48_000.0;
                 let slope = (to - from) / 10.0;
                 let beats = (from * t + slope * t * t / 2.0) / 60.0;
-                assert!(
-                    (beats - index as f64).abs() < 1e-4,
-                    "batida {index}: {beats}"
-                );
+                assert!((beats - index as f64).abs() < 1e-4, "beat {index}: {beats}");
             }
             let after = grid.beats[21].frame - grid.beats[20].frame;
             assert_eq!(after, (48_000.0 * 60.0 / to) as u64);
@@ -342,7 +339,7 @@ mod tests {
 
     #[test]
     fn the_tempo_can_change_on_any_beat() {
-        // 120 BPM até o terceiro pulso do compasso 1; dali, 60.
+        // 120 BPM up to the third beat of bar 1; 60 from there on.
         let slower = TempoChange {
             beat: 2,
             ..change(1, 60.0, 4, 4)
@@ -356,7 +353,7 @@ mod tests {
         assert!(strong.enumerate().all(|(i, strong)| strong == (i % 4 == 0)));
     }
 
-    /// Instantes calculados pelo REAPER 7.86 com `reaper_tempo.lua`, na mesma pasta.
+    /// Times computed by REAPER 7.86 with `reaper_tempo.lua`, in the same folder.
     #[test]
     fn gradual_changes_match_reaper() {
         let reference = include_str!("../../../tests/fixtures/reaper_tempo.txt");
@@ -381,7 +378,7 @@ mod tests {
         for (line, beat) in reference.lines().zip(&grid.beats) {
             let fields: Vec<f64> = line
                 .split(' ')
-                .map(|field| field.parse().expect("número"))
+                .map(|field| field.parse().expect("number"))
                 .collect();
             assert_eq!(beat.strong, fields[1] == 0.0, "{line}");
             let error = beat.frame as f64 - fields[2] * 48_000.0;
@@ -392,7 +389,7 @@ mod tests {
     #[test]
     fn the_first_beat_follows_the_sample_rate() {
         let map = map(44_100, &[change(0, 120.0, 4, 4)]);
-        let grid = BeatGrid::new(&map, 44_100, 480_000, 48_000).expect("mapa");
+        let grid = BeatGrid::new(&map, 44_100, 480_000, 48_000).expect("map");
         assert_eq!(grid.beats[0].frame, 48_000);
         assert_eq!(grid.beats[1].frame, 72_000);
     }
@@ -435,7 +432,7 @@ mod tests {
 
     #[test]
     fn finds_bars_around_a_position() {
-        // Compassos em 1000, 97 000 e 193 000.
+        // Bars at 1000, 97,000 and 193,000.
         let grid = grid(&map(1000, &[change(0, 120.0, 4, 4)]), 200_000, 48_000);
         assert_eq!(grid.next_bar(0), Some(0));
         assert_eq!(grid.next_bar(1000), Some(1));
@@ -449,7 +446,7 @@ mod tests {
             (97_500, 97_000),
             (199_999, 193_000),
         ] {
-            assert_eq!(grid.bar_of(marker), Some(bar), "marcação em {marker}");
+            assert_eq!(grid.bar_of(marker), Some(bar), "marker at {marker}");
         }
     }
 }

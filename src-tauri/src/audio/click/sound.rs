@@ -1,4 +1,4 @@
-//! Sons do click, prontos na memória antes do Play.
+//! Click sounds, ready in memory before Play.
 
 use std::path::PathBuf;
 
@@ -8,7 +8,7 @@ use crate::audio::loader::{RejectedFile, load_sound};
 
 const LENGTH_MS: u32 = 30;
 
-/// Arquivos que substituem o som sintetizado. Valem para o show inteiro.
+/// Files that replace the synthesized sound. They apply to the whole show.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ClickFiles {
@@ -16,7 +16,7 @@ pub struct ClickFiles {
     pub weak: Option<PathBuf>,
 }
 
-/// Sons do tempo forte e do fraco, mono, na taxa do dispositivo.
+/// Strong and weak beat sounds, mono, at the device rate.
 #[derive(Debug)]
 pub struct ClickSounds {
     pub strong: Vec<f32>,
@@ -31,7 +31,7 @@ impl ClickSounds {
         }
     }
 
-    /// Um arquivo com defeito não deixa a banda sem click: o som sintetizado toma o lugar dele.
+    /// A bad file must not leave the band without a click: the synthesized sound takes its place.
     pub fn load(files: &ClickFiles, sample_rate: u32) -> (Self, Vec<RejectedFile>) {
         let mut sounds = Self::synthesized(sample_rate);
         let mut rejected = Vec::new();
@@ -51,7 +51,7 @@ impl ClickSounds {
     }
 }
 
-/// Senoide que começa em zero e some aos poucos, sem estalos.
+/// Sine wave that starts at zero and fades out gradually, without pops.
 fn synthesize(frequency: f64, level: f64, sample_rate: u32) -> Vec<f32> {
     let frames = sample_rate * LENGTH_MS / 1000;
     let step = std::f64::consts::TAU * frequency / f64::from(sample_rate);
@@ -99,7 +99,7 @@ mod tests {
         let dir = TempDir::new();
         let signal = |frame| if frame < 500 { 0.0001 } else { 0.5 };
         let files = ClickFiles {
-            strong: Some(wav(&dir, "forte.wav", 1000, signal)),
+            strong: Some(wav(&dir, "strong.wav", 1000, signal)),
             weak: None,
         };
         let (sounds, rejected) = ClickSounds::load(&files, 48_000);
@@ -109,19 +109,22 @@ mod tests {
 
         let (sounds, _) = ClickSounds::load(&files, 96_000);
         assert_eq!(sounds.strong.len(), 1000);
-        assert!(sounds.strong[0] > 0.2, "o ataque começa no primeiro frame");
+        assert!(
+            sounds.strong[0] > 0.2,
+            "the attack starts on the first frame"
+        );
     }
 
     #[test]
     fn bad_files_are_reported_and_keep_the_synthesized_sound() {
         let dir = TempDir::new();
-        let broken = dir.join("quebrado.wav");
-        std::fs::write(&broken, b"nada").expect("gravar");
+        let broken = dir.join("broken.wav");
+        std::fs::write(&broken, b"nothing").expect("write");
         for bad in [
-            dir.join("ausente.wav"),
+            dir.join("missing.wav"),
             broken,
-            wav(&dir, "longo.wav", 48_000 * 2 + 1, |_| 0.5),
-            wav(&dir, "mudo.wav", 1000, |_| 0.0),
+            wav(&dir, "long.wav", 48_000 * 2 + 1, |_| 0.5),
+            wav(&dir, "silent.wav", 1000, |_| 0.0),
         ] {
             let files = ClickFiles {
                 strong: None,

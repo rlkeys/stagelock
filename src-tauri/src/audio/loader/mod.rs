@@ -1,5 +1,5 @@
-//! Carregamento de músicas: uma pasta de stems vira PCM `f32` planar em memória, na taxa do
-//! dispositivo, antes do `Play`.
+//! Song loading: a folder of stems becomes planar `f32` PCM in memory, at the device rate, before
+//! `Play`.
 
 mod decode;
 pub mod memory;
@@ -19,21 +19,21 @@ use super::device::SHOW_SAMPLE_RATES;
 use decode::StemInfo;
 
 const EXTENSIONS: [&str; 6] = ["wav", "aif", "aiff", "aifc", "flac", "mp3"];
-/// Formatos de áudio que o app não lê. Servem para avisar que o arquivo ficou de fora.
+/// Audio formats the app does not read. Used to warn that the file was left out.
 const UNSUPPORTED_EXTENSIONS: [&str; 12] = [
     "aac", "alac", "ape", "caf", "m4a", "mp2", "mp4", "oga", "ogg", "opus", "wma", "wv",
 ];
 
 const MAX_SOUND_SECONDS: u64 = 2;
-/// Fração do pico abaixo da qual o início de um som de click é silêncio (-60 dB).
+/// Fraction of the peak below which the start of a click sound counts as silence (-60 dB).
 const SOUND_SILENCE: f32 = 0.001;
 
-/// Áudio de uma pista. Imutável depois de carregado.
+/// Audio of a track. Immutable once loaded.
 #[derive(Debug)]
 pub struct Stem {
-    /// Nome do arquivo.
+    /// File name.
     pub name: String,
-    /// Um buffer por canal (1 ou 2), todos com a mesma duração.
+    /// One buffer per channel (1 or 2), all with the same length.
     pub channels: Vec<Vec<f32>>,
     pub unknown_delay: bool,
 }
@@ -41,20 +41,20 @@ pub struct Stem {
 #[derive(Debug)]
 pub struct Song {
     pub sample_rate: u32,
-    /// Os stems podem ter durações diferentes; depois do fim de cada um há silêncio.
+    /// Stems may have different lengths; after the end of each one there is silence.
     pub stems: Vec<Stem>,
     pub rejected_files: Vec<RejectedFile>,
 }
 
-/// Descrição de uma música para a UI, sem o áudio.
+/// Description of a song for the UI, without the audio.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SongSummary {
     pub sample_rate: u32,
-    /// Duração do stem mais longo.
+    /// Length of the longest stem.
     pub frames: usize,
     pub stems: Vec<StemSummary>,
-    /// A UI deve mostrá-los: a música foi carregada sem eles.
+    /// The UI should show them: the song was loaded without them.
     pub rejected_files: Vec<RejectedFile>,
 }
 
@@ -64,7 +64,7 @@ pub struct StemSummary {
     pub name: String,
     pub channels: usize,
     pub frames: usize,
-    /// MP3 que não informa o atraso do codificador: pode soar atrasado em relação aos demais.
+    /// MP3 that does not state its encoder delay: it may sound late relative to the others.
     pub unknown_delay: bool,
 }
 
@@ -75,7 +75,7 @@ impl Stem {
 }
 
 impl Song {
-    /// Duração do stem mais longo.
+    /// Length of the longest stem.
     pub fn frames(&self) -> usize {
         self.stems.iter().map(Stem::frames).max().unwrap_or(0)
     }
@@ -85,7 +85,7 @@ impl Song {
         channels.map(|c| size_of_val(c.as_slice()) as u64).sum()
     }
 
-    /// Lê uma amostra de cada página de memória, para o sistema não mandar a música para o disco.
+    /// Reads one sample from each memory page, so the system does not page the song out to disk.
     pub fn touch(&self) {
         const PAGE_SAMPLES: usize = 4096 / size_of::<f32>();
         for channel in self.stems.iter().flat_map(|stem| &stem.channels) {
@@ -117,37 +117,37 @@ impl Song {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoadProgress {
-    /// De 0 a 1, para a música inteira.
+    /// From 0 to 1, for the whole song.
     pub fraction: f64,
-    /// Arquivo em processamento.
+    /// File being processed.
     pub stem: String,
 }
 
-/// Motivo pelo qual um arquivo não pôde ser carregado.
+/// Why a file could not be loaded.
 #[derive(Debug, thiserror::Error)]
 pub enum StemError {
-    #[error("não foi possível ler o arquivo: {0}")]
+    #[error("could not read the file: {0}")]
     Read(std::io::Error),
-    /// Ao abrir, o `symphonia` não distingue um arquivo sem áudio de um cortado.
-    #[error("não é um arquivo WAV, AIFF, FLAC ou MP3 válido, ou está incompleto")]
+    /// On opening, `symphonia` does not distinguish a file without audio from a truncated one.
+    #[error("not a valid WAV, AIFF, FLAC or MP3 file, or it is incomplete")]
     NotAudio,
-    #[error("formato não suportado: {0}")]
+    #[error("unsupported format: {0}")]
     Unsupported(String),
-    #[error("tem {0} canais; use arquivos mono ou estéreo")]
+    #[error("has {0} channels; use mono or stereo files")]
     Channels(usize),
-    #[error("não contém áudio")]
+    #[error("contains no audio")]
     Empty,
-    #[error("é longo demais para um som de click; use até {MAX_SOUND_SECONDS} s")]
+    #[error("too long for a click sound; use up to {MAX_SOUND_SECONDS} s")]
     TooLong,
-    #[error("está incompleto; exporte ou copie o arquivo novamente")]
+    #[error("incomplete; export or copy the file again")]
     Truncated,
-    #[error("está corrompido: {0}")]
+    #[error("corrupted: {0}")]
     Corrupted(String),
-    #[error("não há memória suficiente")]
+    #[error("not enough memory")]
     OutOfMemory,
-    #[error("falha interna: {0}")]
+    #[error("internal failure: {0}")]
     Internal(String),
-    #[error("carregamento cancelado")]
+    #[error("loading cancelled")]
     Cancelled,
 }
 
@@ -164,7 +164,8 @@ impl From<SymphoniaError> for StemError {
     }
 }
 
-/// Arquivo de áudio da pasta que ficou de fora da música, com defeito ou em formato não suportado.
+/// Audio file in the folder that was left out of the song, either faulty or in an unsupported
+/// format.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RejectedFile {
@@ -175,7 +176,7 @@ pub struct RejectedFile {
 impl RejectedFile {
     fn new(name: String, error: &StemError) -> Self {
         let reason = error.to_string();
-        tracing::warn!(name, reason, "arquivo de áudio recusado");
+        tracing::warn!(name, reason, "audio file rejected");
         Self { name, reason }
     }
 }
@@ -188,26 +189,26 @@ impl fmt::Display for RejectedFile {
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
-    #[error("taxa de amostragem não suportada: {0} Hz")]
+    #[error("unsupported sample rate: {0} Hz")]
     SampleRate(u32),
-    #[error("não foi possível abrir a pasta: {0}")]
+    #[error("could not open the folder: {0}")]
     Folder(#[from] std::io::Error),
-    #[error("a pasta não contém arquivos WAV, AIFF, FLAC ou MP3")]
+    #[error("the folder contains no WAV, AIFF, FLAC or MP3 files")]
     NoStems,
-    #[error("nenhum arquivo pôde ser carregado:\n{}", .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"))]
+    #[error("no file could be loaded:\n{}", .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"))]
     AllRejected(Vec<RejectedFile>),
-    #[error("a memória acabou durante o carregamento")]
+    #[error("memory ran out while loading")]
     OutOfMemory,
-    #[error("a música precisa de {} MB de memória, mas só {} MB podem ser usados", .required.div_ceil(1_000_000), .usable / 1_000_000)]
+    #[error("the song needs {} MB of memory, but only {} MB can be used", .required.div_ceil(1_000_000), .usable / 1_000_000)]
     NotEnoughMemory { required: u64, usable: u64 },
-    #[error("não foi possível consultar a memória disponível: {0}")]
+    #[error("could not query the available memory: {0}")]
     MemoryQuery(String),
-    #[error("carregamento cancelado")]
+    #[error("loading cancelled")]
     Cancelled,
 }
 
-/// Carrega os stems da pasta. Os que não puderem ser lidos ficam de fora e são relatados na música;
-/// só há erro se nenhum servir. `available` consulta a RAM livre, em bytes.
+/// Loads the stems in the folder. Those that cannot be read are left out and reported in the song;
+/// it only fails if none is usable. `available` returns the free RAM, in bytes.
 pub fn load_folder(
     folder: &Path,
     sample_rate: u32,
@@ -232,8 +233,8 @@ pub fn load_folder(
     let mut stems = Vec::with_capacity(files.len());
     let mut files = files.into_iter();
     while let Some(file) = files.next() {
-        // Outro programa pode ter ocupado a RAM desde o início. Desistir é melhor que forçar o
-        // sistema a mandar para o disco a música que está tocando.
+        // Another program may have taken up RAM since the start. Giving up is better than forcing
+        // the system to page out the song that is playing.
         let pending = std::iter::once(&file).chain(files.as_slice());
         let pending = memory::required_bytes(pending.map(|file| &file.info), sample_rate);
         memory::check_budget(pending, available()?)?;
@@ -260,7 +261,7 @@ pub fn load_folder(
         rejected = rejected.len(),
         megabytes = required / 1_000_000,
         elapsed = ?start.elapsed(),
-        "música carregada"
+        "song loaded"
     );
     Ok(Song {
         sample_rate,
@@ -269,7 +270,8 @@ pub fn load_folder(
     })
 }
 
-/// Carrega um som curto em mono, na taxa pedida. O silêncio inicial sai: atrasaria o click.
+/// Loads a short sound in mono, at the requested rate. The leading silence is removed: it would
+/// delay the click.
 pub fn load_sound(path: &Path, sample_rate: u32) -> Result<Vec<f32>, RejectedFile> {
     guarded(|| {
         let cancel = AtomicBool::new(false);
@@ -290,7 +292,7 @@ pub fn load_sound(path: &Path, sample_rate: u32) -> Result<Vec<f32>, RejectedFil
         let peak = sound.iter().fold(0.0_f32, |peak, s| peak.max(s.abs()));
         let audible = |sample: &f32| sample.abs() > peak * SOUND_SILENCE;
         let start = sound.iter().position(audible).ok_or(StemError::Empty)?;
-        // Antes do resampling, que espalha um pouco do ataque para trás.
+        // Before resampling, which smears a little of the attack backwards.
         sound.drain(..start);
         if info.sample_rate != sample_rate {
             let converted =
@@ -309,7 +311,7 @@ struct StemFile {
 }
 
 impl StemFile {
-    /// Unidades de progresso: a decodificação e, se houver, o resampling.
+    /// Units of progress: decoding and, if needed, resampling.
     fn work(&self, target_rate: u32) -> u64 {
         let steps = if self.info.sample_rate == target_rate {
             1
@@ -337,13 +339,13 @@ fn load_stem(
     })
 }
 
-/// Um arquivo malformado não pode derrubar o app, mesmo que cause um panic no decodificador.
+/// A malformed file must not bring down the app, even if it makes the decoder panic.
 fn guarded<T>(task: impl FnOnce() -> Result<T, StemError>) -> Result<T, StemError> {
     catch_unwind(AssertUnwindSafe(task))
-        .unwrap_or_else(|_| Err(StemError::Internal("o decodificador falhou".into())))
+        .unwrap_or_else(|_| Err(StemError::Internal("the decoder failed".into())))
 }
 
-/// Deixa o arquivo de fora, a menos que o problema não seja dele.
+/// Leaves the file out, unless the problem is not its own.
 fn reject(
     name: String,
     error: StemError,
@@ -359,7 +361,7 @@ fn reject(
     }
 }
 
-/// Lê as características dos arquivos e separa os que já se mostram inválidos.
+/// Reads the properties of the files and separates those already known to be invalid.
 fn inspect_all(
     paths: Vec<PathBuf>,
     cancel: &AtomicBool,
@@ -388,18 +390,18 @@ fn file_name(path: &Path) -> String {
 
 struct FolderFiles {
     stems: Vec<PathBuf>,
-    /// Em formato não suportado.
+    /// In an unsupported format.
     rejected: Vec<RejectedFile>,
 }
 
-/// Arquivos de áudio da pasta, sem subpastas, na ordem em que uma pessoa os listaria.
+/// Audio files in the folder, without subfolders, in the order a person would list them.
 fn list_folder(folder: &Path) -> Result<FolderFiles, LoadError> {
     let mut stems = Vec::new();
     let mut rejected = Vec::new();
     for entry in std::fs::read_dir(folder)? {
         let path = entry?.path();
         let name = file_name(&path);
-        // O macOS cria arquivos "._nome.wav" sem áudio em pendrives.
+        // macOS creates "._name.wav" files without audio on USB drives.
         if name.starts_with('.') || !path.is_file() {
             continue;
         }
@@ -428,7 +430,7 @@ fn sort_key(name: String) -> (Vec<(String, u64)>, String) {
     (natural_key(&name), name)
 }
 
-/// Divide o nome em pares de texto e número, para que "2" venha antes de "10".
+/// Splits the name into text and number pairs, so that "2" comes before "10".
 fn natural_key(name: &str) -> Vec<(String, u64)> {
     let mut parts = Vec::new();
     let mut text = String::new();
@@ -451,10 +453,10 @@ fn natural_key(name: &str) -> Vec<(String, u64)> {
     parts
 }
 
-/// Avisa no máximo uma vez por ponto percentual, além do início de cada stem.
+/// Reports at most once per percentage point, plus at the start of each stem.
 struct Progress<F> {
     done: u64,
-    /// Valor de `done` quando o stem atual terminar.
+    /// Value of `done` when the current stem finishes.
     stem_end: u64,
     total: u64,
     reported_percent: u64,
@@ -480,7 +482,7 @@ impl<F: FnMut(LoadProgress)> Progress<F> {
         self.send();
     }
 
-    /// Completa o que faltou por arredondamento ou porque o arquivo foi recusado no meio.
+    /// Fills in what was missing due to rounding or because the file was rejected halfway through.
     fn finish_stem(&mut self) {
         self.advance(self.stem_end.saturating_sub(self.done));
     }
@@ -544,12 +546,12 @@ mod tests {
     #[test]
     fn stems_of_every_format_and_rate_stay_aligned() {
         let dir = TempDir::new();
-        // O mesmo instante, 0,25 s, em todos os arquivos.
+        // The same instant, 0.25 s, in every file.
         pulse_wav(&dir.join("1 wav44.wav"), 44_100, 22_050, 11_025);
         pulse_wav(&dir.join("2 wav48.WAV"), 48_000, 24_000, 12_000);
         pulse_wav(&dir.join("3 wav96.wav"), 96_000, 48_000, 24_000);
-        std::fs::copy(fixture("pulse.flac"), dir.join("4.flac")).expect("copiar");
-        std::fs::copy(fixture("pulse_lame.mp3"), dir.join("5.mp3")).expect("copiar");
+        std::fs::copy(fixture("pulse.flac"), dir.join("4.flac")).expect("copy");
+        std::fs::copy(fixture("pulse_lame.mp3"), dir.join("5.mp3")).expect("copy");
         write_aiff(
             &dir.join("6.aif"),
             AiffFormat::Pcm(24),
@@ -568,17 +570,17 @@ mod tests {
         );
 
         for (rate, frames) in [(48_000, 24_000), (44_100, 22_050)] {
-            let song = load(dir.path(), rate).expect("carregar");
+            let song = load(dir.path(), rate).expect("load");
 
             assert_eq!(song.stems.len(), 7);
             for stem in &song.stems {
-                assert_eq!(stem.frames(), frames, "{} em {rate}", stem.name);
+                assert_eq!(stem.frames(), frames, "{} at {rate}", stem.name);
                 for channel in &stem.channels {
                     assert_eq!(channel.len(), frames);
                     assert_eq!(
                         pulse_position(channel),
                         rate as usize / 4,
-                        "{} em {rate}",
+                        "{} at {rate}",
                         stem.name
                     );
                 }
@@ -589,10 +591,10 @@ mod tests {
     #[test]
     fn the_song_lasts_as_long_as_its_longest_stem() {
         let dir = TempDir::new();
-        pulse_wav(&dir.join("curto.wav"), 48_000, 1000, 500);
-        pulse_wav(&dir.join("longo.wav"), 48_000, 3000, 500);
+        pulse_wav(&dir.join("1 short.wav"), 48_000, 1000, 500);
+        pulse_wav(&dir.join("2 long.wav"), 48_000, 3000, 500);
 
-        let summary = load(dir.path(), 48_000).expect("carregar").summary();
+        let summary = load(dir.path(), 48_000).expect("load").summary();
 
         assert_eq!(summary.frames, 3000);
         assert_eq!(summary.stems[0].frames, 1000);
@@ -602,20 +604,20 @@ mod tests {
     fn lists_only_audio_files_in_natural_order() {
         let dir = TempDir::new();
         for name in [
-            "10 Baixo.wav",
-            "3 Teclas.aif",
-            "4 Coro.AIFF",
-            "5 Efeitos.aifc",
-            "2 Guia.FLAC",
+            "10 Bass.wav",
+            "3 Keys.aif",
+            "4 Choir.AIFF",
+            "5 Effects.aifc",
+            "2 Guide.FLAC",
             "1 Click.mp3",
             "._1 Click.mp3",
-            "letra.txt",
+            "lyrics.txt",
         ] {
-            std::fs::write(dir.join(name), b"").expect("gravar");
+            std::fs::write(dir.join(name), b"").expect("write");
         }
-        std::fs::create_dir(dir.join("pasta.wav")).expect("criar pasta");
+        std::fs::create_dir(dir.join("folder.wav")).expect("create folder");
 
-        let files = list_folder(dir.path()).expect("listar");
+        let files = list_folder(dir.path()).expect("list");
 
         assert!(files.rejected.is_empty());
         let names: Vec<_> = files.stems.iter().map(|path| file_name(path)).collect();
@@ -623,11 +625,11 @@ mod tests {
             names,
             [
                 "1 Click.mp3",
-                "2 Guia.FLAC",
-                "3 Teclas.aif",
-                "4 Coro.AIFF",
-                "5 Efeitos.aifc",
-                "10 Baixo.wav"
+                "2 Guide.FLAC",
+                "3 Keys.aif",
+                "4 Choir.AIFF",
+                "5 Effects.aifc",
+                "10 Bass.wav"
             ]
         );
     }
@@ -636,12 +638,12 @@ mod tests {
     fn faulty_and_unsupported_files_are_left_out_and_reported() {
         let dir = TempDir::new();
         pulse_wav(&dir.join("1 Click.wav"), 48_000, 48_000, 500);
-        std::fs::write(dir.join("2 Guia.M4A"), b"").expect("gravar");
-        std::fs::write(dir.join("3 Baixo.wav"), b"lixo").expect("gravar");
-        // Só se revela cortado durante a decodificação.
-        let whole = std::fs::read(dir.join("1 Click.wav")).expect("ler");
-        std::fs::write(dir.join("10 Coro.wav"), &whole[..whole.len() / 2]).expect("gravar");
-        std::fs::write(dir.join("letra.txt"), b"").expect("gravar");
+        std::fs::write(dir.join("2 Guide.M4A"), b"").expect("write");
+        std::fs::write(dir.join("3 Bass.wav"), b"junk").expect("write");
+        // Only turns out to be truncated during decoding.
+        let whole = std::fs::read(dir.join("1 Click.wav")).expect("read");
+        std::fs::write(dir.join("10 Choir.wav"), &whole[..whole.len() / 2]).expect("write");
+        std::fs::write(dir.join("lyrics.txt"), b"").expect("write");
         let mut last = 0.0;
 
         let song = load_folder(
@@ -651,7 +653,7 @@ mod tests {
             &AtomicBool::new(false),
             |event| last = event.fraction,
         )
-        .expect("carregar");
+        .expect("load");
         let summary = song.summary();
 
         assert_eq!(summary.stems.len(), 1);
@@ -661,22 +663,19 @@ mod tests {
             .iter()
             .map(|file| file.name.as_str())
             .collect();
-        assert_eq!(rejected, ["2 Guia.M4A", "3 Baixo.wav", "10 Coro.wav"]);
-        assert_eq!(
-            summary.rejected_files[0].reason,
-            "formato não suportado: m4a"
-        );
-        assert!(summary.rejected_files[2].reason.contains("incompleto"));
+        assert_eq!(rejected, ["2 Guide.M4A", "3 Bass.wav", "10 Choir.wav"]);
+        assert_eq!(summary.rejected_files[0].reason, "unsupported format: m4a");
+        assert!(summary.rejected_files[2].reason.contains("incomplete"));
         assert_eq!(last, 1.0);
     }
 
     #[test]
     fn a_folder_without_any_usable_file_is_an_error() {
         let dir = TempDir::new();
-        std::fs::write(dir.join("a.wav"), b"").expect("gravar");
-        std::fs::write(dir.join("b.ogg"), b"").expect("gravar");
+        std::fs::write(dir.join("a.wav"), b"").expect("write");
+        std::fs::write(dir.join("b.ogg"), b"").expect("write");
 
-        let error = load(dir.path(), 48_000).expect_err("deve falhar");
+        let error = load(dir.path(), 48_000).expect_err("must fail");
 
         assert!(matches!(&error, LoadError::AllRejected(files) if files.len() == 2));
         let message = error.to_string();
@@ -707,7 +706,7 @@ mod tests {
 
         assert!(matches!(load(dir.path(), 48_000), Err(LoadError::NoStems)));
         assert!(matches!(
-            load(&dir.join("inexistente"), 48_000),
+            load(&dir.join("nonexistent"), 48_000),
             Err(LoadError::Folder(_))
         ));
         assert!(matches!(
@@ -731,7 +730,7 @@ mod tests {
                 progress += 1;
             },
         )
-        .expect_err("deve falhar");
+        .expect_err("must fail");
 
         assert!(matches!(
             error,
@@ -743,8 +742,8 @@ mod tests {
     #[test]
     fn progress_never_goes_back_and_reaches_the_end() {
         let dir = TempDir::new();
-        std::fs::copy(fixture("pulse.flac"), dir.join("a.flac")).expect("copiar");
-        std::fs::copy(fixture("pulse_lame.mp3"), dir.join("b.mp3")).expect("copiar");
+        std::fs::copy(fixture("pulse.flac"), dir.join("a.flac")).expect("copy");
+        std::fs::copy(fixture("pulse_lame.mp3"), dir.join("b.mp3")).expect("copy");
         let mut events = Vec::new();
 
         load_folder(
@@ -754,7 +753,7 @@ mod tests {
             &AtomicBool::new(false),
             |event| events.push(event),
         )
-        .expect("carregar");
+        .expect("load");
 
         assert!(events.is_sorted_by(|a, b| a.fraction <= b.fraction));
         assert_eq!(events[0].fraction, 0.0);
@@ -765,7 +764,7 @@ mod tests {
 
     #[test]
     fn a_decoder_panic_becomes_an_error() {
-        let result: Result<(), _> = guarded(|| panic!("falha do decodificador"));
+        let result: Result<(), _> = guarded(|| panic!("decoder failure"));
 
         assert!(matches!(result, Err(StemError::Internal(_))));
     }
@@ -781,7 +780,7 @@ mod tests {
             }],
             rejected_files: vec![RejectedFile {
                 name: "b.ogg".into(),
-                reason: "motivo".into(),
+                reason: "reason".into(),
             }],
         };
         let progress = LoadProgress {
@@ -790,27 +789,27 @@ mod tests {
         };
 
         assert_eq!(
-            serde_json::to_value(song.summary()).expect("SongSummary é serializável"),
+            serde_json::to_value(song.summary()).expect("SongSummary is serializable"),
             serde_json::json!({
                 "sampleRate": 48_000,
                 "frames": 3,
                 "stems": [{ "name": "a.mp3", "channels": 2, "frames": 3, "unknownDelay": true }],
-                "rejectedFiles": [{ "name": "b.ogg", "reason": "motivo" }]
+                "rejectedFiles": [{ "name": "b.ogg", "reason": "reason" }]
             })
         );
         assert_eq!(
-            serde_json::to_value(progress).expect("LoadProgress é serializável"),
+            serde_json::to_value(progress).expect("LoadProgress is serializable"),
             serde_json::json!({ "fraction": 0.5, "stem": "a.mp3" })
         );
     }
 
-    /// Teste manual: `STAGELOCK_SONG_DIR` indica a pasta e `STAGELOCK_SAMPLE_RATE`, a taxa.
+    /// Manual test: `STAGELOCK_SONG_DIR` gives the folder and `STAGELOCK_SAMPLE_RATE`, the rate.
     #[test]
-    #[ignore = "exige uma pasta de música real"]
+    #[ignore = "requires a real song folder"]
     fn load_real_folder() {
-        let folder = std::env::var("STAGELOCK_SONG_DIR").expect("defina STAGELOCK_SONG_DIR");
+        let folder = std::env::var("STAGELOCK_SONG_DIR").expect("set STAGELOCK_SONG_DIR");
         let rate = std::env::var("STAGELOCK_SAMPLE_RATE")
-            .map_or(48_000, |rate| rate.parse().expect("taxa numérica"));
+            .map_or(48_000, |rate| rate.parse().expect("numeric rate"));
         let start = Instant::now();
 
         let available = memory::available_bytes;
@@ -823,7 +822,7 @@ mod tests {
         let samples: usize = summary.stems.iter().map(|s| s.frames * s.channels).sum();
         println!("{summary:#?}");
         println!(
-            "{:.1} s de música, {} MB, carregada em {:.2?}",
+            "{:.1} s of music, {} MB, loaded in {:.2?}",
             summary.frames as f64 / f64::from(rate),
             samples * size_of::<f32>() / 1_000_000,
             start.elapsed()

@@ -32,13 +32,13 @@ async fn list_audio_devices(audio: State<'_, AudioControl>) -> Result<DeviceList
         .map_err(|error| error.to_string())
 }
 
-/// Músicas do show, na ordem, com o andamento do carregamento.
+/// Songs in the show, in order, with their loading progress.
 #[tauri::command]
 fn sequence_status(sequence: State<'_, Sequence>) -> SequenceStatus {
     sequence.status()
 }
 
-/// Insere uma pasta de stems antes da posição `index`. Ela é carregada em segundo plano.
+/// Inserts a folder of stems before position `index`. It is loaded in the background.
 #[tauri::command]
 fn insert_song(
     sequence: State<'_, Sequence>,
@@ -63,7 +63,7 @@ fn remove_song(sequence: State<'_, Sequence>, id: EntryId) -> Result<(), String>
     sequence.remove(id).map_err(|error| error.to_string())
 }
 
-/// Substitui os ajustes de uma música que não está no motor.
+/// Replaces the settings of a song that is not in the engine.
 #[tauri::command]
 fn configure_song(
     sequence: State<'_, Sequence>,
@@ -75,7 +75,7 @@ fn configure_song(
         .map_err(|error| error.to_string())
 }
 
-/// Muda o que ocorre no fim da música, mesmo com ela tocando.
+/// Changes what happens at the end of the song, even while it is playing.
 #[tauri::command]
 fn set_song_end(sequence: State<'_, Sequence>, id: EntryId, at_end: AtEnd) -> Result<(), String> {
     sequence
@@ -94,7 +94,7 @@ fn set_song_markers(
         .map_err(|error| error.to_string())
 }
 
-/// Troca o mapa de andamento e os ajustes do click, com a música parada ou pausada.
+/// Replaces the tempo map and click settings, with the song stopped or paused.
 #[tauri::command]
 fn set_song_click(
     sequence: State<'_, Sequence>,
@@ -106,7 +106,7 @@ fn set_song_click(
         .map_err(|error| error.to_string())
 }
 
-/// Troca os sons do click do show inteiro.
+/// Replaces the click sounds for the whole show.
 #[tauri::command]
 fn set_click_files(sequence: State<'_, Sequence>, files: ClickFiles) -> Result<(), String> {
     sequence
@@ -114,7 +114,7 @@ fn set_click_files(sequence: State<'_, Sequence>, files: ClickFiles) -> Result<(
         .map_err(|error| error.to_string())
 }
 
-/// Altera volume, mute, solo e saída do click da música atual, mesmo com ela tocando.
+/// Changes volume, mute, solo and output of the current song's click, even while it is playing.
 #[tauri::command]
 fn set_click_track(
     sequence: State<'_, Sequence>,
@@ -126,7 +126,7 @@ fn set_click_track(
         .map_err(|error| error.to_string())
 }
 
-/// Liga, ajusta ou desliga (`null`) o Tom de Vida.
+/// Turns the life tone on, adjusts it or turns it off (`null`).
 #[tauri::command]
 fn set_life_tone(
     sequence: State<'_, Sequence>,
@@ -137,7 +137,7 @@ fn set_life_tone(
         .map_err(|error| error.to_string())
 }
 
-/// Volta a emitir o Tom de Vida depois de uma falha.
+/// Resumes the life tone after a fault.
 #[tauri::command]
 fn rearm_life_tone(engine: State<'_, Engine>) -> Result<(), String> {
     engine.rearm_life_tone().map_err(|error| error.to_string())
@@ -148,13 +148,13 @@ fn life_tone_status(engine: State<'_, Engine>) -> LifeToneStatus {
     engine.life_tone_status()
 }
 
-/// Lê de novo os arquivos de uma música que falhou ou mudou.
+/// Reads the files of a song again after it failed or changed.
 #[tauri::command]
 fn reload_song(sequence: State<'_, Sequence>, id: EntryId) -> Result<(), String> {
     sequence.reload(id).map_err(|error| error.to_string())
 }
 
-/// Abre a interface de áudio, em silêncio. Recusa se uma música estiver tocando.
+/// Opens the audio interface, in silence. Refused while a song is playing.
 #[tauri::command]
 async fn open_output(
     audio: State<'_, AudioControl>,
@@ -176,20 +176,20 @@ async fn close_output(audio: State<'_, AudioControl>) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-/// Estado da saída, xruns e carga da callback.
+/// Output state, xruns and callback load.
 #[tauri::command]
 fn output_status(audio: State<'_, AudioControl>) -> OutputStatus {
     audio.output_status()
 }
 
-/// Coloca a música no motor, parada no início.
+/// Puts the song in the engine, stopped at the beginning.
 #[tauri::command]
 fn go_to_song(sequence: State<'_, Sequence>, id: EntryId) -> Result<SongId, String> {
     sequence.go_to(id).map_err(|error| error.to_string())
 }
 
-/// Vai a uma marcação da música atual. Com ela tocando, `at` é o frame em que o salto ocorre;
-/// sem ele, o salto espera o fim do compasso.
+/// Goes to a marker of the current song. While it is playing, `at` is the frame where the jump
+/// happens; without it, the jump waits for the end of the bar.
 #[tauri::command]
 fn go_to_marker(
     sequence: State<'_, Sequence>,
@@ -202,7 +202,7 @@ fn go_to_marker(
         .map_err(|error| error.to_string())
 }
 
-/// Altera volume, mute, solo e saída de uma pista. Pode ser chamado a cada movimento do fader.
+/// Changes volume, mute, solo and output of a track. May be called on every fader movement.
 #[tauri::command]
 fn set_track(
     sequence: State<'_, Sequence>,
@@ -240,7 +240,7 @@ fn seek(engine: State<'_, Engine>, song: SongId, frame: u64) -> Result<(), Strin
     engine.seek(song, frame).map_err(|error| error.to_string())
 }
 
-/// Ao chegar a `at`, segue de `to`, sem perder o tempo.
+/// On reaching `at`, continues from `to` without losing the beat.
 #[tauri::command]
 fn schedule_jump(engine: State<'_, Engine>, song: SongId, at: u64, to: u64) -> Result<(), String> {
     engine
@@ -253,7 +253,7 @@ fn cancel_jump(engine: State<'_, Engine>) -> Result<(), String> {
     engine.cancel_jump().map_err(|error| error.to_string())
 }
 
-/// Ao fim do compasso atual, avança ou volta (negativo) esta quantidade de compassos.
+/// At the end of the current bar, moves forward or back (negative) by this many bars.
 #[tauri::command]
 fn jump_bars(engine: State<'_, Engine>, song: SongId, bars: i32) -> Result<(), String> {
     engine
@@ -261,7 +261,7 @@ fn jump_bars(engine: State<'_, Engine>, song: SongId, bars: i32) -> Result<(), S
         .map_err(|error| error.to_string())
 }
 
-/// Repete os últimos compassos, com o atual, até `release_repeat`.
+/// Repeats the last bars, including the current one, until `release_repeat`.
 #[tauri::command]
 fn hold_bars(engine: State<'_, Engine>, song: SongId, bars: u32) -> Result<(), String> {
     engine
@@ -269,7 +269,7 @@ fn hold_bars(engine: State<'_, Engine>, song: SongId, bars: u32) -> Result<(), S
         .map_err(|error| error.to_string())
 }
 
-/// Repete um trecho da música atual até `release_repeat`.
+/// Repeats a section of the current song until `release_repeat`.
 #[tauri::command]
 fn hold_section(
     engine: State<'_, Engine>,
@@ -292,17 +292,17 @@ fn transport_status(engine: State<'_, Engine>) -> TransportStatus {
     engine.status()
 }
 
-/// Atende à consulta de um driver ASIO, se este processo foi iniciado para isso.
+/// Answers an ASIO driver query, if this process was started for that.
 #[cfg(windows)]
 pub use audio::asio_probe::run_if_requested as run_asio_probe_if_requested;
 
 pub fn run() {
     tracing_subscriber::fmt::init();
     let engine = Engine::default();
-    let audio = AudioControl::spawn(engine.clone()).expect("falha ao iniciar o controle de áudio");
-    let sequence = Sequence::spawn(engine.clone()).expect("falha ao iniciar o pré-carregamento");
-    watchdog::spawn(engine.clone()).expect("falha ao iniciar o watchdog de áudio");
-    tracing::info!(info = ?audio.info(), "iniciando StageLock");
+    let audio = AudioControl::spawn(engine.clone()).expect("failed to start audio control");
+    let sequence = Sequence::spawn(engine.clone()).expect("failed to start preloading");
+    watchdog::spawn(engine.clone()).expect("failed to start the audio watchdog");
+    tracing::info!(info = ?audio.info(), "starting StageLock");
 
     tauri::Builder::default()
         .manage(audio.clone())
@@ -345,7 +345,7 @@ pub fn run() {
             transport_status
         ])
         .build(tauri::generate_context!())
-        .expect("falha ao iniciar a aplicação Tauri")
+        .expect("failed to start the Tauri application")
         .run(move |_, event| {
             if matches!(event, RunEvent::Exit) {
                 audio.shutdown();

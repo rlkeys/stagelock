@@ -1,89 +1,90 @@
 # CLAUDE.md — StageLock: Show Control & Playback Engine (Windows / macOS)
 
-## 1. Visão Geral do Projeto
-Aplicativo desktop leve, gratuito, de código aberto (**GPLv3**) e de ultra-baixa latência para execução de shows ao vivo.
-Funcionalidades centrais:
-- Reprodução multicanal sincronizada de stems de áudio (VS, Guias, Click) em WAV, AIFF, FLAC e MP3, sem suporte a plugins VST ou edição destrutiva.
-- Gerador de Click (metrônomo) sintetizado em tempo real com mapa de andamento (BPM e fórmulas de compasso) por música.
-- Reprodução de vídeo em janela secundária (telão) rigorosamente travada (*slaved*) ao relógio de samples do áudio.
-- Redundância de palco (Master/Slave entre dois computadores via OSC/MIDI) e emissão contínua de Tom de Vida (1 kHz) para interfaces de chaveamento automático (ex: PlayAUDIO12, Radial SW8 ou setups com duas interfaces).
+## 1. Project Overview
+Lightweight, free, open-source (**GPLv3**), ultra-low-latency desktop app for running live shows.
+Core features:
+- Synchronized multichannel playback of audio stems (backing tracks, guides, click) in WAV, AIFF, FLAC and MP3, with no VST plugins or destructive editing.
+- Click (metronome) synthesized in real time from a tempo map (BPM and time signatures) per song.
+- Video playback in a secondary window (stage screen) strictly slaved to the audio sample clock.
+- Stage redundancy (Master/Slave between two computers over OSC/MIDI) and a continuous life tone (1 kHz) for automatic switchers (e.g. PlayAUDIO12, Radial SW8 or setups with two interfaces).
 
-**Licença:** GPLv3 permite usar o SDK do ASIO sem contrato com a Steinberg e adotar builds GPL de libmpv/FFmpeg. Toda dependência nova deve ser compatível com GPLv3.
+**License:** GPLv3 allows using the ASIO SDK without a contract with Steinberg and adopting GPL builds of libmpv/FFmpeg. Every new dependency must be GPLv3-compatible.
 
-## 2. Stack Tecnológica (Obrigatória)
-Versões mínimas verificadas em 2026-12-27. `Cargo.lock` e `pnpm-lock.yaml` são sempre versionados.
+**Language:** code, comments, documentation, log messages and commits are written in English. Only the README also has a Portuguese version (`README.pt-BR.md`); keep both in step.
 
-- **Backend / Core Engine:** Rust 1.101.0 (fixado em `rust-toolchain.toml`), Edition 2024.
-- **Shell do app:** Tauri 2.13 (não usar a 3.0 enquanto for alpha).
-- **Áudio Real-Time:** `cpal` 0.18.2: ASIO e WASAPI no Windows (features `asio` + `realtime`), CoreAudio no macOS.
-- **Decodificação:** `symphonia` 0.6 (WAV/AIFF/FLAC/MP3), sempre prévia e em memória. `hound` apenas em testes, para gerar WAVs.
-- **Resampling:** `rubato` 5, sempre offline (no carregamento).
-- **RAM disponível:** `sysinfo` 0.40 (só a feature `system`), para o orçamento de memória do carregamento.
-- **Comunicação Lock-Free:** `rtrb` 0.4 (SPSC) e `std::sync::atomic`.
-- **Erros e logs:** `thiserror` 2 e `tracing` (nunca na callback de áudio).
-- **Vídeo (Fase 2):** `libmpv` em janela nativa própria, fora do WebView, com decodificação por hardware (D3D11VA / VideoToolbox). A crate de bindings será escolhida em um spike no início da fase.
-- **APIs do Windows:** `windows-sys` 0.61, para reduzir a prioridade do carregamento e manter a tela acesa.
-- **Testes de tempo real:** `assert_no_alloc` 1.1 (só testes, sem a feature padrão, que o desliga em release). O alocador fica em `src/test_alloc.rs`.
-- **Rede / Sincronia (Fase 3):** `rosc` 0.11 (OSC sobre UDP) e `midir` 0.11 (MIDI I/O).
-- **Frontend / UI:** React 19, TypeScript 7, Vite 8, Tailwind CSS 4 (`@tailwindcss/vite`), Vitest 5, pnpm 12. Interface de alto contraste para palco.
-- **Lint / formatação JS:** Biome 2 (`typescript-eslint` ainda não suporta TypeScript 7).
+## 2. Tech Stack (Mandatory)
+Minimum versions checked on 2026-12-27. `Cargo.lock` and `pnpm-lock.yaml` are always committed.
 
-Só adicione dependências quando a tarefa atual precisar delas.
+- **Backend / Core Engine:** Rust 1.101.0 (pinned in `rust-toolchain.toml`), Edition 2024.
+- **App shell:** Tauri 2.13 (do not use 3.0 while it is alpha).
+- **Real-time audio:** `cpal` 0.18.2: ASIO and WASAPI on Windows (features `asio` + `realtime`), CoreAudio on macOS.
+- **Decoding:** `symphonia` 0.6 (WAV/AIFF/FLAC/MP3), always ahead of time and in memory. `hound` only in tests, to generate WAVs.
+- **Resampling:** `rubato` 5, always offline (while loading).
+- **Available RAM:** `sysinfo` 0.40 (only the `system` feature), for the loading memory budget.
+- **Lock-free communication:** `rtrb` 0.4 (SPSC) and `std::sync::atomic`.
+- **Errors and logs:** `thiserror` 2 and `tracing` (never in the audio callback).
+- **Video (Phase 2):** `libmpv` in its own native window, outside the WebView, with hardware decoding (D3D11VA / VideoToolbox). The bindings crate will be chosen in a spike at the start of the phase.
+- **Windows APIs:** `windows-sys` 0.61, to lower the loading priority and keep the screen on.
+- **Real-time tests:** `assert_no_alloc` 1.1 (tests only, without the default feature, which disables it in release). The allocator is in `src/test_alloc.rs`.
+- **Network / Sync (Phase 3):** `rosc` 0.11 (OSC over UDP) and `midir` 0.11 (MIDI I/O).
+- **Frontend / UI:** React 19, TypeScript 7, Vite 8, Tailwind CSS 4 (`@tailwindcss/vite`), Vitest 5, pnpm 12. High-contrast interface for the stage.
+- **JS lint / formatting:** Biome 2 (`typescript-eslint` does not support TypeScript 7 yet).
 
-## 3. Regras Invioláveis de Áudio em Tempo Real (ZERO EXCEÇÕES no nosso código)
-1. **NUNCA** aloque nem **desaloque** memória dentro da callback de áudio: `Vec::push`, `Box::new`, `String::from`, `println!`, `drop` de buffers ou da última referência de um `Arc`. Buffers substituídos voltam por uma fila `rtrb` e são descartados fora da callback.
-2. **NUNCA** use `Mutex`, `RwLock` ou qualquer primitiva bloqueante dentro da callback. Use apenas filas *lock-free* (`rtrb`) ou atômicos.
-3. **NUNCA** acesse disco, rede, logs ou outras syscalls dentro da callback. Todo áudio deve estar decodificado para `f32` PCM na taxa do dispositivo antes do `Play`. Pré-carregue a **música ativa, a próxima e quantas mais couberem** (`audio/sequence.rs`), conferindo antes o orçamento de RAM (12 stems estéreo de 5 min a 48 kHz ocupam cerca de 1,4 GB).
-4. **NUNCA** cause panic na callback: sem `unwrap`, `expect` ou indexação que possa sair dos limites.
-5. **Master Clock Único:** o contador atômico de frames entregues ao dispositivo é a única fonte da verdade para Click, UI e Vídeo. Distinga:
-   - **Relógio do dispositivo:** monotônico, nunca volta.
-   - **Posição do transporte:** derivada do relógio, muda com seek/stop.
-   - UI e Vídeo compensam a latência de saída. `StreamInstant` do `cpal` serve no máximo para estimar latência, nunca como relógio.
-6. **Uma única thread `audio-control`**, viva até o fim do app, faz todo acesso ao `cpal` (enumerar, abrir, fechar). Comandos Tauri conversam com ela por canal; nunca chame `cpal` diretamente de um comando. **Listar drivers ASIO** é a exceção: cada um é consultado via `asio-sys` em um processo auxiliar (`--asio-probe`), comandado por essa thread, para que um driver com defeito não trave nem derrube o app.
-7. **Um dispositivo de saída por engine.** Duas interfaces têm relógios distintos e derivam entre si. Não crie, pause ou destrua streams durante a reprodução: play/pause/stop são estados internos do motor.
-8. **Tom de Vida** independe de volume, mute, solo e transporte, e **silencia** quando o watchdog detecta falha: silêncio é o que aciona o chaveamento para o reserva.
-   - A saída dele é exclusiva: nenhuma pista ou click pode usá-la.
-   - Depois de uma falha, só volta com rearme manual, mesmo que a interface reconecte.
-   - O watchdog (`audio/watchdog.rs`) não vigia a UI nem a `audio-control`: travá-las não para o áudio e não pode tirar o show deste computador.
-9. `panic = "unwind"` em release: um panic na UI não pode derrubar o áudio.
-10. **Com a saída aberta, a tela não apaga e o PC não suspende** (`audio/awake.rs`): religar a tela atrasou a callback em mais de um buffer, em 3 de 10 vezes medidas.
+Only add dependencies when the current task needs them.
 
-### Limitações conhecidas do `cpal` 0.18.2 (revisar a cada atualização)
-- O backend ASIO usa `Mutex` internamente. É a única exceção tolerada à regra 2. Avaliado na tarefa 1.4c: com o stream aberto e a correção da #1432, só a abertura e o fechamento disputam esses locks, e a regra 7 impede ambos durante a reprodução. Não vale copiar também o `asio-sys`; reavaliar quando sair uma versão do `cpal` com o novo host ASIO (feature `asio-new`, [PR #1331](https://github.com/RustAudio/cpal/pull/1331), já incorporado ao `master`).
-- Procurar um dispositivo ASIO pelo ID carrega todos os drivers anteriores da lista. Mitigação: cópia do `cpal` em `src-tauri/vendor/cpal` com um pequeno patch, descrito em `src-tauri/vendor/README.md`. Ao atualizar o `cpal`, reaplique ou remova o patch.
-- `Stream::pause` no ASIO deixa de preencher os buffers do driver. Chame `play` uma única vez, ao abrir; pausa é estado do motor.
-- WASAPI funciona só em modo compartilhado, limitado aos canais do mixer do Windows (em geral 2). Multicanal no Windows exige ASIO.
-- [#1393](https://github.com/RustAudio/cpal/issues/1393): timestamps ASIO podem disparar e estourar após ~10 min. Mitigação: regra 5 e `overflow-checks = false` para o `cpal` em dev.
-- [#1302](https://github.com/RustAudio/cpal/issues/1302): enumerar WASAPI em threads de vida curta pode derrubar o processo. Mitigação: regra 6.
-- [#1432](https://github.com/RustAudio/cpal/issues/1432): mudar o buffer no painel ASIO com o stream aberto podia derrubar o processo. Corrigido na cópia do `cpal` e enviado ao projeto oficial ([PR #1489](https://github.com/RustAudio/cpal/pull/1489)): a saída é reaberta e a música fica pausada onde parou.
-- Uma interface desconectada pode parar de chamar a callback sem relatar erro. Mitigação: a `audio-control` considera a saída perdida se o relógio ficar parado por 1 s.
+## 3. Inviolable Real-Time Audio Rules (ZERO EXCEPTIONS in our code)
+1. **NEVER** allocate or **deallocate** memory inside the audio callback: `Vec::push`, `Box::new`, `String::from`, `println!`, dropping buffers or the last reference of an `Arc`. Replaced buffers go back through an `rtrb` queue and are dropped outside the callback.
+2. **NEVER** use `Mutex`, `RwLock` or any blocking primitive inside the callback. Use only lock-free queues (`rtrb`) or atomics.
+3. **NEVER** access disk, network, logs or other syscalls inside the callback. All audio must be decoded to `f32` PCM at the device rate before `Play`. Preload the **current song, the next one and as many more as fit** (`audio/sequence.rs`), checking the RAM budget first (12 stereo stems of 5 min at 48 kHz take about 1.4 GB).
+4. **NEVER** panic in the callback: no `unwrap`, `expect` or indexing that may go out of bounds.
+5. **Single Master Clock:** the atomic counter of frames delivered to the device is the only source of truth for click, UI and video. Distinguish:
+   - **Device clock:** monotonic, never goes back.
+   - **Transport position:** derived from the clock, changes with seek/stop.
+   - UI and video compensate for the output latency. `StreamInstant` from `cpal` may at most be used to estimate latency, never as a clock.
+6. **A single `audio-control` thread**, alive until the app exits, does all `cpal` access (enumerate, open, close). Tauri commands talk to it through a channel; never call `cpal` directly from a command. **Listing ASIO drivers** is the exception: each one is queried through `asio-sys` in a helper process (`--asio-probe`), run by that thread, so a faulty driver cannot hang or crash the app.
+7. **One output device per engine.** Two interfaces have different clocks and drift apart. Do not create, pause or destroy streams during playback: play/pause/stop are internal engine states.
+8. **The life tone** is independent of volume, mute, solo and transport, and goes **silent** when the watchdog detects a fault: silence is what triggers the switch to the backup.
+   - Its output is exclusive: no track or click may use it.
+   - After a fault it only comes back with a manual rearm, even if the interface reconnects.
+   - The watchdog (`audio/watchdog.rs`) does not watch the UI or `audio-control`: freezing them does not stop the audio and must not take the show away from this computer.
+9. `panic = "unwind"` in release: a panic in the UI must not bring down the audio.
+10. **While the output is open, the screen does not turn off and the PC does not sleep** (`audio/awake.rs`): turning the screen back on delayed the callback by more than one buffer in 3 out of 10 measured attempts.
 
-### Sequência e linha do tempo
-- **Com a música tocando, saltos, marcações e correções sempre esperam o compasso.** Só Stop e Pause são imediatos.
-- Uma música que não está pronta nunca é pulada, e nada começa sozinho depois de uma parada por falta dela.
-- Pistas são ligadas às saídas pelo **nome do arquivo**, nunca pelo índice: um arquivo ausente mandaria a guia ao público.
-- A callback avança na fila sozinha. O `Engine` só descobre depois (`Control::sync`), então comandos sobre uma música levam o `SongId` dela.
-- O click é uma pista do `Deck` calculada só pela posição da música (`audio/click`), sem estado próprio. O mapa vira uma tabela de batidas fora da callback.
-- BPM é sempre em semínimas por minuto. Uma mudança de andamento pode ficar em qualquer pulso; a de fórmula, só no início do compasso. Nas graduais, o BPM varia igualmente a cada segundo, como no Reaper (`gradual_changes_match_reaper`).
-- Com mapa de andamento, `hold_bars`, `jump_bars` e `go_to_marker` sem `at` agem no fim do compasso atual e caem em um tempo forte.
-- Ordem dos locks: sequência, depois motor. Nunca o contrário.
+### Known limitations of `cpal` 0.18.2 (review on every update)
+- The ASIO backend uses `Mutex` internally. It is the only tolerated exception to rule 2. Assessed in task 1.4c: with the stream open and the fix for #1432, only opening and closing contend for those locks, and rule 7 prevents both during playback. It is not worth vendoring `asio-sys` too; reassess when a `cpal` version ships the new ASIO host (feature `asio-new`, [PR #1331](https://github.com/RustAudio/cpal/pull/1331), already merged into `master`).
+- Looking up an ASIO device by ID loads every driver listed before it. Mitigation: a copy of `cpal` in `src-tauri/vendor/cpal` with a small patch, described in `src-tauri/vendor/README.md`. When updating `cpal`, reapply or remove the patch.
+- `Stream::pause` on ASIO stops filling the driver buffers. Call `play` only once, on opening; pause is an engine state.
+- WASAPI only works in shared mode, limited to the channels of the Windows mixer (usually 2). Multichannel on Windows requires ASIO.
+- [#1393](https://github.com/RustAudio/cpal/issues/1393): ASIO timestamps may run away and overflow after ~10 min. Mitigation: rule 5 and `overflow-checks = false` for `cpal` in dev.
+- [#1302](https://github.com/RustAudio/cpal/issues/1302): enumerating WASAPI in short-lived threads may crash the process. Mitigation: rule 6.
+- [#1432](https://github.com/RustAudio/cpal/issues/1432): changing the buffer in the ASIO panel with the stream open could crash the process. Fixed in the `cpal` copy and submitted upstream ([PR #1489](https://github.com/RustAudio/cpal/pull/1489)): the output is reopened and the song stays paused where it stopped.
+- A disconnected interface may stop calling the callback without reporting an error. Mitigation: `audio-control` considers the output lost if the clock stands still for 1 s.
 
-## 4. Ambiente de Desenvolvimento no Windows
-- Requisitos: Visual Studio com C++ (MSVC) e Windows SDK, WebView2, Node >= 22.13, rustup, LLVM **21.x** e SDK do ASIO.
-- **LLVM precisa ser 21.x:** o MSVC 14.51 exige Clang 20+, e o `asio-sys` usa bindgen 0.72, com falhas relatadas no Clang 22.
-- Variáveis `LIBCLANG_PATH` (pasta da `libclang.dll`) e `CPAL_ASIO_DIR` (pasta do SDK que contém `common/` e `host/`) ficam em `[env]` no `config.toml` do `CARGO_HOME`, nunca no repositório. Sem `CPAL_ASIO_DIR`, o build baixa o SDK para o `%TEMP%`.
-- **SDK do ASIO 2.3.5 com `cpal` 0.18.2:** exige `-I<raiz do SDK>` em `CXXFLAGS_x86_64_pc_windows_msvc` e `BINDGEN_EXTRA_CLANG_ARGS_x86_64_pc_windows_msvc`, também no `[env]`. Remova quando o `cpal` publicar a correção do [PR #1468](https://github.com/RustAudio/cpal/pull/1468).
-- **Não use `[profile.dev.package."*"]`:** ele otimiza também proc-macros e build scripts e torna a compilação muito lenta. Otimize só as crates de áudio, por nome.
-- **Poupe o disco C:** — na máquina principal, ferramentas, caches e downloads ficam em `D:\Dev\Ferramentas`. Não instale nada pesado no C:.
+### Sequence and timeline
+- **While a song is playing, jumps, markers and corrections always wait for the bar.** Only Stop and Pause are immediate.
+- A song that is not ready is never skipped, and nothing starts by itself after a stop caused by it.
+- Tracks are bound to outputs by **file name**, never by index: a missing file would send the guide to the audience.
+- The callback advances through the queue by itself. The `Engine` only finds out later (`Control::sync`), so commands about a song carry its `SongId`.
+- The click is a `Deck` track computed only from the song position (`audio/click`), with no state of its own. The map becomes a table of beats outside the callback.
+- BPM is always quarter notes per minute. A tempo change may be on any beat; a time signature change, only at the start of a bar. In gradual changes, the BPM varies equally every second, as in REAPER (`gradual_changes_match_reaper`).
+- With a tempo map, `hold_bars`, `jump_bars` and `go_to_marker` without `at` act at the end of the current bar and land on a downbeat.
+- Lock order: sequence, then engine. Never the reverse.
 
-## 5. Fluxo de Trabalho Obrigatório para o Agente
-- Sempre leia `TASKS.md` antes de iniciar qualquer alteração.
-- Trabalhe em **apenas UMA tarefa (`[ ]`) por vez**.
-- Não deixe placeholders (`todo!()`, `unimplemented!()`, comentários `// implementar depois`) ou código morto.
-- Antes de marcar a tarefa como `[x]` em `TASKS.md`, execute e corrija todos os erros e avisos de:
-  - Em `src-tauri`: `cargo fmt --check`, `cargo check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
-  - Na raiz: `pnpm check`, `pnpm test`, `pnpm build`.
-- Testes automatizados não podem exigir hardware de áudio. O que depende de hardware entra no roteiro de teste manual.
-- Teste de estabilidade com uma interface real (`soak_on_real_hardware`, em `audio/engine/output.rs`): `STAGELOCK_DEVICE="asio:<driver>" STAGELOCK_MINUTES=30 cargo test --release -- --ignored --nocapture soak`. Rode-o ao mexer na callback ou atualizar o `cpal`. `STAGELOCK_LOAD=0` desliga o carregamento em paralelo.
-- Outros testes manuais: `reopening_real_hardware_does_not_leak` (memória) e `recovery_on_real_hardware`, em `audio/control.rs` (mudar o buffer e desconectar a interface; exige `STAGELOCK_APP`).
-- Ao concluir uma tarefa e passar nos testes, pare e reporte o que foi feito e como testar manualmente.
+## 4. Windows Development Environment
+- Requirements: Visual Studio with C++ (MSVC) and the Windows SDK, WebView2, Node >= 22.13, rustup, LLVM **21.x** and the ASIO SDK.
+- **LLVM must be 21.x:** MSVC 14.51 requires Clang 20+, and `asio-sys` uses bindgen 0.72, with failures reported on Clang 22.
+- The variables `LIBCLANG_PATH` (folder of `libclang.dll`) and `CPAL_ASIO_DIR` (SDK folder containing `common/` and `host/`) go in `[env]` in the `config.toml` of `CARGO_HOME`, never in the repository. Without `CPAL_ASIO_DIR`, the build downloads the SDK to `%TEMP%`.
+- **ASIO SDK 2.3.5 with `cpal` 0.18.2:** requires `-I<SDK root>` in `CXXFLAGS_x86_64_pc_windows_msvc` and `BINDGEN_EXTRA_CLANG_ARGS_x86_64_pc_windows_msvc`, also in `[env]`. Remove when `cpal` releases the fix from [PR #1468](https://github.com/RustAudio/cpal/pull/1468).
+- **Do not use `[profile.dev.package."*"]`:** it also optimizes proc-macros and build scripts and makes compilation very slow. Optimize only the audio crates, by name.
+
+## 5. Mandatory Workflow for the Agent
+- Always read `TASKS.md` before starting any change.
+- Work on **only ONE task (`[ ]`) at a time**.
+- Leave no placeholders (`todo!()`, `unimplemented!()`, `// implement later` comments) or dead code.
+- Before marking a task as `[x]` in `TASKS.md`, run and fix every error and warning from:
+  - In `src-tauri`: `cargo fmt --check`, `cargo check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
+  - In the root: `pnpm check`, `pnpm test`, `pnpm build`.
+- Automated tests must not require audio hardware. Whatever depends on hardware goes into the manual test script.
+- Stability test with a real interface (`soak_on_real_hardware`, in `audio/engine/output.rs`): `STAGELOCK_DEVICE="asio:<driver>" STAGELOCK_MINUTES=30 cargo test --release -- --ignored --nocapture soak`. Run it when touching the callback or updating `cpal`. `STAGELOCK_LOAD=0` turns off the parallel loading.
+- Other manual tests: `reopening_real_hardware_does_not_leak` (memory) and `recovery_on_real_hardware`, in `audio/control.rs` (change the buffer and disconnect the interface; requires `STAGELOCK_APP`).
+- When a task is finished and the tests pass, stop and report what was done and how to test it manually.

@@ -1,102 +1,102 @@
-# TASKS.md — Roteiro de Construção (Fase 1: Core Audio Engine)
+# TASKS.md — Build Roadmap (Phase 1: Core Audio Engine)
 
-> **Diferencial do produto: Resgate do Cantor.** Corrigir ao vivo, sem quebrar o tempo da banda, quando o cantor perde uma entrada. Aparece em várias tarefas (1.4d, 1.5, 1.6 e Fase 4) e merece ideias novas e testes com músicas e pessoas reais.
-> - **Segurar:** ainda não entrou; repetir os compassos atuais até liberar.
-> - **Voltar:** entrou atrasado; voltar compassos ou ir para uma marcação.
-> - **Avançar:** entrou adiantado ou pulou uma parte; ir para a marcação onde ele está.
-> - **Com a música tocando, saltos e correções sempre esperam o compasso**, com emenda sem clique e o click no tempo. Não há opção de executar na hora. Só Stop e Pause são imediatos.
-> - Ideias a avaliar na hora de trabalhar nele: botão único "Cantor perdeu", que segura os compassos atuais enquanto o operador decide; tocar no verso ou na marcação na tela para levar a banda até lá; voz na guia avisando a banda; detectar pelo microfone que o cantor não entrou, só como aviso.
+> **What sets the product apart: Live Rescue.** Getting the tracks and the stage back together live, without breaking the band's timing, when a performance takes a different turn from the recording. It appears in several tasks (1.4d, 1.5, 1.6 and Phase 4) and deserves new ideas and tests with real songs and people.
+> - **Hold:** the vocals have not come in yet; repeat the current bars until released.
+> - **Go back:** the stage is behind the tracks; go back some bars or to a marker.
+> - **Skip ahead:** the stage is ahead of the tracks or skipped a part; go to the marker where it is.
+> - **While a song is playing, jumps and corrections always wait for the bar**, joined without pops and with the click on time. There is no option to act immediately. Only Stop and Pause are immediate.
+> - Ideas to assess when working on it: a single "Rescue" button that holds the current bars while the operator decides; tapping the verse or marker on the screen to take the band there; a voice in the guide warning the band; detecting through the microphone that the vocals did not come in, only as a warning.
 
-## Fase 1: Motor de Áudio Multicanal e Relógio Mestre
-- [x] **1.1 Setup Inicial do Projeto Tauri v2 + Rust:**
-  - Instalar a toolchain (Rust, LLVM 21.x, SDK do ASIO) fora do disco C:.
-  - Inicializar estrutura Tauri v2 com backend Rust e frontend React + TypeScript + Tailwind.
-  - Configurar dependências base no `Cargo.toml`: `cpal` (com ASIO), `serde`, `serde_json`, `thiserror`, `tracing` e `hound` (somente testes).
-  - Expor comando `engine_info` e testar que ASIO e WASAPI foram compilados no Windows.
-  - Garantir que as verificações do `CLAUDE.md`, a janela de desenvolvimento e o build release rodem sem erros.
+## Phase 1: Multichannel Audio Engine and Master Clock
+- [x] **1.1 Initial Tauri v2 + Rust Project Setup:**
+  - Install the toolchain (Rust, LLVM 21.x, ASIO SDK).
+  - Initialize the Tauri v2 structure with a Rust backend and a React + TypeScript + Tailwind frontend.
+  - Set up the base dependencies in `Cargo.toml`: `cpal` (with ASIO), `serde`, `serde_json`, `thiserror`, `tracing` and `hound` (tests only).
+  - Expose the `engine_info` command and test that ASIO and WASAPI were compiled in on Windows.
+  - Make sure the checks in `CLAUDE.md`, the development window and the release build run without errors.
 
-- [x] **1.2 Enumeração de Dispositivos e Saídas Multicanal:**
-  - Criar a thread permanente `audio-control`, dona de todo acesso ao `cpal`.
-  - Criar módulo `audio::device` para listar interfaces (ASIO/WASAPI no Windows, CoreAudio no macOS) com ID estável, máximo de canais de saída, sample rates e tamanhos de buffer suportados.
-  - Expor comando Tauri `list_audio_devices`. Um driver com defeito não pode impedir a listagem dos demais, e drivers ASIO não são reenumerados com um stream aberto.
+- [x] **1.2 Device Enumeration and Multichannel Outputs:**
+  - Create the permanent `audio-control` thread, owner of all `cpal` access.
+  - Create the `audio::device` module to list interfaces (ASIO/WASAPI on Windows, CoreAudio on macOS) with a stable ID, maximum output channels, sample rates and supported buffer sizes.
+  - Expose the Tauri command `list_audio_devices`. A faulty driver must not prevent the others from being listed, and ASIO drivers are not enumerated again while a stream is open.
 
-- [x] **1.3 Carregamento e Pré-decodificação de Stems (WAV/AIFF/FLAC/MP3 -> PCM f32):**
-  - Adicionar `symphonia` (`wav`, `aiff`, `pcm`, `flac`, `mp3`) e `rubato`, com `opt-level = 3` por crate em dev (compilação no Windows já validada).
-  - Criar módulo `audio::loader` que lê os arquivos de uma pasta/música, converte para `f32` planar na taxa de amostragem alvo (resampling com `rubato`) e armazena em buffers imutáveis prontos para leitura zero-alocação.
-  - Calcular a memória necessária antes de carregar e recusar com erro claro se exceder o orçamento. Informar progresso e permitir cancelamento.
-  - Escrever testes unitários: WAV 16/24/32-bit e float, mono e estéreo, AIFF, FLAC, MP3, arquivos corrompidos, duração após resampling e alinhamento entre stems.
+- [x] **1.3 Stem Loading and Pre-decoding (WAV/AIFF/FLAC/MP3 -> PCM f32):**
+  - Add `symphonia` (`wav`, `aiff`, `pcm`, `flac`, `mp3`) and `rubato`, with `opt-level = 3` per crate in dev (compilation on Windows already validated).
+  - Create the `audio::loader` module, which reads the files of a song folder, converts them to planar `f32` at the target sample rate (resampling with `rubato`) and stores them in immutable buffers ready for zero-allocation reads.
+  - Compute the memory needed before loading and refuse with a clear error if it exceeds the budget. Report progress and allow cancelling.
+  - Write unit tests: 16/24/32-bit and float WAV, mono and stereo, AIFF, FLAC, MP3, corrupted files, length after resampling and alignment between stems.
 
-- [x] **1.4a Engine de Playback: Callback, Relógio e Transporte:**
-  - Adicionar `rtrb` (compilação no Windows já validada).
-  - Criar módulo `audio::engine` usando `cpal` e `rtrb`, com o processamento separado do dispositivo para ser testável sem hardware.
-  - Abrir o driver ASIO escolhido pelo nome, sem carregar os anteriores da lista (o `cpal` 0.18.2 os carrega ao procurar um dispositivo; prever um pequeno patch), e informar à `audio-control` quando houver stream ASIO aberto.
-  - Manter `AtomicU64` de frames entregues (Master Clock, monotônico) e a posição do transporte, separados.
-  - Implementar Play / Pause / Stop / Seek com fades curtos, sem cliques, e converter para o formato nativo do dispositivo.
+- [x] **1.4a Playback Engine: Callback, Clock and Transport:**
+  - Add `rtrb` (compilation on Windows already validated).
+  - Create the `audio::engine` module using `cpal` and `rtrb`, with the processing separate from the device so it can be tested without hardware.
+  - Open the chosen ASIO driver by name, without loading the ones listed before it (`cpal` 0.18.2 loads them when looking up a device; expect a small patch), and tell `audio-control` when an ASIO stream is open.
+  - Keep the `AtomicU64` of delivered frames (Master Clock, monotonic) and the transport position separate.
+  - Implement Play / Pause / Stop / Seek with short fades, without pops, and convert to the device's native format.
 
-- [x] **1.4b Mixer e Roteamento de Saídas:**
-  - Por pista: volume (`f32` linear/dB suavizado), mute/solo e roteamento explícito para qualquer par estéreo ou saída mono física (ex: VS L/R nas saídas 1-2, Guia na saída 3, Click na saída 4).
-  - Proteger a saída contra clipping e valores inválidos (NaN/infinito). Testar a mixagem para N canais sem hardware.
+- [x] **1.4b Mixer and Output Routing:**
+  - Per track: volume (linear `f32`/dB, smoothed), mute/solo and explicit routing to any physical stereo pair or mono output (e.g. backing tracks L/R on outputs 1-2, guide on output 3, click on output 4).
+  - Protect the output against clipping and invalid values (NaN/infinity). Test mixing to N channels without hardware.
 
-- [x] **1.4c Robustez do Motor:**
-  - Tratar perda de dispositivo e `StreamInvalidated` com recuperação controlada. Contar xruns.
-  - Validar o processamento com `assert_no_alloc` nos testes (o RTSan não suporta Windows).
-  - Reproduzir a falha [#1432](https://github.com/RustAudio/cpal/issues/1432) (mudar o buffer no painel ASIO com o stream aberto) e corrigi-la na cópia do `cpal`. (Corrigida e validada na DUO-CAPTURE EX. A falha original não foi reproduzida com a versão antiga, para não corromper memória de propósito.)
-  - Avaliar a remoção do `Mutex` da callback ASIO no `cpal` e no `asio-sys`. Oferecer as correções ao projeto oficial. (Avaliado: manter o `Mutex`, ver `CLAUDE.md`. Correção da #1432 enviada em 2026-12-29: [PR #1489](https://github.com/RustAudio/cpal/pull/1489).)
-  - **Performance:** medir o tempo de cada callback em relação ao prazo do buffer (pior caso e média), sem alocar nem bloquear. Meta: pior caso abaixo de 50% do prazo com 12 stems estéreo e o menor buffer estável da interface.
-  - **Travamentos:** um driver que não responde ao abrir ou fechar não pode congelar a UI nem deixar comandos esperando para sempre; responder com erro após um prazo.
-  - **Carga durante o show:** carregar a próxima música, com muitos stems e resampling, enquanto a atual toca, sem xruns nem falta de memória.
-  - **Memória:** teste que troca de música e reabre a saída centenas de vezes e confirma que a memória volta ao patamar inicial.
+- [x] **1.4c Engine Robustness:**
+  - Handle device loss and `StreamInvalidated` with controlled recovery. Count xruns.
+  - Validate the processing with `assert_no_alloc` in the tests (RTSan does not support Windows).
+  - Reproduce [#1432](https://github.com/RustAudio/cpal/issues/1432) (changing the buffer in the ASIO panel with the stream open) and fix it in the `cpal` copy. (Fixed and validated on the DUO-CAPTURE EX. The original failure was not reproduced with the old version, to avoid corrupting memory on purpose.)
+  - Assess removing the `Mutex` from the ASIO callback in `cpal` and `asio-sys`. Offer the fixes upstream. (Assessed: keep the `Mutex`, see `CLAUDE.md`. Fix for #1432 submitted on 2026-12-29: [PR #1489](https://github.com/RustAudio/cpal/pull/1489).)
+  - **Performance:** measure the time of each callback against the buffer deadline (worst case and average), without allocating or blocking. Goal: worst case below 50% of the deadline with 12 stereo stems and the interface's smallest stable buffer.
+  - **Hangs:** a driver that does not respond when opening or closing must not freeze the UI or leave commands waiting forever; reply with an error after a time limit.
+  - **Load during the show:** load the next song, with many stems and resampling, while the current one plays, without xruns or running out of memory.
+  - **Memory:** a test that changes songs and reopens the output hundreds of times and confirms that memory returns to its initial level.
 
-- [x] **1.4d Sequência Contínua e Ações na Linha do Tempo:**
-  - Fila de próximas músicas dentro do motor. Cada música define o que ocorre no fim: **parar e esperar** (padrão), **seguir direto** (emenda no frame exato) ou **seguir após um tempo**.
-  - Pré-carregar quantas músicas couberem no orçamento de RAM, não só a próxima: uma vinheta curta não dá tempo de carregar a seguinte. Se a próxima não estiver pronta, parar em silêncio e avisar, sem engasgar.
-  - Ações presas a uma posição da música, executadas pela callback no frame exato, sem comando manual nem MIDI: **parar** e **repetir um trecho** (número fixo de vezes ou até o operador liberar, saindo no fim do trecho). A emenda da repetição não pode gerar clique.
-  - Reordenar, inserir ou remover músicas da fila sem afetar a que está tocando.
-  - Marcações com nome em cada música (ex.: refrão, final), guardadas com as ações. Pular para uma delas sem clique: de imediato com a música parada, em um ponto agendado com ela tocando.
-  - Base do Resgate do Cantor: **salto agendado** (ao chegar em um frame, ir para outro) e **repetição criada durante a música**, ambos com a emenda sem clique.
-  - Testar sem hardware: emendas e repetições no frame exato com qualquer tamanho de bloco.
+- [x] **1.4d Continuous Sequence and Timeline Actions:**
+  - Queue of upcoming songs inside the engine. Each song defines what happens at the end: **stop and wait** (default), **continue directly** (joined at the exact frame) or **continue after a while**.
+  - Preload as many songs as fit in the RAM budget, not just the next one: a short interlude leaves no time to load the song after it. If the next one is not ready, stop in silence and warn, without glitches.
+  - Actions tied to a position in the song, executed by the callback at the exact frame, without a manual command or MIDI: **stop** and **repeat a section** (a fixed number of times or until the operator releases it, leaving at the end of the section). The repeat must join without pops.
+  - Reorder, insert or remove songs in the queue without affecting the one playing.
+  - Named markers in each song (e.g. chorus, ending), stored with the actions. Jump to one of them without pops: immediately with the song stopped, at a scheduled point while it is playing.
+  - Foundation of Live Rescue: **scheduled jump** (on reaching a frame, go to another) and **repeat created during the song**, both joined without pops.
+  - Test without hardware: joins and repeats at the exact frame with any block size.
 
-- [x] **1.5 Gerador de Click Sintetizado e Tom de Vida (1 kHz):**
-  - Criar módulo `audio::click` que sintetiza o metrônomo (tempo forte e fraco via oscilador/envelope matemático) baseado em um mapa com mudanças de BPM/compasso e no Master Clock.
-  - Som de click personalizado, opcional: um arquivo para o tempo forte e outro para o fraco, convertidos para a taxa do dispositivo e carregados na memória antes do Play. Se faltar ou estiver com defeito, avisar e usar o som sintetizado.
-  - Cada música tem o próprio mapa, com a posição do primeiro tempo (a gravação pode ter silêncio ou anacruse antes dele). Os stems nunca são esticados: é o click que se ajusta a eles.
-  - O mapa aceita mudanças imediatas e graduais de andamento (acelerando/ralentando) dentro da mesma música.
-  - Resgate do Cantor: a partir do mapa, encontrar o fim do compasso atual e o destino equivalente do salto, para que o tempo forte caia no lugar certo.
-  - Calcular cada batida a partir da posição absoluta, sem acumular erro de arredondamento.
-  - O click segue a posição da música: continua no tempo após seek, repetição de trecho e emenda entre músicas.
-  - Adicionar canal dedicado opcional para **Tom de Vida (senoide contínua de 1 kHz)**, roteável para qualquer saída física, independente do transporte e do mixer, silenciado por watchdog em caso de falha.
-  - Escrever testes unitários da precisão dos tempos (inclusive após horas), do tom de 1 kHz e do watchdog.
+- [x] **1.5 Synthesized Click Generator and Life Tone (1 kHz):**
+  - Create the `audio::click` module, which synthesizes the metronome (strong and weak beats from a mathematical oscillator/envelope) based on a map with BPM/time signature changes and on the Master Clock.
+  - Optional custom click sound: one file for the strong beat and another for the weak one, converted to the device rate and loaded in memory before Play. If missing or faulty, warn and use the synthesized sound.
+  - Each song has its own map, with the position of the first beat (the recording may have silence or a pickup before it). Stems are never stretched: the click adapts to them.
+  - The map accepts immediate and gradual tempo changes (accelerando/ritardando) within the same song.
+  - Live Rescue: from the map, find the end of the current bar and the equivalent destination of the jump, so that the downbeat falls in the right place.
+  - Compute each beat from the absolute position, without accumulating rounding errors.
+  - The click follows the song position: it stays on time after a seek, a repeated section and a join between songs.
+  - Add an optional dedicated channel for the **life tone (continuous 1 kHz sine)**, routable to any physical output, independent of the transport and the mixer, silenced by a watchdog on a fault.
+  - Write unit tests for beat accuracy (including after hours), the 1 kHz tone and the watchdog.
 
-- [ ] **1.6 Interface Mínima de Teste da Fase 1 (Bancada de Áudio):**
-  - Criar uma tela funcional para selecionar a interface de áudio, carregar 3 ou 4 arquivos de teste, rotear cada um para saídas físicas diferentes, ajustar volumes, ativar o Click (BPM) e o Tom de Vida, e testar Play / Pause / Stop / Seek sem engasgos.
-  - Resgate do Cantor: botões simples de Segurar, Voltar e Avançar, para experimentar com uma música real e medir o tempo entre o aperto e a correção.
-  - Exibir medidores de nível, contador de xruns, latência e posição.
-  - Avisar o operador para não abrir o painel do driver durante o show: cada confirmação corta o som por cerca de 1 s e deixa a música pausada (no painel da Roland, Aplicar e OK contam como duas).
-  - Nenhuma operação (carregar, listar, abrir interface) pode congelar a tela. Travar ou recarregar a UI de propósito não pode interromper o áudio.
+- [ ] **1.6 Minimal Test UI for Phase 1 (Audio Bench):**
+  - Create a working screen to select the audio interface, load 3 or 4 test files, route each one to different physical outputs, adjust volumes, enable the click (BPM) and the life tone, and test Play / Pause / Stop / Seek without glitches.
+  - Live Rescue: simple Hold, Go back and Skip ahead buttons, to try with a real song and measure the time between the press and the correction.
+  - Show level meters, xrun counter, latency and position.
+  - Warn the operator not to open the driver panel during the show: each confirmation cuts the sound for about 1 s and leaves the song paused (in Roland's panel, Apply and OK count as two).
+  - No operation (loading, listing, opening an interface) may freeze the screen. Hanging or reloading the UI on purpose must not interrupt the audio.
 
-- [ ] **1.7 Aceitação da Fase 1 (Critério de Estabilidade):**
-  - Rodar 2 horas contínuas em release, sem xruns, com seeks e trocas de música.
-  - Repetir um trecho com CPU e disco sob carga. O uso de memória, do app e do WebView, não pode crescer ao longo do teste.
-  - Desconectar a interface durante a reprodução: o app não pode fechar e o Tom de Vida deve cessar.
-  - Registrar interface, driver, buffer e resultado. A Fase 2 só começa após a aprovação.
+- [ ] **1.7 Phase 1 Acceptance (Stability Criterion):**
+  - Run for 2 hours straight in release, without xruns, with seeks and song changes.
+  - Repeat part of it with CPU and disk under load. Memory use, of the app and the WebView, must not grow over the test.
+  - Disconnect the interface during playback: the app must not close and the life tone must stop.
+  - Record the interface, driver, buffer and result. Phase 2 only starts after approval.
 
-> **Tom de Vida:** ainda não validado com um chaveador real, por falta de equipamento. Antes de confiar nele em um show, calibrar o nível (sugestão: -12 dBFS) e, com ele ligado, encerrar o processo à força: alguns drivers podem repetir o último buffer em vez de silenciar.
+> **Life tone:** not yet validated with a real switcher, for lack of equipment. Before relying on it in a show, calibrate the level (suggestion: -12 dBFS) and, with it on, force-kill the process: some drivers may repeat the last buffer instead of going silent.
 
-> **macOS:** manter a tela acesa com a saída aberta só funciona no Windows (`audio/awake.rs`). Implementar e testar quando houver um Mac disponível.
+> **macOS:** keeping the screen on while the output is open only works on Windows (`audio/awake.rs`). Implement and test it when a Mac is available.
 
-> **Saídas 3-4:** a DUO-CAPTURE EX tem 2 saídas. O ASIO4ALL abriu com 16 e rodou 1 minuto sem erros (2026-12-28). Falta confirmar de ouvido, até a 1.7, que cada saída toca no conector certo.
+> **Outputs 3-4:** the DUO-CAPTURE EX has 2 outputs. ASIO4ALL opened with 16 and ran for 1 minute without errors (2026-12-28). Still to be confirmed by ear, before 1.7: that each output plays on the right connector.
 
 ---
-## Próximas fases (detalhadas após a aprovação da 1.7)
-- **Fase 2 — Sincronia de Vídeo:** começa com um spike de `libmpv` em janela nativa no segundo monitor, medindo o desvio em relação ao Master Clock.
-- **Fase 3 — Redundância Master/Slave (OSC + MIDI).**
-- **Fase 4 — Setlist & UI de Palco:** inclui o pré-carregamento da próxima música.
-  - O show é uma setlist, não uma linha do tempo única: trocar a ordem ou inserir músicas é arrastar um item.
-  - Salvar e abrir a sequência em arquivo: ordem, pastas, saídas e volumes das pistas, ações, marcações e o que ocorre no fim de cada música. Fechar o app não pode perder o show.
-  - Cada música tem sua linha do tempo, com marcadores de ações (parar, repetir trecho) e envelope de andamento editável, ajustados à grade de compassos.
-  - Botões e atalhos para pular direto a uma marcação (refrão, final). Com a música tocando, sempre no fim do compasso atual (depende do mapa da 1.5).
-  - Resgate do Cantor: botões definitivos, atalhos e pedal. Avaliar as ideias do topo deste arquivo e como desfazer uma correção errada.
-  - Ideia sem compromisso: ação de salto automático para uma marcação.
-  - O tamanho do show não pode ser limitado pela RAM: só ficam na memória a música ativa e as próximas que couberem.
-  - Conferência do show inteiro ao abrir a setlist: arquivos ausentes, corrompidos ou não suportados, e músicas que não cabem na memória, avisados antes do palco.
-  - Mudança de ordem ao vivo: medir o tempo de carregar uma música fora da sequência e, se for alto, guardar em disco uma versão já convertida.
+## Next phases (detailed after 1.7 is approved)
+- **Phase 2 — Video Sync:** starts with a `libmpv` spike in a native window on the second monitor, measuring the drift from the Master Clock.
+- **Phase 3 — Master/Slave Redundancy (OSC + MIDI).**
+- **Phase 4 — Setlist & Stage UI:** includes preloading the next song.
+  - The show is a setlist, not a single timeline: reordering or inserting songs is dragging an item.
+  - Save and open the sequence as a file: order, folders, track outputs and volumes, actions, markers and what happens at the end of each song. Closing the app must not lose the show.
+  - Each song has its own timeline, with action markers (stop, repeat section) and an editable tempo envelope, snapped to the bar grid.
+  - Buttons and shortcuts to jump straight to a marker (chorus, ending). While the song is playing, always at the end of the current bar (depends on the map from 1.5).
+  - Live Rescue: final buttons, shortcuts and pedal. Assess the ideas at the top of this file and how to undo a wrong correction.
+  - Uncommitted idea: an action that jumps to a marker automatically.
+  - The size of the show must not be limited by RAM: only the current song and the upcoming ones that fit stay in memory.
+  - Check of the whole show when opening the setlist: missing, corrupted or unsupported files, and songs that do not fit in memory, reported before going on stage.
+  - Live order changes: measure the time to load a song out of sequence and, if it is long, keep an already converted version on disk.

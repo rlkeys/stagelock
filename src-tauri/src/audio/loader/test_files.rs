@@ -1,11 +1,11 @@
-//! Arquivos usados pelos testes do carregador.
+//! Files used by the loader tests.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use hound::{SampleFormat, WavSpec, WavWriter};
 
-/// Pasta temporária exclusiva, apagada ao final do teste.
+/// Unique temporary folder, deleted at the end of the test.
 pub struct TempDir(PathBuf);
 
 impl TempDir {
@@ -13,7 +13,7 @@ impl TempDir {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!("stagelock-{}-{id}", std::process::id()));
-        std::fs::create_dir(&path).expect("criar pasta temporária");
+        std::fs::create_dir(&path).expect("create temporary folder");
         Self(path)
     }
 
@@ -28,13 +28,13 @@ impl TempDir {
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        // Sobras na pasta temporária não invalidam o teste.
+        // Leftovers in the temporary folder do not invalidate the test.
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
-/// Arquivos de 0,5 s a 44,1 kHz em estéreo, gerados com FFmpeg 9.1 a partir do mesmo WAV: um pulso
-/// de 0,8 centrado no frame 11 025 do canal esquerdo e sua metade invertida no direito.
+/// 0.5 s stereo files at 44.1 kHz, generated with FFmpeg 9.1 from the same WAV: a 0.8 pulse
+/// centered on frame 11,025 of the left channel and its inverted half on the right.
 pub fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
@@ -42,7 +42,7 @@ pub fn fixture(name: &str) -> PathBuf {
 }
 
 pub fn write_wav(path: &Path, spec: WavSpec, frames: usize, signal: impl Fn(usize, usize) -> f32) {
-    let mut writer = WavWriter::create(path, spec).expect("criar WAV");
+    let mut writer = WavWriter::create(path, spec).expect("create WAV");
     let scale = 2_f64.powi(i32::from(spec.bits_per_sample) - 1);
     for frame in 0..frames {
         for channel in 0..usize::from(spec.channels) {
@@ -51,23 +51,23 @@ pub fn write_wav(path: &Path, spec: WavSpec, frames: usize, signal: impl Fn(usiz
                 SampleFormat::Float => writer.write_sample(value),
                 SampleFormat::Int => writer.write_sample((f64::from(value) * scale) as i32),
             }
-            .expect("gravar amostra");
+            .expect("write sample");
         }
     }
-    writer.finalize().expect("finalizar WAV");
+    writer.finalize().expect("finalize WAV");
 }
 
 #[derive(Debug, Clone, Copy)]
 pub enum AiffFormat {
-    /// AIFF clássico, com esta quantidade de bits.
+    /// Classic AIFF, with this many bits.
     Pcm(u16),
-    /// AIFF-C `sowt`, comum no macOS.
+    /// AIFF-C `sowt`, common on macOS.
     LittleEndian16,
     /// AIFF-C `fl32`.
     Float32,
 }
 
-/// Grava um AIFF com um marcador depois do áudio, como fazem as DAWs.
+/// Writes an AIFF with a marker after the audio, as DAWs do.
 pub fn write_aiff(
     path: &Path,
     format: AiffFormat,
@@ -85,7 +85,7 @@ pub fn write_aiff(
     let mut common = (channels as u16).to_be_bytes().to_vec();
     common.extend((frames as u32).to_be_bytes());
     common.extend(bits.to_be_bytes());
-    // Taxa em ponto flutuante de 80 bits.
+    // Rate as an 80-bit float.
     let shift = sample_rate.leading_zeros();
     common.extend((16_383 + 31 - shift as u16).to_be_bytes());
     common.extend((u64::from(sample_rate << shift) << 32).to_be_bytes());
@@ -94,7 +94,7 @@ pub fn write_aiff(
         common.extend([0, 0]);
     }
 
-    // Deslocamento e tamanho de bloco, ambos zero.
+    // Offset and block size, both zero.
     let mut sound = vec![0; 8];
     for frame in 0..frames {
         for channel in 0..channels {
@@ -110,7 +110,7 @@ pub fn write_aiff(
             }
         }
     }
-    let marker = b"\0\x01\0\x01\0\0\0\x64\x05Verso";
+    let marker = b"\0\x01\0\x01\0\0\0\x64\x05Verse";
 
     let form = if compression.is_some() {
         b"AIFC"
@@ -129,10 +129,10 @@ pub fn write_aiff(
     let mut file = b"FORM".to_vec();
     file.extend((body.len() as u32).to_be_bytes());
     file.extend(body);
-    std::fs::write(path, file).expect("gravar AIFF");
+    std::fs::write(path, file).expect("write AIFF");
 }
 
-/// Frame de maior amplitude.
+/// Frame with the highest amplitude.
 pub fn pulse_position(samples: &[f32]) -> usize {
     samples
         .iter()

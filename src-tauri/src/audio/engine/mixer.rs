@@ -1,7 +1,7 @@
-//! Mixer: volume, mute, solo e roteamento de cada pista para as saídas físicas.
+//! Mixer: volume, mute, solo and routing of each track to the physical outputs.
 //!
-//! A UI escreve os ajustes em atômicos, que a callback lê uma vez por chamada: arrastar um fader não
-//! ocupa a fila de comandos do transporte. As mudanças são suavizadas para não gerar cliques.
+//! The UI writes the settings to atomics, which the callback reads once per call: dragging a fader
+//! does not fill the transport command queue. Changes are smoothed to avoid clicks.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,24 +13,23 @@ use super::timeline::Timeline;
 use crate::audio::click::ClickTrack;
 use crate::audio::loader::{Song, Stem};
 
-/// Cerca de +6 dB.
+/// About +6 dB.
 pub const MAX_GAIN: f32 = 2.0;
 const RAMP_MS: u32 = 10;
 
-/// Destino de uma pista. As saídas são contadas a partir de 0.
+/// Destination of a track. Outputs are counted from 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OutputRoute {
-    /// Uma saída. Pistas estéreo são somadas e atenuadas em 6 dB.
+    /// One output. Stereo tracks are summed and attenuated by 6 dB.
     Mono(u16),
-    /// Par estéreo que começa nesta saída, sempre par (0, 2, 4...). Pistas mono vão para os dois
-    /// lados.
+    /// Stereo pair starting at this output, always even (0, 2, 4...). Mono tracks go to both sides.
     Pair(u16),
 }
 
 impl OutputRoute {
-    /// Se a saída existe em um dispositivo com `channels` canais. Em um dispositivo mono, o primeiro
-    /// par é somado na única saída.
+    /// Whether the output exists on a device with `channels` channels. On a mono device, the first
+    /// pair is summed into the only output.
     pub fn exists_on(self, channels: usize) -> bool {
         match self {
             Self::Mono(channel) => usize::from(channel) < channels,
@@ -38,7 +37,7 @@ impl OutputRoute {
         }
     }
 
-    /// Se usa esta saída física.
+    /// Whether it uses this physical output.
     pub fn covers(self, channel: u16) -> bool {
         match self {
             Self::Mono(own) => own == channel,
@@ -57,11 +56,11 @@ impl OutputRoute {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackSettings {
-    /// Ganho linear, de 0 a `MAX_GAIN`.
+    /// Linear gain, from 0 to `MAX_GAIN`.
     pub gain: f32,
-    /// Prevalece sobre o solo.
+    /// Takes precedence over solo.
     pub muted: bool,
-    /// Havendo alguma pista em solo, só elas soam.
+    /// If any track is soloed, only soloed tracks sound.
     pub solo: bool,
     pub output: OutputRoute,
 }
@@ -102,8 +101,8 @@ impl TrackSettings {
     }
 }
 
-/// Ajustes das pistas de uma música, compartilhados com a callback. Cada pista ocupa um só atômico,
-/// para que seus ajustes nunca sejam lidos pela metade.
+/// Track settings of a song, shared with the callback. Each track takes a single atomic, so its
+/// settings are never read halfway through a change.
 #[derive(Debug)]
 pub struct MixControls(Box<[AtomicU64]>);
 
@@ -117,7 +116,7 @@ impl MixControls {
         Some(TrackSettings::unpack(track.load(Ordering::Relaxed)))
     }
 
-    /// Ignora pistas inexistentes.
+    /// Ignores tracks that do not exist.
     pub fn set(&self, index: usize, settings: TrackSettings) {
         if let Some(track) = self.0.get(index) {
             track.store(settings.pack(), Ordering::Relaxed);
@@ -131,19 +130,20 @@ impl MixControls {
     }
 }
 
-/// Passagem de um ponto a outro da música. Ao fim dela, o som que antecede o destino já substituiu o
-/// que tocava: o primeiro ataque do destino soa inteiro e o tempo não muda.
+/// Transition from one point of the song to another. By its end, the sound that precedes the
+/// destination has already replaced what was playing: the first attack at the destination plays in
+/// full and the timing does not change.
 #[derive(Debug, Clone, Copy)]
 pub struct Crossfade {
-    /// Frame em que o salto ocorre.
+    /// Frame where the jump happens.
     pub at: u64,
     pub to: u64,
-    /// Duração, contada até o salto.
+    /// Length, counted up to the jump.
     pub frames: u64,
 }
 
 impl Crossfade {
-    /// Depende só da posição, e não do tamanho dos blocos.
+    /// Depends only on the position, not on the block size.
     fn blend(&self, at: impl Fn(u64) -> f32, position: u64) -> f32 {
         let left = self.at.saturating_sub(position);
         let weight = (self.frames + 1).saturating_sub(left) as f32 / self.frames as f32;
@@ -161,19 +161,19 @@ impl Crossfade {
     }
 }
 
-/// De onde vem o som de uma pista.
+/// Where the sound of a track comes from.
 #[derive(Clone, Copy)]
 enum Source<'a> {
     Stem(&'a Stem),
     Click(&'a ClickTrack),
 }
 
-/// Música preparada para a callback, com o estado da mixagem. Criar e descartar fora dela.
+/// Song prepared for the callback, with the mix state. Create and drop it outside the callback.
 pub struct Deck {
     pub id: SongId,
     pub song: Arc<Song>,
     pub timeline: Arc<Timeline>,
-    /// Duração da música.
+    /// Song length.
     pub frames: u64,
     controls: Arc<MixControls>,
     tracks: Vec<TrackMix>,
@@ -210,7 +210,7 @@ impl Deck {
         deck
     }
 
-    /// Lê os ajustes atuais. Chamar uma vez no início de cada callback.
+    /// Reads the current settings. Call once at the start of each callback.
     pub fn read_controls(&mut self) {
         let click = self.click.as_mut();
         let click = click.and_then(|(click, mix)| Some((mix, click.controls.get(0)?)));
@@ -225,7 +225,7 @@ impl Deck {
         }
     }
 
-    /// Aplica os ajustes de imediato. Usar só em silêncio.
+    /// Applies the settings immediately. Use only in silence.
     pub fn skip_ramps(&mut self) {
         let click = self.click.as_mut().map(|(_, mix)| mix);
         for track in self.tracks.iter_mut().chain(click) {
@@ -233,8 +233,8 @@ impl Deck {
         }
     }
 
-    /// Soma as pistas em `run`, intercalado em `channels` canais, a partir do frame `start` da
-    /// música. O trecho não pode ultrapassar o fim do crossfade, se houver.
+    /// Adds the tracks to `run`, interleaved in `channels` channels, from song frame `start` on.
+    /// The run must not go past the end of the crossfade, if there is one.
     pub fn mix(
         &mut self,
         start: usize,
@@ -254,11 +254,11 @@ impl Deck {
 }
 
 struct TrackMix {
-    /// Saída em uso. Só muda com a pista em silêncio.
+    /// Output in use. Only changes while the track is silent.
     output: OutputRoute,
-    /// Ganho aplicado ao último frame.
+    /// Gain applied to the last frame.
     gain: f32,
-    /// Fim da rampa atual, a `remaining` frames de distância.
+    /// End of the current ramp, `remaining` frames away.
     goal: f32,
     step: f32,
     remaining: u32,
@@ -279,7 +279,7 @@ impl TrackMix {
         }
     }
 
-    /// Inicia a rampa rumo aos ajustes desejados. Para trocar de saída, vai antes ao silêncio.
+    /// Starts the ramp towards the wanted settings. To change outputs, it goes to silence first.
     fn aim(&mut self, ramp_frames: u32) {
         if self.gain == 0.0 {
             self.output = self.wanted_output;
@@ -330,7 +330,7 @@ impl TrackMix {
                 self.remaining = self.remaining.saturating_sub(frames as u32);
                 self.gain = self.gain_at(self.remaining);
                 if self.remaining == 0 {
-                    // Se era o silêncio antes de uma troca de saída, começa a rampa de volta.
+                    // If this was the silence before an output change, starts the ramp back up.
                     self.aim(ramp_frames);
                 }
             }
@@ -339,12 +339,13 @@ impl TrackMix {
         }
     }
 
-    /// Calculado a partir do fim da rampa: não acumula erro nem depende do tamanho dos blocos.
+    /// Computed from the end of the ramp: it accumulates no error and does not depend on block
+    /// size.
     fn gain_at(&self, remaining: u32) -> f32 {
         self.goal - self.step * remaining as f32
     }
 
-    /// Soma um trecho que não ultrapassa o fim da rampa.
+    /// Adds a stretch that does not go past the end of the ramp.
     fn add(
         &self,
         source: Source<'_>,
@@ -353,8 +354,8 @@ impl TrackMix {
         channels: usize,
         crossfade: Option<Crossfade>,
     ) {
-        // Uma saída que o dispositivo não tem fica em silêncio: desviar a guia ou o click para
-        // outra poderia mandá-los ao público.
+        // An output the device does not have stays silent: diverting the guide or click to another
+        // one could send them to the audience.
         if !self.output.exists_on(channels) || (self.remaining == 0 && self.gain == 0.0) {
             return;
         }
@@ -386,14 +387,14 @@ impl TrackMix {
             self.write(segment, channels, samples);
             return;
         }
-        // Um stem mais curto que a música já pode ter terminado.
+        // A stem shorter than the song may have ended already.
         let left = left.get(start..).unwrap_or_default();
         let right = right.get(start..).unwrap_or_default();
         let samples = left.iter().copied().zip(right.iter().copied());
         self.write(segment, channels, samples);
     }
 
-    /// Soma as amostras (esquerda, direita) nas saídas da pista, com o ganho dela.
+    /// Adds the (left, right) samples to the track's outputs, with its gain.
     fn write(
         &self,
         segment: &mut [f32],
@@ -445,7 +446,7 @@ mod tests {
         }
     }
 
-    /// Cada pista é uma lista de canais com valor constante.
+    /// Each track is a list of channels with a constant value.
     fn deck(tracks: &[(&[f32], TrackSettings)]) -> Deck {
         let stems = tracks.iter().map(|(values, _)| Stem {
             name: String::new(),
@@ -507,7 +508,7 @@ mod tests {
         });
         assert_eq!(serde_json::to_value(to(Pair(0))).expect("JSON"), json);
         let mono = serde_json::from_str::<OutputRoute>(r#"{"mono":2}"#);
-        assert_eq!(mono.expect("rota"), Mono(2));
+        assert_eq!(mono.expect("route"), Mono(2));
     }
 
     #[test]
@@ -528,7 +529,7 @@ mod tests {
                 }
             }
             for frame in out.chunks(channels) {
-                assert_eq!(frame, expected, "{channels} canais");
+                assert_eq!(frame, expected, "{channels} channels");
             }
         }
     }
@@ -545,7 +546,7 @@ mod tests {
 
     #[test]
     fn mute_wins_over_solo_and_solo_silences_the_others() {
-        // (mute, solo) de cada pista e quais devem soar.
+        // (mute, solo) of each track and which ones should sound.
         for (flags, audible) in [
             ([(false, false), (false, false)], [true, true]),
             ([(true, false), (false, false)], [false, true]),
@@ -585,7 +586,7 @@ mod tests {
             (to(Mono(0)), 1.0),
         ] {
             deck.controls.set(0, settings);
-            // Também muda de ideia no meio da rampa.
+            // Also changes its mind halfway through the ramp.
             out.extend(render(&mut deck, 100, 1));
             deck.controls.set(0, to(Mono(0)));
             out.extend(render(&mut deck, 77, 1));
@@ -604,7 +605,7 @@ mod tests {
         assert_eq!(out.last(), Some(&0.0));
 
         let step = largest_step(&out);
-        assert!(step <= 1.01 / RAMP as f32, "salto de {step}");
+        assert!(step <= 1.01 / RAMP as f32, "step of {step}");
     }
 
     #[test]
