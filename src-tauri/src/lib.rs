@@ -139,8 +139,8 @@ fn set_life_tone(
 
 /// Volta a emitir o Tom de Vida depois de uma falha.
 #[tauri::command]
-fn rearm_life_tone(engine: State<'_, Engine>) {
-    engine.rearm_life_tone();
+fn rearm_life_tone(engine: State<'_, Engine>) -> Result<(), String> {
+    engine.rearm_life_tone().map_err(|error| error.to_string())
 }
 
 #[tauri::command]

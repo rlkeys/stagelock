@@ -118,20 +118,25 @@ mod tests {
         now: Instant,
     }
 
+    fn open(engine: &Engine) -> (OpenOutput, SimulatedDevice) {
+        let request = OutputRequest {
+            device_id: "asio:Teste".into(),
+            sample_rate: RATE,
+            buffer_frames: None,
+        };
+        let mut device = None;
+        let output = engine.open_output(RATE, |renderer| {
+            let (output, simulated) = simulated::open(&request, renderer);
+            device = Some(simulated);
+            Ok(output)
+        });
+        (output.expect("abrir"), device.expect("dispositivo"))
+    }
+
     impl Rig {
         fn new() -> Self {
             let engine = Engine::default();
-            let request = OutputRequest {
-                device_id: "asio:Teste".into(),
-                sample_rate: RATE,
-                buffer_frames: None,
-            };
-            let mut device = None;
-            let output = engine.open_output(RATE, |renderer| {
-                let (output, simulated) = simulated::open(&request, renderer);
-                device = Some(simulated);
-                Ok(output)
-            });
+            let (output, device) = open(&engine);
             let tone = LifeToneSettings {
                 output: 1,
                 level_db: -12.0,
@@ -140,10 +145,16 @@ mod tests {
             Self {
                 watchdog: Watchdog::new(engine.clone()),
                 engine,
-                device: device.expect("dispositivo"),
-                output: Some(output.expect("abrir")),
+                device,
+                output: Some(output),
                 now: Instant::now(),
             }
+        }
+
+        fn open(&mut self) {
+            let (output, device) = open(&self.engine);
+            self.output = Some(output);
+            self.device = device;
         }
 
         /// 100 ms de show, com o watchdog ativo.
@@ -212,7 +223,12 @@ mod tests {
         assert_eq!(rig.fault(), Some(LifeToneFault::OutputLost));
         rig.engine
             .close_lost_output(rig.output.take().expect("saída"));
-        rig.engine.rearm_life_tone();
+        // Rearmado agora, voltaria sozinho ao reconectar.
+        assert!(rig.engine.rearm_life_tone().is_err());
+        rig.open();
+        (0..10).for_each(|_| rig.tick());
+        assert_eq!(rig.fault(), Some(LifeToneFault::OutputLost));
+        rig.engine.rearm_life_tone().expect("rearmar");
         assert_eq!(rig.fault(), None);
     }
 }

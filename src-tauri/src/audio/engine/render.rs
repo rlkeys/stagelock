@@ -128,6 +128,8 @@ pub struct Renderer {
     /// Frames de silêncio que faltam para a próxima música, no estado `Waiting`.
     wait: u64,
     detours: Detours,
+    /// Ordens recebidas depois de um salto que ainda espera o fade: valem a partir do destino.
+    next_detours: Detours,
     /// Troca e salto que esperam o fade de saída terminar.
     next_deck: Option<Box<Deck>>,
     jump: Option<u64>,
@@ -149,13 +151,13 @@ impl Renderer {
         sample_rate: u32,
     ) -> Self {
         // Uma saída nova nunca começa tocando.
-        let Transport {
-            state, position, ..
-        } = clock.now();
-        let state = if state.is_running() {
-            TransportState::Paused
-        } else {
-            state
+        let last = clock.now();
+        let same_song = last.song == deck.as_ref().map(|deck| deck.id);
+        let (state, position) = match last.state {
+            // A música foi trocada sem que a saída anterior chegasse a saber.
+            _ if !same_song => (TransportState::Stopped, 0),
+            state if state.is_running() => (TransportState::Paused, last.position),
+            state => (state, last.position),
         };
         Self {
             commands,
@@ -167,6 +169,7 @@ impl Renderer {
             position,
             wait: 0,
             detours: Detours::default(),
+            next_detours: Detours::default(),
             next_deck: None,
             jump: None,
             gain: 0,
@@ -213,17 +216,17 @@ impl Renderer {
             Command::Play | Command::Pause => {}
             Command::Stop => {
                 self.state = TransportState::Stopped;
-                self.jump = Some(0);
+                self.jump_to(0);
             }
             Command::Seek { song, frame } if self.is_current(song) => {
-                self.jump = Some(frame.min(self.target().map_or(0, |deck| deck.frames)));
+                self.jump_to(frame.min(self.target().map_or(0, |deck| deck.frames)));
                 if self.state == TransportState::Waiting {
                     self.state = TransportState::Playing;
                 }
             }
             Command::Cue(deck) => {
                 self.state = TransportState::Stopped;
-                self.jump = Some(0);
+                self.jump_to(0);
                 if let Some(upcoming) = &mut self.upcoming {
                     upcoming.next = upcoming.decks.len();
                     upcoming.more_pending = false;
@@ -246,24 +249,52 @@ impl Renderer {
                 }
             }
             Command::ReleaseRepeat => {
-                if let Some(live) = &mut self.detours.live {
-                    live.released = true;
-                } else if self.current_repeat().is_some() {
-                    self.detours.repeat.released = true;
-                }
+                self.release_repeat();
             }
             Command::Hold { song, start, end } if self.is_current(song) => {
-                self.detours.live = Some(LiveRepeat {
+                self.orders().live = Some(LiveRepeat {
                     start,
                     end,
                     released: false,
                 });
             }
             Command::ScheduleJump { song, at, to } if self.is_current(song) => {
-                self.detours.scheduled = Some((at, to));
+                self.orders().scheduled = Some((at, to));
             }
-            Command::CancelJump => self.detours.scheduled = None,
+            Command::CancelJump => self.orders().scheduled = None,
             Command::Seek { .. } | Command::Hold { .. } | Command::ScheduleJump { .. } => {}
+        }
+    }
+
+    fn jump_to(&mut self, position: u64) {
+        self.jump = Some(position);
+        self.next_detours = Detours::default();
+    }
+
+    /// Onde ficam as ordens do operador: um salto do transporte à espera descarta as anteriores a
+    /// ele, mas não as que vieram depois.
+    fn orders(&mut self) -> &mut Detours {
+        if self.jump.is_some() {
+            &mut self.next_detours
+        } else {
+            &mut self.detours
+        }
+    }
+
+    /// Libera o trecho em que a posição está, o do operador antes do da linha do tempo. Fora de
+    /// ambos, desiste do que o operador criou mais adiante.
+    fn release_repeat(&mut self) {
+        let position = self.position;
+        let in_timeline =
+            self.jump.is_none() && !self.detours.repeat.released && self.current_repeat().is_some();
+        let live = &mut self.orders().live;
+        let inside = live
+            .as_ref()
+            .is_some_and(|live| !live.released && live.start <= position && position < live.end);
+        if in_timeline && !inside {
+            self.detours.repeat.released = true;
+        } else if let Some(live) = live {
+            live.released = true;
         }
     }
 
@@ -295,6 +326,7 @@ impl Renderer {
         self.life_tone.render(out, channels);
         self.clock.advance_device(total as u64);
         self.clock.set_activity(self.activity());
+        self.clock.set_repeating(self.repeating());
         self.clock.set_transport(Transport {
             state: self.state,
             song: self.target().map(|deck| deck.id),
@@ -317,7 +349,11 @@ impl Renderer {
             scheduled,
             transition,
             ..
-        } = &self.detours;
+        } = if self.jump.is_some() {
+            &self.next_detours
+        } else {
+            &self.detours
+        };
         let jumping = transition.is_some_and(|(_, kind)| kind == TransitionKind::Scheduled);
         Activity {
             wait: if self.state == TransportState::Waiting {
@@ -329,6 +365,21 @@ impl Renderer {
                 || self.current_repeat().is_some_and(|r| self.will_repeat(&r)),
             jump_scheduled: scheduled.is_some() || jumping,
         }
+    }
+
+    /// Trecho em que a posição está e que vai se repetir. Se houver dois, o que termina antes.
+    fn repeating(&self) -> Option<(u64, u64)> {
+        if self.jump.is_some() {
+            return None;
+        }
+        let live = self.detours.live;
+        let live = live.filter(|live| !live.released && live.start <= self.position);
+        let timeline = self.current_repeat().filter(|r| self.will_repeat(r));
+        let sections = [
+            live.map(|live| (live.start, live.end)),
+            timeline.map(|repeat| (repeat.start, repeat.end)),
+        ];
+        sections.into_iter().flatten().min_by_key(|(_, end)| *end)
     }
 
     fn song_frames(&self) -> u64 {
@@ -375,7 +426,7 @@ impl Renderer {
             }
             if let Some(position) = self.jump.take() {
                 self.position = position;
-                self.detours = Detours::default();
+                self.detours = std::mem::take(&mut self.next_detours);
             }
             if let Some(deck) = &mut self.deck {
                 deck.skip_ramps();
@@ -1624,6 +1675,60 @@ mod tests {
         rig.send(Command::CancelJump);
         rig.run(10);
         assert_eq!(rig.clock.activity(), Activity::default());
+    }
+
+    #[test]
+    fn an_order_given_right_after_a_seek_is_not_lost() {
+        for playing in [false, true] {
+            let mut rig = Rig::new(Some(ramp(100_000)));
+            if playing {
+                rig.send(Command::Play);
+            }
+            rig.run(100);
+            rig.send(seek(10_000));
+            let song = SongId::FIRST;
+            rig.send(Command::Hold {
+                song,
+                start: 10_000,
+                end: 20_000,
+            });
+            rig.send(Command::Play);
+            rig.run(FADE + 15_000);
+            let (_, position) = rig.clock.transport();
+            assert!((10_000..20_000).contains(&position), "{position}");
+            assert!(rig.clock.activity().repeating);
+            // Outro salto descarta a ordem.
+            rig.send(seek(0));
+            rig.run(FADE + 25_000);
+            assert!(rig.clock.transport().1 > 20_000);
+        }
+    }
+
+    #[test]
+    fn a_hold_ahead_does_not_trap_the_timeline_repeat() {
+        let mut rig = Rig::new(None);
+        let actions = [repeat(0, 20_000, None)];
+        rig.send(Command::Cue(deck_with(
+            constant(0.5, 100_000),
+            &actions,
+            AtEnd::Stop,
+        )));
+        rig.send(Command::Hold {
+            song: SongId::FIRST,
+            start: 30_000,
+            end: 40_000,
+        });
+        rig.send(Command::Play);
+        rig.run(50_000);
+        rig.send(Command::ReleaseRepeat);
+        rig.run(25_000);
+        // Saiu do primeiro trecho e está preso no segundo, que ainda não foi liberado.
+        assert_eq!(rig.clock.transport().1, 35_000);
+        rig.run(20_000);
+        assert_eq!(rig.clock.transport().1, 35_000);
+        rig.send(Command::ReleaseRepeat);
+        rig.run(10_000);
+        assert_eq!(rig.clock.transport().1, 45_000);
     }
 
     /// Uma música em silêncio, só com o click.

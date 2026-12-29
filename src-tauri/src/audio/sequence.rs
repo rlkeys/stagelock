@@ -85,6 +85,9 @@ pub enum SequenceError {
     Playing,
     #[error("com a música tocando, é preciso informar em que ponto saltar")]
     NeedsMoment,
+    /// Motivo dado pelo motor ou pelo mapa de andamento.
+    #[error("{0}")]
+    Refused(String),
     #[error(transparent)]
     Engine(#[from] EngineError),
 }
@@ -176,13 +179,16 @@ struct State {
     next_id: u32,
     /// Taxa da última saída aberta.
     sample_rate: Option<u32>,
+    /// Qual saída estava aberta na última consulta ao motor.
+    output: u64,
     current: Option<EntryId>,
     /// Pedida pelo operador antes de estar pronta.
     wanted: Option<EntryId>,
     /// Músicas na memória, por pasta, todas na taxa da saída.
     songs: Vec<(PathBuf, Arc<Song>)>,
     loading: Option<Loading>,
-    full: Option<Full>,
+    /// Músicas que não couberam. Enquanto houver alguma, só as urgentes são tentadas.
+    full: Vec<Full>,
     click_files: ClickFiles,
     /// Na taxa da saída. `None` até a thread de carregamento prepará-los.
     click: Option<LoadedClick>,
@@ -219,12 +225,12 @@ impl State {
         self.current_index().map_or(0, |index| index + 1)
     }
 
-    /// Atual, próxima e a pedida pelo operador: têm direito a toda a memória disponível.
+    /// Atual, a pedida pelo operador e a próxima: têm direito a toda a memória disponível.
     fn urgent(&self) -> impl Iterator<Item = usize> {
         [
             self.current_index(),
-            Some(self.next_index()),
             self.wanted_index(),
+            Some(self.next_index()),
         ]
         .into_iter()
         .flatten()
@@ -251,15 +257,18 @@ impl State {
 
     /// Próxima pasta a carregar.
     fn next_load(&self) -> Option<PathBuf> {
-        if self.full.is_some() {
-            return None;
-        }
         let failed = |folder: &Path| {
             let mut entries = self.entries.iter().filter(|entry| entry.folder == folder);
             entries.any(|entry| matches!(entry.problem, Some(Problem::Load(_))))
         };
+        let allowed = |folder: &Path| {
+            self.full.is_empty()
+                || (self.full.iter().all(|full| full.folder != folder)
+                    && self.urgent().any(|i| self.entries[i].folder == folder))
+        };
         let mut folders = self.priorities().into_iter();
-        let next = folders.find(|folder| self.song(folder).is_none() && !failed(folder));
+        let next = folders
+            .find(|folder| self.song(folder).is_none() && !failed(folder) && allowed(folder));
         next.map(Path::to_path_buf)
     }
 
@@ -330,9 +339,14 @@ impl State {
             for entry in &mut self.entries {
                 entry.problem = None;
             }
-            self.full = None;
+            self.full.clear();
             self.click = None;
             self.cancel_loading();
+        }
+        let output = engine.outputs_opened();
+        if std::mem::replace(&mut self.output, output) != output {
+            // Outra interface pode ter as saídas que faltavam.
+            self.forget_refusals();
         }
         let playing = engine.current();
         if let Some((_, tag)) = playing
@@ -340,7 +354,7 @@ impl State {
             && self.index(EntryId(tag)).is_ok()
         {
             self.current = Some(EntryId(tag));
-            self.full = None;
+            self.full.clear();
         }
         self.wanted.take_if(|wanted| self.current == Some(*wanted));
 
@@ -372,6 +386,25 @@ impl State {
             // Se a música mudou neste instante ou a saída caiu, a próxima chamada corrige.
             if let Err(error) = engine.set_queue(song, &ready, more_pending) {
                 tracing::debug!(%error, "fila ainda não enviada");
+            }
+        }
+    }
+
+    /// Deixa o motor avaliar de novo os ajustes que recusou.
+    fn forget_refusals(&mut self) {
+        for entry in &mut self.entries {
+            entry
+                .problem
+                .take_if(|problem| matches!(problem, Problem::Settings(_)));
+        }
+    }
+
+    fn forget_load_failure(&mut self, folder: &Path) {
+        for entry in &mut self.entries {
+            if entry.folder == folder {
+                entry
+                    .problem
+                    .take_if(|problem| matches!(problem, Problem::Load(_)));
             }
         }
     }
@@ -420,14 +453,18 @@ impl Entry {
         let actions = self.settings.actions.iter();
         let actions: Vec<_> = actions.map(|a| a.at_rate(from, to, frames)).collect();
         let at_end = self.settings.at_end.at_rate(from, to);
-        let click = match self.settings.click.as_ref().zip(sounds) {
-            Some((click, sounds)) => Some(ClickSetup {
+        let click = match (&self.settings.click, sounds) {
+            (Some(_), None) => {
+                let reason = "os sons do click ainda não carregaram; tente de novo";
+                return Err(Problem::Settings(reason.into()));
+            }
+            (Some(click), Some(sounds)) => Some(ClickSetup {
                 grid: BeatGrid::new(&click.map, from, frames, to)
                     .map_err(|error| Problem::Settings(error.to_string()))?,
                 sounds: Arc::clone(sounds),
                 settings: click.settings,
             }),
-            None => None,
+            (None, _) => None,
         };
         engine
             .setup(
@@ -489,7 +526,7 @@ impl Sequence {
         // A callback pode ter passado a outra música.
         state.refresh(&self.0.engine);
         let result = change(&mut state, &self.0.engine)?;
-        state.full = None;
+        state.full.clear();
         state.refresh(&self.0.engine);
         let next = state.next_load();
         if state.loading.as_ref().map(|loading| &loading.folder) != next.as_ref() {
@@ -513,6 +550,8 @@ impl Sequence {
             state.next_id += 1;
             let id = EntryId(state.next_id);
             let index = index.min(state.entries.len());
+            // Quem insere de novo uma pasta que falhou espera uma nova tentativa.
+            state.forget_load_failure(&folder);
             let entry = Entry {
                 id,
                 folder,
@@ -598,22 +637,37 @@ impl Sequence {
             }
             let song = state.song(&state.entries[state.index(id)?].folder).cloned();
             let entry = state.entry(id)?;
-            entry.settings.click = click;
-            entry.setup = None;
-            entry
-                .problem
-                .take_if(|problem| !matches!(problem, Problem::Load(_)));
-            if in_engine && let Some(song) = song {
-                match entry.prepare(&song, engine, sounds.as_ref()) {
-                    Ok(setup) => {
-                        let id = engine.cue(&setup)?;
-                        entry.setup = Some(setup);
-                        engine.seek(id, status.position_frames)?;
-                    }
-                    Err(problem) => entry.problem = Some(problem),
+            let previous = std::mem::replace(&mut entry.settings.click, click);
+            let Some(song) = song.filter(|_| in_engine) else {
+                entry.setup = None;
+                entry
+                    .problem
+                    .take_if(|problem| !matches!(problem, Problem::Load(_)));
+                return Ok(());
+            };
+            // Recusado, tudo fica como estava: a sequência não pode perder a ligação com a música
+            // que está no motor.
+            let result = match entry.prepare(&song, engine, sounds.as_ref()) {
+                Ok(setup) => engine
+                    .cue(&setup)
+                    .map(|song| (song, setup))
+                    .map_err(SequenceError::from),
+                Err(Problem::Settings(reason) | Problem::Load(reason)) => {
+                    Err(SequenceError::Refused(reason))
+                }
+                Err(Problem::NeedsRouting(_)) => Err(SequenceError::NotReady),
+            };
+            match result {
+                Ok((song, setup)) => {
+                    entry.setup = Some(setup);
+                    entry.problem = None;
+                    Ok(engine.seek(song, status.position_frames)?)
+                }
+                Err(error) => {
+                    entry.settings.click = previous;
+                    Err(error)
                 }
             }
-            Ok(())
         })
     }
 
@@ -639,11 +693,7 @@ impl Sequence {
             }
             engine.set_life_tone(settings)?;
             // Uma música recusada por causa da saída anterior do tom pode servir agora.
-            for entry in &mut state.entries {
-                entry
-                    .problem
-                    .take_if(|problem| matches!(problem, Problem::Settings(_)));
-            }
+            state.forget_refusals();
             Ok(())
         })
     }
@@ -662,6 +712,10 @@ impl Sequence {
                 if entry.folder == folder {
                     entry.problem = None;
                 }
+            }
+            if state.loading.as_ref().is_some_and(|l| l.folder == folder) {
+                // Pode já ter lido a versão antiga de algum arquivo.
+                state.cancel_loading();
             }
             Ok(())
         })
@@ -697,12 +751,9 @@ impl Sequence {
         at: Option<u64>,
     ) -> Result<(), SequenceError> {
         let (state, engine) = (self.state(), &self.0.engine);
-        let (current, tag) = engine.current().ok_or(EngineError::NoSong)?;
-        if current != song {
-            return Err(EngineError::SongChanged.into());
-        }
+        let id = self.entry_of(song)?;
         let rate = engine.sample_rate().ok_or(EngineError::NoOutput)?;
-        let settings = &state.entries[state.index(EntryId(tag))?].settings;
+        let settings = &state.entries[state.index(id)?].settings;
         let marker = settings.markers.get(marker);
         let marker = marker.ok_or(SequenceError::NoMarker)?;
         let to = convert_frame(marker.at, settings.sample_rate, rate);
@@ -720,6 +771,17 @@ impl Sequence {
         }
     }
 
+    /// Item da música atual, se ela ainda for esta. Consultar antes de mudar algo no motor: depois, a
+    /// callback já pode ter passado à próxima.
+    fn entry_of(&self, song: SongId) -> Result<EntryId, SequenceError> {
+        match self.0.engine.current() {
+            Some((current, tag)) if current == song => Ok(EntryId(tag)),
+            Some(_) => Err(EngineError::SongChanged.into()),
+            None if self.0.engine.sample_rate().is_none() => Err(EngineError::NoOutput.into()),
+            None => Err(EngineError::NoSong.into()),
+        }
+    }
+
     /// Ajusta uma pista da música atual e guarda o ajuste na sequência.
     pub fn set_track(
         &self,
@@ -728,11 +790,9 @@ impl Sequence {
         settings: TrackSettings,
     ) -> Result<(), SequenceError> {
         let mut state = self.state();
+        let id = self.entry_of(song)?;
         self.0.engine.set_track(song, index, settings)?;
-        let Some((_, tag)) = self.0.engine.current() else {
-            return Ok(());
-        };
-        let Ok(entry) = state.entry(EntryId(tag)) else {
+        let Ok(entry) = state.entry(id) else {
             return Ok(());
         };
         let name = entry
@@ -754,9 +814,9 @@ impl Sequence {
         settings: TrackSettings,
     ) -> Result<(), SequenceError> {
         let mut state = self.state();
+        let id = self.entry_of(song)?;
         self.0.engine.set_click(song, settings)?;
-        if let Some((_, tag)) = self.0.engine.current()
-            && let Ok(entry) = state.entry(EntryId(tag))
+        if let Ok(entry) = state.entry(id)
             && let Some(click) = &mut entry.settings.click
         {
             click.settings = settings;
@@ -801,7 +861,7 @@ impl State {
                     fraction: f32::from_bits(loading.fraction.load(Ordering::Relaxed)),
                 },
                 None => {
-                    let full = self.full.as_ref().filter(|f| f.folder == entry.folder);
+                    let full = self.full.iter().find(|f| f.folder == entry.folder);
                     EntryState::Waiting {
                         reason: full.map(|full| full.reason.clone()),
                     }
@@ -902,7 +962,7 @@ impl Preloader {
         state.refresh(engine);
         state
             .full
-            .take_if(|full| full.since.elapsed() > MEMORY_RETRY);
+            .retain(|full| full.since.elapsed() <= MEMORY_RETRY);
         let unused = std::mem::take(&mut state.unused);
         let job = state.next_load().zip(engine.sample_rate());
         let Some((folder, sample_rate)) = job else {
@@ -949,12 +1009,14 @@ impl Preloader {
     ) -> Vec<Weak<Song>> {
         let mut evicted = Vec::new();
         let mut state = self.sequence.state();
-        state.loading = None;
+        let loading = state.loading.take();
+        // O pedido de cancelamento pode ter chegado depois da última leitura.
+        let cancelled = loading.is_some_and(|l| l.cancel.load(Ordering::Relaxed));
         // A música pode ter sido removida, ou a saída trocada, durante o carregamento.
         let still_needed = state.entries.iter().any(|entry| entry.folder == folder)
             && state.sample_rate == Some(sample_rate);
         match result {
-            Ok(song) if still_needed => state.songs.push((folder, Arc::new(song))),
+            Ok(song) if still_needed && !cancelled => state.songs.push((folder, Arc::new(song))),
             Ok(song) => state.unused.push(Arc::new(song)),
             Err(LoadError::Cancelled) => {}
             Err(error @ (LoadError::NotEnoughMemory { .. } | LoadError::OutOfMemory)) => {
@@ -967,7 +1029,7 @@ impl Preloader {
                     Some(songs) => evicted = songs,
                     None => {
                         tracing::info!(?folder, %error, "sem memória para pré-carregar");
-                        state.full = Some(Full {
+                        state.full.push(Full {
                             folder,
                             reason: error.to_string(),
                             since: Instant::now(),
@@ -1512,6 +1574,117 @@ mod tests {
         assert_eq!(show.engine.status().position_frames, position);
         assert_eq!(show.engine.mixer_status().click, None);
         assert_eq!(show.current(), Some(id));
+    }
+
+    #[test]
+    fn a_refused_click_changes_nothing_in_the_song_being_played() {
+        let mut show = Show::new(10);
+        let ids = [show.add("1"), show.add("2")];
+        show.sequence
+            .set_click(ids[0], Some(click(0)))
+            .expect("click");
+        show.load_all();
+        show.start(ids[0]);
+        show.engine.pause().expect("pausar");
+        show.device.run(1000);
+        let mut bad = click(0);
+        bad.map.changes[0].gradual = true;
+        let refused = show.sequence.set_click(ids[0], Some(bad));
+        assert!(matches!(refused, Err(SequenceError::Refused(_))));
+        // Com os sons ainda carregando, a música não pode ficar sem click.
+        show.sequence
+            .set_click_files(ClickFiles::default())
+            .expect("trocar os sons");
+        let refused = show.sequence.set_click(ids[0], Some(click(0)));
+        assert!(matches!(refused, Err(SequenceError::Refused(_))));
+        assert!(show.engine.mixer_status().click.is_some());
+        let stored = show.sequence.status().entries.remove(0).settings;
+        assert_eq!(stored.click, Some(click(0)));
+
+        // As mudanças seguintes ainda chegam ao motor.
+        show.sequence
+            .set_at_end(ids[0], AtEnd::Stop)
+            .expect("mudar o fim");
+        show.engine.play().expect("tocar");
+        show.device.run(FRAMES);
+        assert_eq!(show.engine.status().state, TransportState::Stopped);
+    }
+
+    #[test]
+    fn another_interface_gives_refused_songs_a_new_chance() {
+        let mut show = Show::new(10);
+        let folder = show.folder("1", &["a.wav"]);
+        let far = EntrySettings {
+            tracks: vec![track("a.wav", 1)],
+            ..EntrySettings::default()
+        };
+        let tone = LifeToneSettings {
+            output: 1,
+            level_db: -12.0,
+        };
+        show.engine.set_life_tone(Some(tone)).expect("ligar");
+        show.sequence.insert(0, folder, far).expect("inserir");
+        show.load_all();
+        assert!(matches!(show.states()[0], EntryState::Failed { .. }));
+        show.engine.set_life_tone(None).expect("desligar");
+        assert_eq!(show.ready(), [false]);
+        show.engine.disconnect(true).expect("desconectar");
+        (show._output, show.device) = open(&show.engine, RATE);
+        assert_eq!(show.ready(), [true]);
+    }
+
+    #[test]
+    fn a_requested_song_loads_even_if_the_next_one_does_not_fit() {
+        let mut show = Show::new(0);
+        let first = show.add("1");
+        let big = show.folder("2", &["a.wav", "b.wav"]);
+        show.sequence
+            .insert(1, big, settings(AtEnd::Stop))
+            .expect("inserir");
+        let last = show.add("3");
+        show.free.store(SONG_BYTES, Ordering::Relaxed);
+        show.load_all();
+        show.start(first);
+        assert_eq!(show.sequence.go_to(last), Err(SequenceError::NotReady));
+        show.load_all();
+        show.sequence.go_to(last).expect("colocar no motor");
+        assert_eq!(show.current(), Some(last));
+    }
+
+    #[test]
+    fn reloading_discards_a_load_that_was_already_running() {
+        let mut show = Show::new(10);
+        let id = show.add("1");
+        let sequence = show.sequence.clone();
+        let reloaded = AtomicBool::new(false);
+        show.preloader.available = Box::new(move || {
+            if !reloaded.swap(true, Ordering::Relaxed) {
+                sequence.reload(id).expect("recarregar");
+            }
+            Ok(1 << 40)
+        });
+        assert!(show.preloader.step());
+        assert_eq!(show.ready(), [false]);
+        show.load_all();
+        assert_eq!(show.ready(), [true]);
+    }
+
+    #[test]
+    fn a_folder_that_failed_is_tried_again_when_inserted_again() {
+        let show = Show::new(10);
+        let folder = show.root.join("1");
+        let insert = || {
+            let added = show
+                .sequence
+                .insert(0, folder.clone(), settings(AtEnd::Stop));
+            added.expect("inserir");
+            show.load_all();
+        };
+        insert();
+        assert_eq!(show.ready(), [false]);
+        show.folder("1", &["a.wav"]);
+        insert();
+        assert_eq!(show.ready(), [true, true]);
     }
 
     #[test]

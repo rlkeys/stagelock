@@ -241,6 +241,7 @@ struct Control {
     last_serial: u64,
     next_id: SongId,
     life_tone: Option<LifeToneSettings>,
+    outputs_opened: u64,
 }
 
 impl Default for Control {
@@ -257,11 +258,17 @@ impl Default for Control {
             last_serial: 0,
             next_id: SongId::FIRST,
             life_tone: None,
+            outputs_opened: 0,
         }
     }
 }
 
 impl Control {
+    fn plays_at(&self, sample_rate: u32) -> bool {
+        let song = self.current.as_ref().map(|item| &item.setup.song);
+        song.is_some_and(|song| song.sample_rate == sample_rate)
+    }
+
     fn item(&mut self, setup: &Arc<SongSetup>) -> Item {
         let id = self.next_id;
         self.next_id = id.next();
@@ -467,16 +474,9 @@ impl Engine {
         // `control` já recolheu tudo da saída anterior.
         control.retired = Some(retired);
         control.sent.clear();
-        control
-            .current
-            .take_if(|item| item.setup.song.sample_rate != sample_rate);
-        if control.current.is_none() {
-            control.queue.clear();
-            control.more_pending = false;
-            control.queue_changed = false;
-            self.rewind_to(None);
-        }
-        let upcoming = control.upcoming();
+        // Em outra taxa a música não serve, mas só é descartada se a saída abrir de fato.
+        let usable = control.plays_at(sample_rate);
+        let upcoming = if usable { control.upcoming() } else { None };
         if upcoming.is_some() {
             control.remember_sent();
         }
@@ -484,7 +484,11 @@ impl Engine {
             command_receiver,
             retired_sender,
             Arc::clone(&self.0.clock),
-            control.current.as_ref().map(|item| Box::new(item.deck())),
+            control
+                .current
+                .as_ref()
+                .filter(|_| usable)
+                .map(|item| Box::new(item.deck())),
             upcoming,
             ToneGenerator::new(Arc::clone(&self.0.life_tone), sample_rate),
             sample_rate,
@@ -493,7 +497,15 @@ impl Engine {
     }
 
     fn connect(&self, commands: Producer<Command>, sample_rate: u32, stats: Arc<OutputStats>) {
-        self.control().output = Some(Link {
+        let mut control = self.control();
+        if !control.plays_at(sample_rate) {
+            control.current = None;
+            control.queue.clear();
+            control.more_pending = false;
+            control.queue_changed = false;
+        }
+        control.outputs_opened += 1;
+        control.output = Some(Link {
             commands,
             sample_rate,
             stats,
@@ -678,8 +690,15 @@ impl Engine {
     }
 
     /// Volta a emitir o tom depois de uma falha. Se ela persistir, ele é silenciado de novo.
-    pub fn rearm_life_tone(&self) {
+    ///
+    /// Recusa sem saída aberta: o tom voltaria sozinho quando a interface reconectasse.
+    pub fn rearm_life_tone(&self) -> Result<(), EngineError> {
+        let control = self.control();
+        if control.output.is_none() {
+            return Err(EngineError::NoOutput);
+        }
         self.0.life_tone.rearm();
+        Ok(())
     }
 
     pub fn life_tone_status(&self) -> LifeToneStatus {
@@ -745,6 +764,11 @@ impl Engine {
     pub fn sample_rate(&self) -> Option<u32> {
         let control = self.control();
         control.output.as_ref().map(|output| output.sample_rate)
+    }
+
+    /// Muda a cada saída aberta.
+    pub fn outputs_opened(&self) -> u64 {
+        self.control().outputs_opened
     }
 
     /// Música atual e o número que ela recebeu em `setup`.
@@ -818,7 +842,7 @@ impl Engine {
         let (mut control, now) = self.synced();
         let (output, item) = control.output_for(song)?;
         let click = item.setup.click.as_ref().ok_or(EngineError::NoTempoMap)?;
-        let (next, at) = next_bar(&click.grid, now, song, output.sample_rate)?;
+        let (next, at) = self.next_bar(&click.grid, now, song, output.sample_rate)?;
         let to = target(&click.grid, next)?;
         if to >= item.setup.song.frames() as u64 {
             return Err(EngineError::OutOfSong);
@@ -831,7 +855,7 @@ impl Engine {
         let (mut control, now) = self.synced();
         let (output, item) = control.output_for(song)?;
         let click = item.setup.click.as_ref().ok_or(EngineError::NoTempoMap)?;
-        let (next, _) = next_bar(&click.grid, now, song, output.sample_rate)?;
+        let (next, _) = self.next_bar(&click.grid, now, song, output.sample_rate)?;
         // Antes do primeiro tempo ainda não há compasso atual: segura o primeiro.
         let next = next.max(1);
         let first = next.saturating_sub(bars.max(1) as usize);
@@ -845,6 +869,31 @@ impl Engine {
         let frames = item.setup.song.frames() as u64;
         timeline::check_repeat(&repeat, frames, output.sample_rate)?;
         output.send(Command::Hold { song, start, end })
+    }
+
+    /// Fim do compasso atual e o número do compasso que começa ali. Se ele estiver perto demais, vale
+    /// o seguinte. Em um trecho que se repete, vale um dos compassos dele: nesta passada, se der
+    /// tempo, ou na próxima.
+    fn next_bar(
+        &self,
+        grid: &BeatGrid,
+        now: Transport,
+        song: SongId,
+        sample_rate: u32,
+    ) -> Result<(usize, u64), EngineError> {
+        let after = |frame| {
+            let bar = grid.next_bar(frame)?;
+            Some((bar, grid.bar_start(bar)?))
+        };
+        let next = after(notice_limit(now, song, sample_rate));
+        let repeating = self.0.clock.repeating().filter(|_| now.song == Some(song));
+        if let Some((start, end)) = repeating
+            && next.is_none_or(|(_, at)| at > end)
+            && let Some(inside) = after(start).filter(|(_, at)| *at <= end)
+        {
+            return Ok(inside);
+        }
+        next.ok_or(EngineError::TooLate)
     }
 
     pub fn cancel_jump(&self) -> Result<(), EngineError> {
@@ -930,19 +979,6 @@ fn check_notice(
     } else {
         Err(EngineError::TooLate)
     }
-}
-
-/// Fim do compasso atual e o número do compasso que começa ali. Se ele estiver perto demais, vale o
-/// seguinte.
-fn next_bar(
-    grid: &BeatGrid,
-    now: Transport,
-    song: SongId,
-    sample_rate: u32,
-) -> Result<(usize, u64), EngineError> {
-    let bar = grid.next_bar(notice_limit(now, song, sample_rate));
-    bar.and_then(|bar| Some((bar, grid.bar_start(bar)?)))
-        .ok_or(EngineError::TooLate)
 }
 
 fn check_click_gain(click: &TrackSettings) -> Result<(), EngineError> {
@@ -1083,7 +1119,10 @@ mod tests {
         assert_eq!(out, [1.0; 20]);
         assert_eq!(engine.status().device_frames, 20);
 
-        let _other_rate = engine.prepare(44_100);
+        // Outra taxa só descarta a música se a saída abrir.
+        let (_renderer, commands) = engine.prepare(44_100);
+        assert_eq!(engine.status().song_frames, Some(1000));
+        engine.connect(commands, 44_100, stats(2));
         assert_eq!(engine.status().song_frames, None);
     }
 
@@ -1480,6 +1519,51 @@ mod tests {
             assert_eq!(run(1), 1.0, "caso {index}");
             assert_eq!(engine.status().position_frames, expected, "caso {index}");
         }
+    }
+
+    #[test]
+    fn a_rescue_near_the_end_of_a_loop_never_leaves_it_waiting() {
+        // Frames até o fim do trecho quando o pedido chega, e se ainda dá tempo nesta passada.
+        for (left, in_time) in [(1000, true), (100, false)] {
+            let engine = Engine::default();
+            let (mut renderer, commands) = engine.prepare(48_000);
+            engine.connect(commands, 48_000, stats(2));
+            let song = engine.cue(&clicking_setup(&engine)).expect("colocar");
+            engine.play().expect("tocar");
+            let mut run = |frames: usize| {
+                renderer.take_commands();
+                renderer.process(&mut vec![0.0; frames * 2], 2);
+            };
+            run(1000);
+            engine.hold_bars(song, 1).expect("segurar");
+            run(47_000 - left);
+            engine.jump_bars(song, 1).expect("avançar");
+            run(left + 1);
+            if !in_time {
+                // A emenda da repetição já havia começado.
+                assert_eq!(engine.status().position_frames, 1);
+                run(48_000);
+            }
+            let status = engine.status();
+            assert_eq!(status.position_frames, 96_001);
+            assert!(!status.jump_scheduled && !status.repeating);
+        }
+    }
+
+    #[test]
+    fn a_song_chosen_while_the_output_was_failing_starts_from_the_beginning() {
+        let mut show = Show::new(2, &[]);
+        show.run(500);
+        let second = show.engine.cue(&show.setups[1]).expect("trocar");
+        // A callback morreu antes de receber a troca.
+        let (renderer, commands) = show.engine.prepare(48_000);
+        show.renderer = renderer;
+        show.engine.connect(commands, 48_000, stats(2));
+        show.run(10);
+        let status = show.engine.status();
+        assert_eq!(status.song, Some(second));
+        assert_eq!(status.position_frames, 0);
+        assert_eq!(status.state, TransportState::Stopped);
     }
 
     #[test]

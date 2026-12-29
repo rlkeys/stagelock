@@ -56,6 +56,8 @@ pub struct EngineClock {
     /// Posição, música e estado no mesmo valor, para que nunca sejam lidos de momentos diferentes.
     transport: AtomicU64,
     activity: AtomicU64,
+    /// Início e fim do trecho em repetição, em 32 bits cada. Zero se não houver.
+    repeating: AtomicU64,
 }
 
 impl TransportState {
@@ -106,6 +108,20 @@ impl EngineClock {
             | (u64::from(activity.jump_scheduled) << 1)
             | u64::from(activity.repeating);
         self.activity.store(packed, Ordering::Relaxed);
+    }
+
+    /// Trecho em que a posição está e do qual não sairá sozinha.
+    pub fn repeating(&self) -> Option<(u64, u64)> {
+        let packed = self.repeating.load(Ordering::Relaxed);
+        (packed != 0).then_some((packed >> 32, packed & u64::from(u32::MAX)))
+    }
+
+    /// Uma música que coubesse na memória nunca passaria de 32 bits; se passar, nada é informado.
+    pub(super) fn set_repeating(&self, section: Option<(u64, u64)>) {
+        let packed = section
+            .filter(|(_, end)| *end <= u64::from(u32::MAX))
+            .map_or(0, |(start, end)| (start << 32) | end);
+        self.repeating.store(packed, Ordering::Relaxed);
     }
 
     pub(super) fn advance_device(&self, frames: u64) {
