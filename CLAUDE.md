@@ -33,7 +33,7 @@ Só adicione dependências quando a tarefa atual precisar delas.
 ## 3. Regras Invioláveis de Áudio em Tempo Real (ZERO EXCEÇÕES no nosso código)
 1. **NUNCA** aloque nem **desaloque** memória dentro da callback de áudio: `Vec::push`, `Box::new`, `String::from`, `println!`, `drop` de buffers ou da última referência de um `Arc`. Buffers substituídos voltam por uma fila `rtrb` e são descartados fora da callback.
 2. **NUNCA** use `Mutex`, `RwLock` ou qualquer primitiva bloqueante dentro da callback. Use apenas filas *lock-free* (`rtrb`) ou atômicos.
-3. **NUNCA** acesse disco, rede, logs ou outras syscalls dentro da callback. Todo áudio deve estar decodificado para `f32` PCM na taxa do dispositivo antes do `Play`. Pré-carregue a **música ativa e a próxima**, conferindo antes o orçamento de RAM (12 stems estéreo de 5 min a 48 kHz ocupam cerca de 1,4 GB).
+3. **NUNCA** acesse disco, rede, logs ou outras syscalls dentro da callback. Todo áudio deve estar decodificado para `f32` PCM na taxa do dispositivo antes do `Play`. Pré-carregue a **música ativa, a próxima e quantas mais couberem** (`audio/sequence.rs`), conferindo antes o orçamento de RAM (12 stems estéreo de 5 min a 48 kHz ocupam cerca de 1,4 GB).
 4. **NUNCA** cause panic na callback: sem `unwrap`, `expect` ou indexação que possa sair dos limites.
 5. **Master Clock Único:** o contador atômico de frames entregues ao dispositivo é a única fonte da verdade para Click, UI e Vídeo. Distinga:
    - **Relógio do dispositivo:** monotônico, nunca volta.
@@ -54,6 +54,13 @@ Só adicione dependências quando a tarefa atual precisar delas.
 - [#1302](https://github.com/RustAudio/cpal/issues/1302): enumerar WASAPI em threads de vida curta pode derrubar o processo. Mitigação: regra 6.
 - [#1432](https://github.com/RustAudio/cpal/issues/1432): mudar o buffer no painel ASIO com o stream aberto podia derrubar o processo. Corrigido na cópia do `cpal` e enviado ao projeto oficial ([PR #1489](https://github.com/RustAudio/cpal/pull/1489)): a saída é reaberta e a música fica pausada onde parou.
 - Uma interface desconectada pode parar de chamar a callback sem relatar erro. Mitigação: a `audio-control` considera a saída perdida se o relógio ficar parado por 1 s.
+
+### Sequência e linha do tempo
+- **Com a música tocando, saltos, marcações e correções sempre esperam o compasso.** Só Stop e Pause são imediatos.
+- Uma música que não está pronta nunca é pulada, e nada começa sozinho depois de uma parada por falta dela.
+- Pistas são ligadas às saídas pelo **nome do arquivo**, nunca pelo índice: um arquivo ausente mandaria a guia ao público.
+- A callback avança na fila sozinha. O `Engine` só descobre depois (`Control::sync`), então comandos sobre uma música levam o `SongId` dela.
+- Ordem dos locks: sequência, depois motor. Nunca o contrário.
 
 ## 4. Ambiente de Desenvolvimento no Windows
 - Requisitos: Visual Studio com C++ (MSVC) e Windows SDK, WebView2, Node >= 22.13, rustup, LLVM **21.x** e SDK do ASIO.

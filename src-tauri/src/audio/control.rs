@@ -16,7 +16,7 @@ use super::awake::KeepAwake;
 use super::device::{self, DeviceList};
 use super::engine::health::HealthStatus;
 use super::engine::output::{self, OpenOutput, OutputError, OutputInfo, OutputRequest};
-use super::engine::{ActiveOutput, Engine, EngineError, Renderer};
+use super::engine::{Engine, EngineError, Renderer};
 
 /// Intervalo para liberar músicas substituídas e verificar a saída aberta.
 const HOUSEKEEPING: Duration = Duration::from_millis(100);
@@ -329,7 +329,7 @@ enum Connection {
 }
 
 struct OpenConnection {
-    output: ActiveOutput,
+    output: OpenOutput,
     request: OutputRequest,
     /// Última vez em que o relógio do dispositivo avançou, e até onde.
     advanced_at: Instant,
@@ -453,9 +453,9 @@ impl<D: Devices> Worker<D> {
         let Connection::Open(open) = &mut self.connection else {
             return;
         };
-        open.output.drop_retired_songs();
+        self.engine.collect_unused();
         let mut failure = None;
-        while let Ok(error) = open.output.device.errors.pop() {
+        while let Ok(error) = open.output.errors.pop() {
             tracing::warn!(%error, "erro na saída de áudio");
             if is_fatal(error.kind()) {
                 failure = Some(error.to_string());
@@ -547,7 +547,7 @@ impl<D: Devices> Worker<D> {
                 devices.open(&request, renderer)
             })
         })?;
-        let info = output.device.info.clone();
+        let info = output.info.clone();
         tracing::info!(?info, "saída de áudio aberta");
         self.connection = Connection::Open(OpenConnection {
             output,
@@ -589,7 +589,7 @@ impl<D: Devices> Worker<D> {
                 HostId::Asio => {
                     // Cada driver é consultado em outro processo, com prazo próprio.
                     let stream_open = matches!(&self.connection, Connection::Open(open)
-                        if open.output.device.info.host == HostId::Asio.name());
+                        if open.output.info.host == HostId::Asio.name());
                     self.asio.list(stream_open, asio_probe::list_drivers)
                 }
                 _ => self
@@ -750,7 +750,7 @@ mod tests {
             solo: false,
             output: OutputRoute::Pair(0),
         };
-        engine.cue(Arc::new(song), &[track]).expect("preparar");
+        engine.cue_song(Arc::new(song), &[track]).expect("preparar");
         engine.play().expect("tocar");
     }
 

@@ -8,7 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-use super::timeline::{Repeat, Timeline};
+use super::clock::SongId;
+use super::timeline::Timeline;
 use crate::audio::loader::{Song, Stem};
 
 /// Cerca de +6 dB.
@@ -121,13 +122,15 @@ impl MixControls {
     }
 }
 
-/// Volta ao início de um trecho repetido. Ao fim dele, o som que antecede o início já substituiu o
-/// que tocava: o primeiro ataque do trecho soa inteiro e a duração não muda.
+/// Passagem de um ponto a outro da música. Ao fim dela, o som que antecede o destino já substituiu o
+/// que tocava: o primeiro ataque do destino soa inteiro e o tempo não muda.
 #[derive(Debug, Clone, Copy)]
 pub struct Crossfade {
-    pub repeat: Repeat,
-    /// Duração, contada até o fim do trecho.
-    pub frames: u32,
+    /// Frame em que o salto ocorre.
+    pub at: u64,
+    pub to: u64,
+    /// Duração, contada até o salto.
+    pub frames: u64,
 }
 
 impl Crossfade {
@@ -139,15 +142,16 @@ impl Crossfade {
             sample.copied().unwrap_or(0.0)
         };
         let position = position as u64;
-        let left = self.repeat.end.saturating_sub(position);
-        let weight = (u64::from(self.frames) + 1).saturating_sub(left) as f32 / self.frames as f32;
-        let incoming = at(self.repeat.start.checked_sub(left));
+        let left = self.at.saturating_sub(position);
+        let weight = (self.frames + 1).saturating_sub(left) as f32 / self.frames as f32;
+        let incoming = at(self.to.checked_sub(left));
         at(Some(position)) * (1.0 - weight) + incoming * weight
     }
 }
 
 /// Música preparada para a callback, com o estado da mixagem. Criar e descartar fora dela.
 pub struct Deck {
+    pub id: SongId,
     pub song: Arc<Song>,
     pub timeline: Arc<Timeline>,
     /// Duração da música.
@@ -158,10 +162,16 @@ pub struct Deck {
 }
 
 impl Deck {
-    pub fn new(song: Arc<Song>, controls: Arc<MixControls>, timeline: Arc<Timeline>) -> Self {
+    pub fn new(
+        id: SongId,
+        song: Arc<Song>,
+        controls: Arc<MixControls>,
+        timeline: Arc<Timeline>,
+    ) -> Self {
         let tracks = controls.iter().map(TrackMix::new).collect();
         let ramp_frames = (song.sample_rate * RAMP_MS / 1000).max(1);
         let mut deck = Self {
+            id,
             frames: song.frames() as u64,
             song,
             timeline,
@@ -399,6 +409,7 @@ mod tests {
         };
         let settings: Vec<_> = tracks.iter().map(|(_, settings)| *settings).collect();
         Deck::new(
+            SongId::FIRST,
             Arc::new(song),
             Arc::new(MixControls::new(&settings)),
             Arc::default(),

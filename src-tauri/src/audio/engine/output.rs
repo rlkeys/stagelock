@@ -262,12 +262,13 @@ mod tests {
 
     use super::*;
     use crate::audio::awake::KeepAwake;
+    use crate::audio::engine::Engine;
     use crate::audio::engine::clock::TransportState;
     use crate::audio::engine::mixer::{OutputRoute, TrackSettings};
-    use crate::audio::engine::{ActiveOutput, Engine};
-    use crate::audio::loader::library::SongLibrary;
+    use crate::audio::engine::timeline::AtEnd;
+    use crate::audio::loader::priority::LowPriority;
     use crate::audio::loader::test_files::{TempDir, write_wav};
-    use crate::audio::loader::{LoadError, Song, Stem};
+    use crate::audio::loader::{LoadError, Song, Stem, load_folder, memory};
 
     fn track(output: OutputRoute) -> TrackSettings {
         TrackSettings {
@@ -316,12 +317,12 @@ mod tests {
     #[test]
     fn callbacks_larger_than_the_block_are_filled_completely() {
         let engine = Engine::default();
-        let (renderer, commands, _retired) = engine.prepare(48_000);
+        let (renderer, commands) = engine.prepare(48_000);
         let stats = Arc::new(OutputStats::new(3, 48_000));
         engine.connect(commands, 48_000, Arc::clone(&stats));
         let quiet = song(48_000, vec![vec![0.25; 10_000]]);
         engine
-            .cue(quiet, &[track(OutputRoute::Pair(0))])
+            .cue_song(quiet, &[track(OutputRoute::Pair(0))])
             .expect("preparar");
         engine.play().expect("tocar");
         let mut callback = Callback::new(renderer, stats);
@@ -338,13 +339,13 @@ mod tests {
     #[test]
     fn loud_sums_are_limited_and_counted_per_output() {
         let engine = Engine::default();
-        let (renderer, commands, _retired) = engine.prepare(48_000);
+        let (renderer, commands) = engine.prepare(48_000);
         let stats = Arc::new(OutputStats::new(4, 48_000));
         engine.connect(commands, 48_000, Arc::clone(&stats));
         let values = [0.75, 0.75, 1.0, f32::MAX, f32::MAX];
         let loud = song(48_000, values.map(|value| vec![value; 1000]).to_vec());
         let outputs = [0, 0, 1, 2, 2].map(|channel| track(OutputRoute::Mono(channel)));
-        engine.cue(loud, &outputs).expect("preparar");
+        engine.cue_song(loud, &outputs).expect("preparar");
         engine.play().expect("tocar");
         let mut out = [9_i16; 400];
 
@@ -371,7 +372,7 @@ mod tests {
         }
     }
 
-    fn open_hardware(engine: &Engine, request: &OutputRequest) -> ActiveOutput {
+    fn open_hardware(engine: &Engine, request: &OutputRequest) -> OpenOutput {
         engine
             .open_output(request.sample_rate, |renderer| open(request, renderer))
             .expect("abrir a saída")
@@ -459,8 +460,8 @@ mod tests {
         let _awake = KeepAwake::start();
         let engine = Engine::default();
         let mut output = open_hardware(&engine, &request);
-        println!("{:?}", output.device.info);
-        let outputs = output.device.info.channels.min(8);
+        println!("{:?}", output.info);
+        let outputs = output.info.channels.min(8);
         let tracks = 12_u16;
         let tones = |seconds: usize| {
             let frames = seconds * request.sample_rate as usize;
@@ -485,20 +486,27 @@ mod tests {
             .map(|i| track(OutputRoute::Mono(i % outputs)))
             .collect();
         engine
-            .cue(Arc::clone(&songs[0]), &direct)
+            .cue_song(Arc::clone(&songs[0]), &direct)
             .expect("preparar");
         engine.play().expect("tocar");
 
         let folder = folder_to_resample(request.sample_rate);
-        let library = SongLibrary::default();
+        let cancel = Arc::new(AtomicBool::new(false));
         let finished = Arc::new(AtomicBool::new(number("STAGELOCK_LOAD") == Some(0)));
         let loader = {
-            let (library, finished) = (library.clone(), Arc::clone(&finished));
+            let (cancel, finished) = (Arc::clone(&cancel), Arc::clone(&finished));
             let rate = request.sample_rate;
             std::thread::spawn(move || {
+                let _priority = LowPriority::enter();
                 let mut loaded = 0;
                 while !finished.load(Ordering::Relaxed) {
-                    match library.load(folder.path(), rate, |_| {}) {
+                    match load_folder(
+                        folder.path(),
+                        rate,
+                        memory::available_bytes,
+                        &cancel,
+                        |_| {},
+                    ) {
                         Ok(_) => loaded += 1,
                         Err(LoadError::Cancelled) => {}
                         Err(error) => panic!("carregar durante a música: {error}"),
@@ -533,11 +541,11 @@ mod tests {
                 longest_stall < Duration::from_secs(2),
                 "o dispositivo parou de pedir áudio"
             );
-            while let Ok(error) = output.device.errors.pop() {
+            while let Ok(error) = output.errors.pop() {
                 errors += 1;
                 println!("{:?}: {error}", start.elapsed());
             }
-            output.drop_retired_songs();
+            engine.collect_unused();
             let health = engine.output_health().expect("saída aberta");
             if health.late + health.driver_xruns > failures {
                 failures = health.late + health.driver_xruns;
@@ -567,19 +575,47 @@ mod tests {
                     }),
                 };
                 engine
-                    .set_track(usize::from(index), settings)
+                    .set_current_track(usize::from(index), settings)
                     .expect("ajuste do mixer");
                 mixer_actions += 1;
             }
             if now >= next_action {
                 next_action += Duration::from_millis(1700);
-                match actions % 6 {
-                    0 => engine
-                        .seek(u64::from(actions * 7919) % (30 * u64::from(request.sample_rate))),
+                match actions % 8 {
+                    // Segura 2 s da música atual e depois a leva quase ao fim, para emendar na fila.
+                    6 => {
+                        let status = engine.status();
+                        let start = status.position_frames;
+                        let end = start + 2 * u64::from(request.sample_rate);
+                        engine.hold(status.song.expect("música"), start, end)
+                    }
+                    7 => {
+                        let status = engine.status();
+                        let half_second = u64::from(request.sample_rate) / 2;
+                        engine.schedule_jump(
+                            status.song.expect("música"),
+                            status.position_frames + half_second,
+                            status.song_frames.expect("duração") - half_second,
+                        )
+                    }
+                    0 => engine.seek(
+                        engine.status().song.expect("música"),
+                        u64::from(actions * 7919) % (30 * u64::from(request.sample_rate)),
+                    ),
                     1 => engine.pause(),
                     2 | 5 => engine.play(),
                     3 => engine.stop(),
-                    _ => engine.cue(Arc::clone(&songs[actions as usize / 6 % 2]), &direct),
+                    _ => {
+                        let setup = |index: usize| {
+                            let song = Arc::clone(&songs[index % 2]);
+                            engine.setup(song, &direct, &[], AtEnd::Continue, 0)
+                        };
+                        let first = actions as usize / 8;
+                        let queue = [first + 1, first + 2].map(|i| setup(i).expect("montar"));
+                        setup(first)
+                            .and_then(|setup| engine.cue(&setup))
+                            .and_then(|song| engine.set_queue(song, &queue, false))
+                    }
                 }
                 .expect("comando de transporte");
                 actions += 1;
@@ -591,7 +627,7 @@ mod tests {
         }
 
         finished.store(true, Ordering::Relaxed);
-        library.cancel();
+        cancel.store(true, Ordering::Relaxed);
         let loaded = loader.join().expect("carregamento em paralelo");
         let health = engine.output_health().expect("saída aberta");
         println!("{loaded} músicas carregadas, {health:?}");

@@ -2,9 +2,8 @@
 //! dispositivo, antes do `Play`.
 
 mod decode;
-pub mod library;
-mod memory;
-mod priority;
+pub mod memory;
+pub mod priority;
 mod resample;
 
 use std::fmt;
@@ -75,6 +74,21 @@ impl Song {
     /// Duração do stem mais longo.
     pub fn frames(&self) -> usize {
         self.stems.iter().map(Stem::frames).max().unwrap_or(0)
+    }
+
+    pub fn bytes(&self) -> u64 {
+        let channels = self.stems.iter().flat_map(|stem| &stem.channels);
+        channels.map(|c| size_of_val(c.as_slice()) as u64).sum()
+    }
+
+    /// Lê uma amostra de cada página de memória, para o sistema não mandar a música para o disco.
+    pub fn touch(&self) {
+        const PAGE_SAMPLES: usize = 4096 / size_of::<f32>();
+        for channel in self.stems.iter().flat_map(|stem| &stem.channels) {
+            for sample in channel.iter().step_by(PAGE_SAMPLES) {
+                std::hint::black_box(*sample);
+            }
+        }
     }
 
     pub fn summary(&self) -> SongSummary {
@@ -188,7 +202,7 @@ pub enum LoadError {
 
 /// Carrega os stems da pasta. Os que não puderem ser lidos ficam de fora e são relatados na música;
 /// só há erro se nenhum servir. `available` consulta a RAM livre, em bytes.
-fn load_folder(
+pub fn load_folder(
     folder: &Path,
     sample_rate: u32,
     available: impl Fn() -> Result<u64, LoadError>,
@@ -760,11 +774,12 @@ mod tests {
             .map_or(48_000, |rate| rate.parse().expect("taxa numérica"));
         let start = Instant::now();
 
-        let summary = library::SongLibrary::default()
-            .load(Path::new(&folder), rate, |progress| {
-                println!("{:3.0}% {}", progress.fraction * 100.0, progress.stem);
-            })
-            .unwrap_or_else(|error| panic!("{error}"));
+        let available = memory::available_bytes;
+        let cancel = AtomicBool::new(false);
+        let song = load_folder(Path::new(&folder), rate, available, &cancel, |progress| {
+            println!("{:3.0}% {}", progress.fraction * 100.0, progress.stem);
+        });
+        let summary = song.unwrap_or_else(|error| panic!("{error}")).summary();
 
         let samples: usize = summary.stems.iter().map(|s| s.frames * s.channels).sum();
         println!("{summary:#?}");

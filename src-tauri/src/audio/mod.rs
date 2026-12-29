@@ -7,6 +7,7 @@ pub mod control;
 pub mod device;
 pub mod engine;
 pub mod loader;
+pub mod sequence;
 
 use serde::Serialize;
 

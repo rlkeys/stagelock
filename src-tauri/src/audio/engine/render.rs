@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use rtrb::{Consumer, Producer};
 
-use super::clock::{EngineClock, TransportState};
+use super::clock::{Activity, EngineClock, SongId, Transport, TransportState};
 use super::mixer::{Crossfade, Deck};
 use super::timeline::{AtEnd, Repeat, fade_frames};
 
@@ -18,17 +18,38 @@ pub enum Command {
     Play,
     Pause,
     Stop,
-    Seek(u64),
+    /// Ignorado, como os demais que citam a música, se ela não for mais a atual.
+    Seek {
+        song: SongId,
+        frame: u64,
+    },
     /// Troca a música e esvazia a fila, que pertencia à sequência anterior.
     Cue(Box<Deck>),
     /// Substitui as próximas músicas, sem afetar a atual.
     Queue(Box<Upcoming>),
     /// Sai do trecho repetido ao fim da passada atual.
     ReleaseRepeat,
+    /// Repete um trecho até ser liberado, sem alterar a linha do tempo.
+    Hold {
+        song: SongId,
+        start: u64,
+        end: u64,
+    },
+    /// Ao chegar a `at`, segue de `to`, sem perder o tempo. Substitui o salto anterior.
+    ScheduleJump {
+        song: SongId,
+        at: u64,
+        to: u64,
+    },
+    CancelJump,
 }
 
 /// Próximas músicas, em ordem.
 pub struct Upcoming {
+    /// Identifica esta lista para o `Engine`.
+    pub serial: u64,
+    /// Música atual quando a lista foi montada. Se já for outra, a lista está desatualizada.
+    after: SongId,
     decks: Vec<Deck>,
     /// Índice da próxima. As posições anteriores guardam músicas já tocadas, à espera do descarte.
     next: usize,
@@ -37,8 +58,10 @@ pub struct Upcoming {
 }
 
 impl Upcoming {
-    pub fn new(decks: Vec<Deck>, more_pending: bool) -> Self {
+    pub fn new(serial: u64, after: SongId, decks: Vec<Deck>, more_pending: bool) -> Self {
         Self {
+            serial,
+            after,
             decks,
             next: 0,
             more_pending,
@@ -47,9 +70,9 @@ impl Upcoming {
 }
 
 /// O que a callback não usa mais, para ser desalocado fora dela.
-#[expect(
-    dead_code,
-    reason = "o conteúdo só existe para ser descartado; os testes o conferem"
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "a música só existe para ser descartada")
 )]
 pub enum Retired {
     Deck(Box<Deck>),
@@ -62,8 +85,34 @@ struct RepeatProgress {
     /// Passadas completas.
     passes: u32,
     released: bool,
-    /// Se volta ao início. Decidido ao entrar no crossfade, para não mudar no meio dele.
-    looping: Option<bool>,
+}
+
+#[derive(Clone, Copy)]
+struct LiveRepeat {
+    start: u64,
+    end: u64,
+    released: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TransitionKind {
+    Scheduled,
+    Live,
+    Timeline,
+}
+
+/// Desvios do curso normal da música. Um salto do transporte ou outra música descarta todos.
+#[derive(Default)]
+struct Detours {
+    /// Do trecho da linha do tempo em que a posição está.
+    repeat: RepeatProgress,
+    live: Option<LiveRepeat>,
+    /// Frame do salto agendado e destino.
+    scheduled: Option<(u64, u64)>,
+    /// Salto em andamento. Decidido ao entrar no crossfade, para não mudar no meio dele.
+    transition: Option<(Crossfade, TransitionKind)>,
+    /// Frame da parada e duração do fade que termina nela.
+    stop: Option<(u64, u64)>,
 }
 
 pub struct Renderer {
@@ -77,7 +126,7 @@ pub struct Renderer {
     position: u64,
     /// Frames de silêncio que faltam para a próxima música, no estado `Waiting`.
     wait: u64,
-    repeat: RepeatProgress,
+    detours: Detours,
     /// Troca e salto que esperam o fade de saída terminar.
     next_deck: Option<Box<Deck>>,
     jump: Option<u64>,
@@ -92,23 +141,28 @@ impl Renderer {
         retired: Producer<Retired>,
         clock: Arc<EngineClock>,
         deck: Option<Box<Deck>>,
+        upcoming: Option<Box<Upcoming>>,
         sample_rate: u32,
     ) -> Self {
         // Uma saída nova nunca começa tocando.
-        let (state, position) = match clock.transport() {
-            (state, position) if state.is_running() => (TransportState::Paused, position),
-            other => other,
+        let Transport {
+            state, position, ..
+        } = clock.now();
+        let state = if state.is_running() {
+            TransportState::Paused
+        } else {
+            state
         };
         Self {
             commands,
             retired,
             clock,
             deck,
-            upcoming: None,
+            upcoming,
             state,
             position,
             wait: 0,
-            repeat: RepeatProgress::default(),
+            detours: Detours::default(),
             next_deck: None,
             jump: None,
             gain: 0,
@@ -121,7 +175,8 @@ impl Renderer {
         while let Ok(command) = self.commands.peek() {
             let retired = match command {
                 Command::Cue(_) => RETIRED_PER_CUE,
-                Command::Queue(_) => 1,
+                // A troca em andamento também vai devolver uma música.
+                Command::Queue(_) => 1 + usize::from(self.next_deck.is_some()),
                 _ => 0,
             };
             if self.retired.slots() < retired {
@@ -155,9 +210,8 @@ impl Renderer {
                 self.state = TransportState::Stopped;
                 self.jump = Some(0);
             }
-            Command::Seek(frame) => {
-                let deck = self.next_deck.as_ref().or(self.deck.as_ref());
-                self.jump = Some(frame.min(deck.map_or(0, |deck| deck.frames)));
+            Command::Seek { song, frame } if self.is_current(song) => {
+                self.jump = Some(frame.min(self.target().map_or(0, |deck| deck.frames)));
                 if self.state == TransportState::Waiting {
                     self.state = TransportState::Playing;
                 }
@@ -173,6 +227,10 @@ impl Renderer {
                     self.retire(Retired::Deck(unused));
                 }
             }
+            Command::Queue(upcoming) if !self.is_current(upcoming.after) => {
+                // O `Engine` envia outra quando percebe que a música mudou.
+                self.retire(Retired::Upcoming(upcoming));
+            }
             Command::Queue(upcoming) => {
                 if let Some(old) = self.upcoming.replace(upcoming) {
                     self.retire(Retired::Upcoming(old));
@@ -183,8 +241,24 @@ impl Renderer {
                 }
             }
             Command::ReleaseRepeat => {
-                self.repeat.released = self.jump.is_none() && self.current_repeat().is_some();
+                if let Some(live) = &mut self.detours.live {
+                    live.released = true;
+                } else if self.current_repeat().is_some() {
+                    self.detours.repeat.released = true;
+                }
             }
+            Command::Hold { song, start, end } if self.is_current(song) => {
+                self.detours.live = Some(LiveRepeat {
+                    start,
+                    end,
+                    released: false,
+                });
+            }
+            Command::ScheduleJump { song, at, to } if self.is_current(song) => {
+                self.detours.scheduled = Some((at, to));
+            }
+            Command::CancelJump => self.detours.scheduled = None,
+            Command::Seek { .. } | Command::Hold { .. } | Command::ScheduleJump { .. } => {}
         }
     }
 
@@ -214,8 +288,41 @@ impl Renderer {
         }
         self.settle();
         self.clock.advance_device(total as u64);
-        self.clock
-            .set_transport(self.state, self.jump.unwrap_or(self.position));
+        self.clock.set_activity(self.activity());
+        self.clock.set_transport(Transport {
+            state: self.state,
+            song: self.target().map(|deck| deck.id),
+            position: self.jump.unwrap_or(self.position),
+        });
+    }
+
+    /// A música atual ou a que vai substituí-la ao fim do fade.
+    fn target(&self) -> Option<&Deck> {
+        self.next_deck.as_deref().or(self.deck.as_deref())
+    }
+
+    fn is_current(&self, song: SongId) -> bool {
+        self.target().is_some_and(|deck| deck.id == song)
+    }
+
+    fn activity(&self) -> Activity {
+        let Detours {
+            live,
+            scheduled,
+            transition,
+            ..
+        } = &self.detours;
+        let jumping = transition.is_some_and(|(_, kind)| kind == TransitionKind::Scheduled);
+        Activity {
+            wait: if self.state == TransportState::Waiting {
+                self.wait
+            } else {
+                0
+            },
+            repeating: live.is_some_and(|live| !live.released)
+                || self.current_repeat().is_some_and(|r| self.will_repeat(&r)),
+            jump_scheduled: scheduled.is_some() || jumping,
+        }
     }
 
     fn song_frames(&self) -> u64 {
@@ -262,7 +369,7 @@ impl Renderer {
             }
             if let Some(position) = self.jump.take() {
                 self.position = position;
-                self.repeat = RepeatProgress::default();
+                self.detours = Detours::default();
             }
             if let Some(deck) = &mut self.deck {
                 deck.skip_ramps();
@@ -301,7 +408,7 @@ impl Renderer {
     /// houver outra, volta ao início da atual.
     fn advance(&mut self, state: TransportState) {
         self.gain = 0;
-        self.repeat = RepeatProgress::default();
+        self.detours = Detours::default();
         let upcoming = self.upcoming.as_deref_mut();
         let more_pending = upcoming.as_ref().is_some_and(|queue| queue.more_pending);
         let next = upcoming.and_then(|queue| {
@@ -339,29 +446,36 @@ impl Renderer {
         available.min(usize::try_from(limit).unwrap_or(usize::MAX))
     }
 
-    /// Fim da música ou, antes dele, início de um trecho repetido e início ou fim do fade de uma
-    /// parada ou repetição.
+    /// Próximo frame em que algo pode começar ou terminar: fim da música, parada, salto, trecho
+    /// repetido e os fades que os antecedem.
     fn next_boundary(&self) -> u64 {
+        let Detours {
+            live,
+            scheduled,
+            transition,
+            ..
+        } = &self.detours;
         let repeat = self.next_repeat();
-        if let Some(repeat) = repeat
-            && self.position < repeat.start
-        {
-            return self.fade_boundary(self.next_stop()).min(repeat.start);
-        }
-        self.fade_boundary(self.next_stop())
-            .min(self.fade_boundary(repeat.map(|repeat| repeat.end)))
-    }
-
-    fn fade_boundary(&self, end: Option<u64>) -> u64 {
-        let boundary = |end: u64| {
-            let fade_start = end.saturating_sub(self.fade_frames.into());
-            if self.position < fade_start {
-                fade_start
-            } else {
-                end
-            }
-        };
-        end.map_or(self.song_frames(), boundary)
+        let starts = [
+            live.map(|live| live.start),
+            repeat.map(|repeat| repeat.start),
+            transition.map(|(crossfade, _)| crossfade.at),
+        ];
+        let ends = [
+            self.next_stop(),
+            scheduled.map(|(at, _)| at),
+            live.map(|live| live.end),
+            repeat.map(|repeat| repeat.end),
+        ];
+        let fade = u64::from(self.fade_frames);
+        let ends = ends.into_iter().flatten();
+        let ends = ends.flat_map(|end| [end.saturating_sub(fade), end]);
+        starts
+            .into_iter()
+            .flatten()
+            .chain(ends)
+            .filter(|&frame| frame > self.position)
+            .fold(self.song_frames(), u64::min)
     }
 
     fn count_down(&mut self, frames: u64) {
@@ -373,64 +487,119 @@ impl Renderer {
 
     /// Toca um trecho que termina, no máximo, na próxima mudança.
     fn play(&mut self, run: &mut [f32], channels: usize, frames: u64) {
-        let stop = self.next_stop();
         let repeat = self.current_repeat();
-        let crossfade = self.crossfade(repeat);
+        if self.detours.transition.is_none() {
+            self.detours.transition = self.choose_transition();
+        }
+        let crossfade = self.detours.transition.map(|(crossfade, _)| crossfade);
         if let Some(deck) = &mut self.deck {
             let start = usize::try_from(self.position).unwrap_or(usize::MAX);
             deck.mix(start, run, channels, crossfade);
         }
-        if let Some(stop) = stop {
-            self.fade_into_stop(run, channels, stop);
-        }
+        self.fade_into_stop(run, channels);
         self.apply_fade(run, channels);
         self.position += frames;
 
-        if stop == Some(self.position) {
+        if self
+            .detours
+            .stop
+            .take_if(|(at, _)| *at <= self.position)
+            .is_some()
+        {
             // Já em silêncio, mesmo que outro fade de saída estivesse em andamento.
             if self.is_sounding() {
                 self.state = TransportState::Paused;
             }
             self.gain = 0;
         }
-        if let Some(repeat) = repeat
-            && self.position >= repeat.end
-        {
-            if crossfade.is_some() {
-                self.position = repeat.start;
-                self.repeat.passes = self.repeat.passes.saturating_add(1);
-                self.repeat.looping = None;
-            } else {
-                self.repeat = RepeatProgress::default();
+        let arrived = |(crossfade, _): &mut (Crossfade, _)| crossfade.at <= self.position;
+        if let Some((crossfade, kind)) = self.detours.transition.take_if(arrived) {
+            self.position = crossfade.to;
+            match kind {
+                TransitionKind::Scheduled => self.detours.live = None,
+                TransitionKind::Live => {}
+                TransitionKind::Timeline => {
+                    let passes = &mut self.detours.repeat.passes;
+                    *passes = passes.saturating_add(1);
+                }
             }
+        } else {
+            let position = self.position;
+            self.detours.live.take_if(|live| live.end <= position);
+        }
+        if self.current_repeat() != repeat {
+            self.detours.repeat = RepeatProgress::default();
         }
     }
 
-    /// Crossfade de volta ao início, se a posição estiver nele e o trecho for repetir.
-    fn crossfade(&mut self, repeat: Option<Repeat>) -> Option<Crossfade> {
-        let repeat = repeat?;
-        if repeat.end - self.position > u64::from(self.fade_frames) {
+    /// Salto que deve começar agora, se houver. Uma ordem do operador vale mais que a linha do tempo.
+    fn choose_transition(&mut self) -> Option<(Crossfade, TransitionKind)> {
+        let position = self.position;
+        let fade = u64::from(self.fade_frames);
+        self.detours.scheduled.take_if(|(at, _)| *at <= position);
+        let stop = self.detours.stop.map_or(0, |(at, _)| at);
+        // Mais curto que o normal se a ordem chegou, ou um salto caiu, perto do fim.
+        let begin = |at: u64, to: u64| {
+            let frames = at.checked_sub(position)?;
+            (frames > 0 && frames <= fade && at > stop).then_some(Crossfade { at, to, frames })
+        };
+
+        let scheduled = self.detours.scheduled;
+        if let Some(crossfade) = scheduled.and_then(|(at, to)| begin(at, to)) {
+            self.detours.scheduled = None;
+            return Some((crossfade, TransitionKind::Scheduled));
+        }
+        // Um salto de maior prioridade logo depois do fim do trecho não pode ser impedido por ele.
+        let overtaken = |end: u64, other: Option<u64>| {
+            other.is_some_and(|at| at.checked_sub(end).is_some_and(|after| after < fade))
+        };
+        let scheduled = scheduled.map(|(at, _)| at);
+        let live = self
+            .detours
+            .live
+            .filter(|live| !live.released && live.start <= position);
+        if let Some(live) = live
+            && !overtaken(live.end, scheduled)
+            && let Some(crossfade) = begin(live.end, live.start)
+        {
+            return Some((crossfade, TransitionKind::Live));
+        }
+        let repeat = self.current_repeat()?;
+        if !self.will_repeat(&repeat)
+            || overtaken(repeat.end, scheduled)
+            || overtaken(repeat.end, live.map(|live| live.end))
+        {
             return None;
         }
-        let progress = &mut self.repeat;
-        let looping = *progress.looping.get_or_insert_with(|| {
-            let last = |total| progress.passes.saturating_add(1) >= total;
-            !progress.released && !repeat.passes.is_some_and(last)
-        });
-        looping.then_some(Crossfade {
-            repeat,
-            frames: self.fade_frames,
-        })
+        let crossfade = begin(repeat.end, repeat.start)?;
+        Some((crossfade, TransitionKind::Timeline))
+    }
+
+    /// Se o trecho da linha do tempo em que a posição está ainda volta ao início.
+    fn will_repeat(&self, repeat: &Repeat) -> bool {
+        let progress = &self.detours.repeat;
+        let next = progress.passes.saturating_add(1);
+        !progress.released && repeat.passes.is_none_or(|passes| next < passes)
     }
 
     /// Chega ao silêncio no último frame antes da parada, para não soar o que vem depois dela.
-    fn fade_into_stop(&self, run: &mut [f32], channels: usize, stop: u64) {
-        let left = stop - self.position;
-        if left > u64::from(self.fade_frames) {
-            return;
+    fn fade_into_stop(&mut self, run: &mut [f32], channels: usize) {
+        if self.detours.stop.is_none() {
+            // Um salto antes da parada, ou no mesmo frame, a evita.
+            let jump = self.detours.transition.map(|(crossfade, _)| crossfade.at);
+            let left = |stop: u64| stop - self.position;
+            self.detours.stop = self
+                .next_stop()
+                .filter(|&stop| left(stop) <= u64::from(self.fade_frames))
+                .filter(|&stop| jump.is_none_or(|at| stop < at))
+                .map(|stop| (stop, left(stop)));
         }
+        let Some((stop, frames)) = self.detours.stop else {
+            return;
+        };
+        let left = stop.saturating_sub(self.position);
         for (frame, left) in run.chunks_exact_mut(channels).zip((0..left).rev()) {
-            let gain = left as f32 / self.fade_frames as f32;
+            let gain = left as f32 / frames as f32;
             for sample in frame {
                 *sample *= gain;
             }
@@ -502,7 +671,19 @@ mod tests {
     /// Todas as pistas nas saídas 1-2, sem alterar o volume.
     fn deck(song: Arc<Song>) -> Box<Deck> {
         let controls = MixControls::new(&vec![DEFAULT; song.stems.len()]);
-        Box::new(Deck::new(song, Arc::new(controls), Arc::default()))
+        Box::new(Deck::new(
+            SongId::FIRST,
+            song,
+            Arc::new(controls),
+            Arc::default(),
+        ))
+    }
+
+    fn seek(frame: u64) -> Command {
+        Command::Seek {
+            song: SongId::FIRST,
+            frame,
+        }
     }
 
     fn constant(value: f32, frames: usize) -> Arc<Song> {
@@ -530,8 +711,14 @@ mod tests {
             let (commands, consumer) = RingBuffer::new(16);
             let (producer, retired) = RingBuffer::new(capacity);
             let clock = Arc::new(EngineClock::default());
-            let renderer =
-                Renderer::new(consumer, producer, Arc::clone(&clock), song.map(deck), RATE);
+            let renderer = Renderer::new(
+                consumer,
+                producer,
+                Arc::clone(&clock),
+                song.map(deck),
+                None,
+                RATE,
+            );
             Self {
                 commands,
                 retired,
@@ -615,12 +802,12 @@ mod tests {
             let mut out = Vec::new();
             for (command, frames) in [
                 (Command::Play, 5000),
-                (Command::Seek(12_000), 100),
-                (Command::Seek(3000), 3000),
+                (seek(12_000), 100),
+                (seek(3000), 3000),
                 (Command::Pause, 700),
                 (Command::Play, 50),
                 (Command::Stop, 400),
-                (Command::Seek(19_000), 10),
+                (seek(19_000), 10),
                 (Command::Play, 1500),
             ] {
                 rig.send(command);
@@ -677,15 +864,15 @@ mod tests {
     #[test]
     fn seek_works_in_every_state_and_the_last_one_wins() {
         let mut rig = Rig::new(Some(ramp(10_000)));
-        rig.send(Command::Seek(500));
+        rig.send(seek(500));
         rig.run(1);
         assert_eq!(rig.clock.transport(), (Stopped, 500));
 
         rig.send(Command::Play);
         rig.run(1000);
-        rig.send(Command::Seek(8000));
+        rig.send(seek(8000));
         rig.run(10);
-        rig.send(Command::Seek(4000));
+        rig.send(seek(4000));
         let out = rig.run(1000);
         assert_eq!(rig.clock.transport().0, Playing);
         // Restavam FADE - 10 frames do fade de saída.
@@ -693,7 +880,7 @@ mod tests {
 
         rig.send(Command::Pause);
         rig.run(1000);
-        rig.send(Command::Seek(7000));
+        rig.send(seek(7000));
         assert_eq!(rig.run(100), [0.0; 100]);
         assert_eq!(rig.clock.transport(), (Paused, 7000));
     }
@@ -703,7 +890,7 @@ mod tests {
         let mut rig = Rig::new(Some(ramp(10_000)));
         rig.send(Command::Play);
         rig.run(1000);
-        rig.send(Command::Seek(u64::MAX));
+        rig.send(seek(u64::MAX));
         rig.run(1000);
 
         assert_eq!(rig.clock.transport(), (Stopped, 0));
@@ -715,10 +902,10 @@ mod tests {
         rig.send(Command::Play);
         let mut out = rig.run(1000);
         for (command, frames) in [
-            (Command::Seek(5000), 100),
+            (seek(5000), 100),
             (Command::Pause, 50),
             (Command::Play, 30),
-            (Command::Seek(9000), 2000),
+            (seek(9000), 2000),
             (Command::Pause, 100),
             (Command::Play, 1000),
             (Command::Pause, 1000),
@@ -782,6 +969,7 @@ mod tests {
             let controls = Arc::new(MixControls::new(&[DEFAULT; 2]));
             let mut rig = Rig::new(None);
             rig.send(Command::Cue(Box::new(Deck::new(
+                SongId::FIRST,
                 song,
                 Arc::clone(&controls),
                 Arc::default(),
@@ -838,6 +1026,7 @@ mod tests {
         let controls = Arc::new(MixControls::new(&[DEFAULT]));
         let mut rig = Rig::new(None);
         rig.send(Command::Cue(Box::new(Deck::new(
+            SongId::FIRST,
             song,
             Arc::clone(&controls),
             Arc::default(),
@@ -875,6 +1064,7 @@ mod tests {
         let controls = MixControls::new(&vec![DEFAULT; song.stems.len()]);
         let timeline = Timeline::new(actions, at_end, song.frames() as u64, RATE);
         Box::new(Deck::new(
+            SongId::FIRST,
             song,
             Arc::new(controls),
             Arc::new(timeline.expect("linha do tempo")),
@@ -883,6 +1073,8 @@ mod tests {
 
     fn queue(decks: impl IntoIterator<Item = Box<Deck>>, more_pending: bool) -> Command {
         Command::Queue(Box::new(Upcoming::new(
+            0,
+            SongId::FIRST,
             decks.into_iter().map(|deck| *deck).collect(),
             more_pending,
         )))
@@ -1017,7 +1209,7 @@ mod tests {
         assert_eq!(rig.clock.transport(), (Stopped, 0));
 
         let mut rig = waiting();
-        rig.send(Command::Seek(500));
+        rig.send(seek(500));
         assert_eq!(rig.run(400)[399], 899.0);
         assert_eq!(rig.clock.transport(), (Playing, 900));
     }
@@ -1219,7 +1411,7 @@ mod tests {
             rig.clock.transport().1
         };
         assert_eq!(play(Command::Pause), 8240);
-        assert!(play(Command::Seek(3000)) < 7000);
+        assert!(play(seek(3000)) < 7000);
     }
 
     #[test]
@@ -1237,7 +1429,7 @@ mod tests {
     #[test]
     fn transport_commands_do_not_click_inside_a_repeat() {
         for at in (6700..7010).step_by(7) {
-            for command in [Command::Pause, Command::Stop, Command::Seek(2000)] {
+            for command in [Command::Pause, Command::Stop, seek(2000)] {
                 let mut rig = Rig::new(None);
                 let actions = [repeat(1000, 7000, None)];
                 let song = deck_with(constant(1.0, 10_000), &actions, AtEnd::Stop);
@@ -1251,5 +1443,174 @@ mod tests {
                 assert!(step <= 1.01 / FADE as f32, "salto de {step} em {at}");
             }
         }
+    }
+
+    fn hold(start: u64, end: u64) -> Command {
+        let song = SongId::FIRST;
+        Command::Hold { song, start, end }
+    }
+
+    fn schedule(at: u64, to: u64) -> Command {
+        let song = SongId::FIRST;
+        Command::ScheduleJump { song, at, to }
+    }
+
+    /// Posição ao fim de `total` frames, igual com qualquer bloco, sem saltos no volume.
+    fn position_after(
+        actions: &[Action],
+        total: usize,
+        commands: impl Fn() -> Vec<(usize, Command)>,
+    ) -> u64 {
+        let render = |block, song| {
+            let mut rig = Rig::new(None);
+            let mut all = vec![
+                (0, Command::Cue(deck_with(song, actions, AtEnd::Stop))),
+                (0, Command::Play),
+            ];
+            all.extend(commands());
+            let out = play_in_blocks(&mut rig, block, total, all);
+            (out, rig.clock.transport().1)
+        };
+        let reference = render(1, ramp(20_000));
+        for block in BLOCKS {
+            assert!(render(block, ramp(20_000)) == reference, "bloco de {block}");
+        }
+        // Começa em silêncio: um ataque no primeiro frame não seria um clique do motor.
+        let level = |i: usize| (i as f32 / FADE as f32).min(1.0);
+        let level = song(vec![vec![(0..20_000).map(level).collect()]]);
+        let step = largest_step(&render(64, level).0);
+        assert!(step <= 2.01 / FADE as f32, "salto de {step}");
+        reference.1
+    }
+
+    #[test]
+    fn a_scheduled_jump_happens_on_the_exact_frame_in_both_directions() {
+        for to in [0, 100, 2000, 15_000] {
+            let end = position_after(&[], 6500, || vec![(1000, schedule(6000, to))]);
+            assert_eq!(end, to + 500);
+        }
+        // Só uma vez, e a última ordem vale.
+        let once = position_after(&[], 12_000, || {
+            vec![(100, schedule(5000, 9000)), (200, schedule(6000, 1000))]
+        });
+        assert_eq!(once, 7000);
+        let cancelled = position_after(&[], 7000, || {
+            vec![(100, schedule(5000, 9000)), (200, Command::CancelJump)]
+        });
+        assert_eq!(cancelled, 7000);
+        // Atrasada: é descartada, sem saltar fora de hora.
+        let late = position_after(&[], 7000, || vec![(6000, schedule(5000, 9000))]);
+        assert_eq!(late, 7000);
+    }
+
+    #[test]
+    fn holding_repeats_a_section_until_released() {
+        let held = || vec![(3000, hold(2000, 8000))];
+        assert_eq!(position_after(&[], 8500, held), 2500);
+        assert_eq!(position_after(&[], 8000 + 6000 * 3 + 500, held), 2500);
+
+        let released = || vec![(3000, hold(2000, 8000)), (9000, Command::ReleaseRepeat)];
+        assert_eq!(position_after(&[], 14_500, released), 8500);
+        let left = || vec![(3000, hold(2000, 8000)), (9000, schedule(5000, 12_000))];
+        assert_eq!(position_after(&[], 8000 + 3000 + 500, left), 12_500);
+    }
+
+    #[test]
+    fn the_operator_wins_over_a_repeat_of_the_timeline() {
+        let actions = [repeat(1000, 7000, None)];
+        // O compasso termina junto com o trecho, um pouco antes ou um pouco depois.
+        for at in [6990, 7000, 7010] {
+            let end = position_after(&actions, at as usize + 500, || {
+                vec![(100, schedule(at, 12_000))]
+            });
+            assert_eq!(end, 12_500, "salto em {at}");
+        }
+        for end in [6990, 7000, 7010] {
+            let position = position_after(&actions, end as usize + 500, || {
+                vec![(3000, hold(2000, end))]
+            });
+            assert_eq!(position, 2500, "trecho até {end}");
+        }
+    }
+
+    #[test]
+    fn holding_inside_a_repeat_keeps_its_count() {
+        let actions = [repeat(1000, 11_000, Some(2))];
+        // Segunda passada: segura uma vez, libera e sai do trecho sem uma terceira.
+        let end = position_after(&actions, 10_000 + 1000 + 10_000 + 5000 + 500, || {
+            vec![(12_000, hold(2000, 7000)), (18_000, Command::ReleaseRepeat)]
+        });
+        assert_eq!(end, 11_500);
+    }
+
+    #[test]
+    fn a_jump_before_a_stop_avoids_it() {
+        let actions = [Action::Stop { at: 6000 }];
+        for at in [5900, 6000] {
+            let end = position_after(&actions, at as usize + 500, || {
+                vec![(100, schedule(at, 9000))]
+            });
+            assert_eq!(end, 9500, "salto em {at}");
+        }
+        let stopped = position_after(&actions, 7000, || vec![(100, schedule(6100, 9000))]);
+        assert_eq!(stopped, 6000);
+    }
+
+    #[test]
+    fn seeking_cancels_what_the_operator_had_scheduled() {
+        let end = position_after(&[], 12_240, || {
+            vec![
+                (100, schedule(9000, 100)),
+                (100, hold(2000, 8000)),
+                (1000, seek(3000)),
+            ]
+        });
+        assert_eq!(end, 14_000);
+    }
+
+    #[test]
+    fn commands_for_another_song_are_ignored() {
+        let mut rig = Rig::new(Some(ramp(10_000)));
+        rig.send(Command::Play);
+        let song = SongId::FIRST.next();
+        rig.send(Command::Seek { song, frame: 5000 });
+        rig.send(Command::Hold {
+            song,
+            start: 0,
+            end: 5000,
+        });
+        rig.send(Command::ScheduleJump {
+            song,
+            at: 500,
+            to: 0,
+        });
+        let outdated = Upcoming::new(7, song, Vec::new(), true);
+        rig.send(Command::Queue(Box::new(outdated)));
+
+        assert_eq!(rig.run(6000)[5999], 5999.0);
+        assert_eq!(rig.clock.activity(), Activity::default());
+        let Ok(Retired::Upcoming(returned)) = rig.retired.pop() else {
+            panic!("lista não devolvida");
+        };
+        assert_eq!(returned.serial, 7);
+    }
+
+    #[test]
+    fn reports_what_is_about_to_happen() {
+        let mut rig = Rig::new(Some(ramp(20_000)));
+        rig.send(Command::Play);
+        rig.send(hold(1000, 7000));
+        rig.send(schedule(15_000, 0));
+        rig.run(2000);
+        let expected = Activity {
+            wait: 0,
+            repeating: true,
+            jump_scheduled: true,
+        };
+        assert_eq!(rig.clock.activity(), expected);
+        rig.send(Command::ReleaseRepeat);
+        rig.send(Command::CancelJump);
+        rig.run(10);
+        assert_eq!(rig.clock.activity(), Activity::default());
     }
 }

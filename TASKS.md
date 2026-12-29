@@ -4,7 +4,8 @@
 > - **Segurar:** ainda não entrou; repetir os compassos atuais até liberar.
 > - **Voltar:** entrou atrasado; voltar compassos ou ir para uma marcação.
 > - **Avançar:** entrou adiantado ou pulou uma parte; ir para a marcação onde ele está.
-> - O salto ocorre no fim do compasso atual, com emenda sem clique, e o click segue no tempo.
+> - **Com a música tocando, saltos e correções sempre esperam o compasso**, com emenda sem clique e o click no tempo. Não há opção de executar na hora. Só Stop e Pause são imediatos.
+> - Ideias a avaliar na hora de trabalhar nele: botão único "Cantor perdeu", que segura os compassos atuais enquanto o operador decide; tocar no verso ou na marcação na tela para levar a banda até lá; voz na guia avisando a banda; detectar pelo microfone que o cantor não entrou, só como aviso.
 
 ## Fase 1: Motor de Áudio Multicanal e Relógio Mestre
 - [x] **1.1 Setup Inicial do Projeto Tauri v2 + Rust:**
@@ -46,12 +47,12 @@
   - **Carga durante o show:** carregar a próxima música, com muitos stems e resampling, enquanto a atual toca, sem xruns nem falta de memória.
   - **Memória:** teste que troca de música e reabre a saída centenas de vezes e confirma que a memória volta ao patamar inicial.
 
-- [ ] **1.4d Sequência Contínua e Ações na Linha do Tempo:**
+- [x] **1.4d Sequência Contínua e Ações na Linha do Tempo:**
   - Fila de próximas músicas dentro do motor. Cada música define o que ocorre no fim: **parar e esperar** (padrão), **seguir direto** (emenda no frame exato) ou **seguir após um tempo**.
   - Pré-carregar quantas músicas couberem no orçamento de RAM, não só a próxima: uma vinheta curta não dá tempo de carregar a seguinte. Se a próxima não estiver pronta, parar em silêncio e avisar, sem engasgar.
   - Ações presas a uma posição da música, executadas pela callback no frame exato, sem comando manual nem MIDI: **parar** e **repetir um trecho** (número fixo de vezes ou até o operador liberar, saindo no fim do trecho). A emenda da repetição não pode gerar clique.
   - Reordenar, inserir ou remover músicas da fila sem afetar a que está tocando.
-  - Marcações com nome em cada música (ex.: refrão, final), guardadas com as ações. Pular para uma delas, tocando ou não, sem clique.
+  - Marcações com nome em cada música (ex.: refrão, final), guardadas com as ações. Pular para uma delas sem clique: de imediato com a música parada, em um ponto agendado com ela tocando.
   - Base do Resgate do Cantor: **salto agendado** (ao chegar em um frame, ir para outro) e **repetição criada durante a música**, ambos com a emenda sem clique.
   - Testar sem hardware: emendas e repetições no frame exato com qualquer tamanho de bloco.
 
@@ -89,9 +90,10 @@
 - **Fase 3 — Redundância Master/Slave (OSC + MIDI).**
 - **Fase 4 — Setlist & UI de Palco:** inclui o pré-carregamento da próxima música.
   - O show é uma setlist, não uma linha do tempo única: trocar a ordem ou inserir músicas é arrastar um item.
+  - Salvar e abrir a sequência em arquivo: ordem, pastas, saídas e volumes das pistas, ações, marcações e o que ocorre no fim de cada música. Fechar o app não pode perder o show.
   - Cada música tem sua linha do tempo, com marcadores de ações (parar, repetir trecho) e envelope de andamento editável, ajustados à grade de compassos.
-  - Botões e atalhos para pular direto a uma marcação (refrão, final), na hora ou no fim do compasso atual, para não quebrar o tempo da banda (depende do mapa da 1.5).
-  - Resgate do Cantor: botões definitivos, atalhos e pedal. Ideias a avaliar: voz na guia avisando a banda ("voltando ao verso") e desfazer uma correção errada.
+  - Botões e atalhos para pular direto a uma marcação (refrão, final). Com a música tocando, sempre no fim do compasso atual (depende do mapa da 1.5).
+  - Resgate do Cantor: botões definitivos, atalhos e pedal. Avaliar as ideias do topo deste arquivo e como desfazer uma correção errada.
   - Ideia sem compromisso: ação de salto automático para uma marcação.
   - O tamanho do show não pode ser limitado pela RAM: só ficam na memória a música ativa e as próximas que couberem.
   - Conferência do show inteiro ao abrir a setlist: arquivos ausentes, corrompidos ou não suportados, e músicas que não cabem na memória, avisados antes do palco.

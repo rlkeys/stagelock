@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -15,14 +15,47 @@ pub enum TransportState {
 }
 
 const STATE_BITS: u32 = 2;
+const SONG_BITS: u32 = 19;
+
+/// Uma música colocada no motor. A mesma música colocada duas vezes recebe números diferentes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SongId(u32);
+
+impl SongId {
+    pub const FIRST: Self = Self(1);
+
+    /// Repete-se só depois de centenas de milhares de músicas.
+    pub fn next(self) -> Self {
+        Self(self.0 % ((1 << SONG_BITS) - 1) + 1)
+    }
+}
+
+/// Situação do transporte em um único instante.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Transport {
+    pub state: TransportState,
+    pub song: Option<SongId>,
+    pub position: u64,
+}
+
+/// O que está prestes a mudar o curso da música, para a UI.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Activity {
+    /// Silêncio que falta para a próxima música.
+    pub wait: u64,
+    /// Está em um trecho que vai se repetir.
+    pub repeating: bool,
+    pub jump_scheduled: bool,
+}
 
 /// Só a callback escreve, exceto quando não há saída aberta.
 #[derive(Debug, Default)]
 pub struct EngineClock {
     /// Frames entregues ao dispositivo desde o início do app. Nunca volta, nem ao trocar de saída.
     device_frames: AtomicU64,
-    /// Posição e estado no mesmo valor, para que nunca sejam lidos de momentos diferentes.
+    /// Posição, música e estado no mesmo valor, para que nunca sejam lidos de momentos diferentes.
     transport: AtomicU64,
+    activity: AtomicU64,
 }
 
 impl TransportState {
@@ -37,7 +70,7 @@ impl EngineClock {
         self.device_frames.load(Ordering::Acquire)
     }
 
-    pub fn transport(&self) -> (TransportState, u64) {
+    pub fn now(&self) -> Transport {
         let packed = self.transport.load(Ordering::Acquire);
         let state = match packed & ((1 << STATE_BITS) - 1) {
             1 => TransportState::Playing,
@@ -45,22 +78,52 @@ impl EngineClock {
             3 => TransportState::Waiting,
             _ => TransportState::Stopped,
         };
-        (state, packed >> STATE_BITS)
+        let song = (packed >> STATE_BITS) as u32 & ((1 << SONG_BITS) - 1);
+        Transport {
+            state,
+            song: (song != 0).then_some(SongId(song)),
+            position: packed >> (STATE_BITS + SONG_BITS),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn transport(&self) -> (TransportState, u64) {
+        let now = self.now();
+        (now.state, now.position)
+    }
+
+    pub fn activity(&self) -> Activity {
+        let packed = self.activity.load(Ordering::Relaxed);
+        Activity {
+            wait: packed >> 2,
+            repeating: packed & 1 != 0,
+            jump_scheduled: packed & 2 != 0,
+        }
+    }
+
+    pub(super) fn set_activity(&self, activity: Activity) {
+        let packed = (activity.wait << 2)
+            | (u64::from(activity.jump_scheduled) << 1)
+            | u64::from(activity.repeating);
+        self.activity.store(packed, Ordering::Relaxed);
     }
 
     pub(super) fn advance_device(&self, frames: u64) {
         self.device_frames.fetch_add(frames, Ordering::Release);
     }
 
-    pub(super) fn set_transport(&self, state: TransportState, position: u64) {
-        let state = match state {
+    pub(super) fn set_transport(&self, now: Transport) {
+        let state = match now.state {
             TransportState::Stopped => 0,
             TransportState::Playing => 1,
             TransportState::Paused => 2,
             TransportState::Waiting => 3,
         };
-        self.transport
-            .store((position << STATE_BITS) | state, Ordering::Release);
+        let song = now.song.map_or(0, |song| u64::from(song.0));
+        self.transport.store(
+            (now.position << (STATE_BITS + SONG_BITS)) | (song << STATE_BITS) | state,
+            Ordering::Release,
+        );
     }
 }
 
@@ -81,8 +144,38 @@ mod tests {
             TransportState::Waiting,
             TransportState::Stopped,
         ] {
-            clock.set_transport(state, position);
-            assert_eq!(clock.transport(), (state, position));
+            for song in [
+                None,
+                Some(SongId::FIRST),
+                Some(SongId((1 << SONG_BITS) - 1)),
+            ] {
+                let now = Transport {
+                    state,
+                    song,
+                    position,
+                };
+                clock.set_transport(now);
+                assert_eq!(clock.now(), now);
+            }
+        }
+    }
+
+    #[test]
+    fn song_numbers_wrap_without_using_zero() {
+        assert_eq!(SongId((1 << SONG_BITS) - 1).next(), SongId::FIRST);
+    }
+
+    #[test]
+    fn activity_is_read_back() {
+        let clock = EngineClock::default();
+        for (repeating, jump_scheduled) in [(true, false), (false, true)] {
+            let activity = Activity {
+                wait: 1 << 40,
+                repeating,
+                jump_scheduled,
+            };
+            clock.set_activity(activity);
+            assert_eq!(clock.activity(), activity);
         }
     }
 }

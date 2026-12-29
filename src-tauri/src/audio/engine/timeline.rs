@@ -4,15 +4,28 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use serde::{Deserialize, Serialize};
+
 const FADE_MS: u32 = 5;
 const MIN_REPEAT_MS: u32 = 100;
 
-/// Duração dos fades do transporte e do crossfade das repetições.
+/// Duração dos fades do transporte e do crossfade dos saltos e repetições.
 pub fn fade_frames(sample_rate: u32) -> u32 {
     (sample_rate * FADE_MS / 1000).max(1)
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// Frame mais próximo em outra taxa. Zero em `from` indica que já está na taxa certa.
+pub fn convert_frame(frame: u64, from: u32, to: u32) -> u64 {
+    if from == 0 || from == to {
+        return frame;
+    }
+    let (from, to) = (u128::from(from), u128::from(to));
+    let converted = (u128::from(frame) * to + from / 2) / from;
+    u64::try_from(converted).unwrap_or(u64::MAX)
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum AtEnd {
     /// Prepara a próxima música, parada no início.
     #[default]
@@ -25,6 +38,13 @@ pub enum AtEnd {
 
 impl AtEnd {
     const TAG_BITS: u32 = 2;
+
+    pub fn at_rate(self, from: u32, to: u32) -> Self {
+        match self {
+            Self::ContinueAfter(frames) => Self::ContinueAfter(convert_frame(frames, from, to)),
+            other => other,
+        }
+    }
 
     fn pack(self) -> u64 {
         match self {
@@ -43,7 +63,8 @@ impl AtEnd {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Action {
     /// Pausa neste frame, já em silêncio. O Play continua dele.
     Stop {
@@ -52,8 +73,26 @@ pub enum Action {
     Repeat(Repeat),
 }
 
+impl Action {
+    /// O arredondamento não pode levar o fim de um trecho para além do fim da música.
+    pub fn at_rate(self, from: u32, to: u32, song_frames: u64) -> Self {
+        let convert = |frame| match convert_frame(frame, from, to) {
+            converted if converted == song_frames + 1 && from != to => song_frames,
+            converted => converted,
+        };
+        match self {
+            Self::Stop { at } => Self::Stop { at: convert(at) },
+            Self::Repeat(repeat) => Self::Repeat(Repeat {
+                start: convert(repeat.start),
+                end: convert(repeat.end),
+                ..repeat
+            }),
+        }
+    }
+}
+
 /// Trecho repetido, de `start` até antes de `end`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Repeat {
     pub start: u64,
     pub end: u64,
@@ -151,7 +190,12 @@ impl Timeline {
     }
 }
 
-fn check_repeat(repeat: &Repeat, song_frames: u64, sample_rate: u32) -> Result<(), TimelineError> {
+/// Validação de um trecho, dentro ou fora da linha do tempo.
+pub fn check_repeat(
+    repeat: &Repeat,
+    song_frames: u64,
+    sample_rate: u32,
+) -> Result<(), TimelineError> {
     if repeat.end > song_frames {
         return Err(TimelineError::OutOfSong);
     }
@@ -256,5 +300,45 @@ mod tests {
         }
         timeline.set_at_end(AtEnd::ContinueAfter(0));
         assert_eq!(timeline.at_end(), AtEnd::Continue);
+    }
+
+    #[test]
+    fn frames_are_converted_between_rates() {
+        assert_eq!(convert_frame(44_100, 44_100, 48_000), 48_000);
+        assert_eq!(convert_frame(1, 48_000, 44_100), 1);
+        assert_eq!(convert_frame(77, 0, 48_000), 77);
+        assert_eq!(convert_frame(u64::MAX, 1, 48_000), u64::MAX);
+        let end = Action::Repeat(Repeat {
+            start: 0,
+            end: 48_001,
+            passes: None,
+        });
+        assert_eq!(
+            end.at_rate(96_000, 48_000, 24_000),
+            Action::Repeat(Repeat {
+                start: 0,
+                end: 24_000,
+                passes: None
+            })
+        );
+    }
+
+    #[test]
+    fn uses_the_json_format_expected_from_the_ui() {
+        let json = serde_json::json!([
+            { "stop": { "at": 5 } },
+            { "repeat": { "start": 1, "end": 2, "passes": null } }
+        ]);
+        let actions = [
+            Action::Stop { at: 5 },
+            Action::Repeat(Repeat {
+                start: 1,
+                end: 2,
+                passes: None,
+            }),
+        ];
+        assert_eq!(serde_json::to_value(actions).expect("JSON"), json);
+        let after = serde_json::to_value(AtEnd::ContinueAfter(9)).expect("JSON");
+        assert_eq!(after, serde_json::json!({ "continueAfter": 9 }));
     }
 }

@@ -7,12 +7,12 @@ use std::path::PathBuf;
 use audio::EngineInfo;
 use audio::control::{AudioControl, OutputStatus};
 use audio::device::DeviceList;
+use audio::engine::clock::SongId;
 use audio::engine::mixer::TrackSettings;
 use audio::engine::output::{OutputInfo, OutputRequest};
+use audio::engine::timeline::AtEnd;
 use audio::engine::{Engine, MixerStatus, TransportStatus};
-use audio::loader::library::SongLibrary;
-use audio::loader::{LoadProgress, SongSummary};
-use tauri::ipc::Channel;
+use audio::sequence::{EntryId, EntrySettings, Marker, Sequence, SequenceStatus};
 use tauri::{RunEvent, State};
 
 #[tauri::command]
@@ -29,29 +29,72 @@ async fn list_audio_devices(audio: State<'_, AudioControl>) -> Result<DeviceList
         .map_err(|error| error.to_string())
 }
 
-/// Carrega os stems de uma pasta na taxa do dispositivo. Cancela um carregamento em andamento.
+/// Músicas do show, na ordem, com o andamento do carregamento.
 #[tauri::command]
-async fn load_song(
-    library: State<'_, SongLibrary>,
+fn sequence_status(sequence: State<'_, Sequence>) -> SequenceStatus {
+    sequence.status()
+}
+
+/// Insere uma pasta de stems antes da posição `index`. Ela é carregada em segundo plano.
+#[tauri::command]
+fn insert_song(
+    sequence: State<'_, Sequence>,
+    index: usize,
     folder: PathBuf,
-    sample_rate: u32,
-    on_progress: Channel<LoadProgress>,
-) -> Result<SongSummary, String> {
-    let library = library.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        library.load(&folder, sample_rate, |progress| {
-            // A janela pode ter sido fechada; o carregamento não depende dela.
-            let _ = on_progress.send(progress);
-        })
-    })
-    .await
-    .map_err(|error| error.to_string())?
-    .map_err(|error| error.to_string())
+    settings: EntrySettings,
+) -> Result<EntryId, String> {
+    sequence
+        .insert(index, folder, settings)
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-fn cancel_song_load(library: State<'_, SongLibrary>) {
-    library.cancel();
+fn move_song(sequence: State<'_, Sequence>, id: EntryId, index: usize) -> Result<(), String> {
+    sequence
+        .move_to(id, index)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn remove_song(sequence: State<'_, Sequence>, id: EntryId) -> Result<(), String> {
+    sequence.remove(id).map_err(|error| error.to_string())
+}
+
+/// Substitui os ajustes de uma música que não está no motor.
+#[tauri::command]
+fn configure_song(
+    sequence: State<'_, Sequence>,
+    id: EntryId,
+    settings: EntrySettings,
+) -> Result<(), String> {
+    sequence
+        .configure(id, settings)
+        .map_err(|error| error.to_string())
+}
+
+/// Muda o que ocorre no fim da música, mesmo com ela tocando.
+#[tauri::command]
+fn set_song_end(sequence: State<'_, Sequence>, id: EntryId, at_end: AtEnd) -> Result<(), String> {
+    sequence
+        .set_at_end(id, at_end)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn set_song_markers(
+    sequence: State<'_, Sequence>,
+    id: EntryId,
+    markers: Vec<Marker>,
+) -> Result<(), String> {
+    sequence
+        .set_markers(id, markers)
+        .map_err(|error| error.to_string())
+}
+
+/// Lê de novo os arquivos de uma música que falhou ou mudou.
+#[tauri::command]
+fn reload_song(sequence: State<'_, Sequence>, id: EntryId) -> Result<(), String> {
+    sequence.reload(id).map_err(|error| error.to_string())
 }
 
 /// Abre a interface de áudio, em silêncio. Recusa se uma música estiver tocando.
@@ -82,26 +125,35 @@ fn output_status(audio: State<'_, AudioControl>) -> OutputStatus {
     audio.output_status()
 }
 
-/// Coloca no motor a última música carregada, parada no início. `tracks` segue a ordem dos stems.
+/// Coloca a música no motor, parada no início.
 #[tauri::command]
-fn cue_song(
-    library: State<'_, SongLibrary>,
-    engine: State<'_, Engine>,
-    tracks: Vec<TrackSettings>,
+fn go_to_song(sequence: State<'_, Sequence>, id: EntryId) -> Result<SongId, String> {
+    sequence.go_to(id).map_err(|error| error.to_string())
+}
+
+/// Vai a uma marcação da música atual. Com ela tocando, `at` é o frame em que o salto ocorre.
+#[tauri::command]
+fn go_to_marker(
+    sequence: State<'_, Sequence>,
+    song: SongId,
+    marker: usize,
+    at: Option<u64>,
 ) -> Result<(), String> {
-    let song = library.current().ok_or("nenhuma música foi carregada")?;
-    engine.cue(song, &tracks).map_err(|error| error.to_string())
+    sequence
+        .go_to_marker(song, marker, at)
+        .map_err(|error| error.to_string())
 }
 
 /// Altera volume, mute, solo e saída de uma pista. Pode ser chamado a cada movimento do fader.
 #[tauri::command]
 fn set_track(
-    engine: State<'_, Engine>,
+    sequence: State<'_, Sequence>,
+    song: SongId,
     index: usize,
     settings: TrackSettings,
 ) -> Result<(), String> {
-    engine
-        .set_track(index, settings)
+    sequence
+        .set_track(song, index, settings)
         .map_err(|error| error.to_string())
 }
 
@@ -126,8 +178,39 @@ fn stop(engine: State<'_, Engine>) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn seek(engine: State<'_, Engine>, frame: u64) -> Result<(), String> {
-    engine.seek(frame).map_err(|error| error.to_string())
+fn seek(engine: State<'_, Engine>, song: SongId, frame: u64) -> Result<(), String> {
+    engine.seek(song, frame).map_err(|error| error.to_string())
+}
+
+/// Ao chegar a `at`, segue de `to`, sem perder o tempo.
+#[tauri::command]
+fn schedule_jump(engine: State<'_, Engine>, song: SongId, at: u64, to: u64) -> Result<(), String> {
+    engine
+        .schedule_jump(song, at, to)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn cancel_jump(engine: State<'_, Engine>) -> Result<(), String> {
+    engine.cancel_jump().map_err(|error| error.to_string())
+}
+
+/// Repete um trecho da música atual até `release_repeat`.
+#[tauri::command]
+fn hold_section(
+    engine: State<'_, Engine>,
+    song: SongId,
+    start: u64,
+    end: u64,
+) -> Result<(), String> {
+    engine
+        .hold(song, start, end)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn release_repeat(engine: State<'_, Engine>) -> Result<(), String> {
+    engine.release_repeat().map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -143,27 +226,39 @@ pub fn run() {
     tracing_subscriber::fmt::init();
     let engine = Engine::default();
     let audio = AudioControl::spawn(engine.clone()).expect("falha ao iniciar o controle de áudio");
+    let sequence = Sequence::spawn(engine.clone()).expect("falha ao iniciar o pré-carregamento");
     tracing::info!(info = ?audio.info(), "iniciando StageLock");
 
     tauri::Builder::default()
         .manage(audio.clone())
         .manage(engine)
-        .manage(SongLibrary::default())
+        .manage(sequence)
         .invoke_handler(tauri::generate_handler![
             engine_info,
             list_audio_devices,
-            load_song,
-            cancel_song_load,
+            sequence_status,
+            insert_song,
+            move_song,
+            remove_song,
+            configure_song,
+            set_song_end,
+            set_song_markers,
+            reload_song,
             open_output,
             close_output,
             output_status,
-            cue_song,
+            go_to_song,
+            go_to_marker,
             set_track,
             mixer_status,
             play,
             pause,
             stop,
             seek,
+            schedule_jump,
+            cancel_jump,
+            hold_section,
+            release_repeat,
             transport_status
         ])
         .build(tauri::generate_context!())

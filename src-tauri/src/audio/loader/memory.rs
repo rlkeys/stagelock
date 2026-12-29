@@ -16,6 +16,20 @@ pub fn available_bytes() -> Result<u64, LoadError> {
     Ok(system.available_memory())
 }
 
+/// RAM instalada, ou zero se não for possível consultar.
+pub fn total_bytes() -> u64 {
+    let Ok(mut system) = System::new() else {
+        return 0;
+    };
+    system.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
+    system.total_memory()
+}
+
+/// Memória livre que permite usar `bytes`, descontada a reserva do sistema.
+pub fn with_reserve(bytes: u64) -> u64 {
+    bytes.saturating_add(RESERVE_BYTES)
+}
+
 fn pcm_bytes(frames: u64, channels: usize) -> u64 {
     frames
         .saturating_mul(channels as u64)

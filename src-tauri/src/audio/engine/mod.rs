@@ -16,16 +16,18 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use serde::Serialize;
 
 use super::loader::Song;
-use clock::{EngineClock, TransportState};
+use clock::{EngineClock, SongId, Transport, TransportState};
 use health::{HealthStatus, OutputStats};
 use mixer::{Deck, MAX_GAIN, MixControls, TrackSettings};
 use output::{OpenOutput, OutputError};
 pub use render::Renderer;
-use render::{Command, Retired};
-use timeline::Timeline;
+use render::{Command, Retired, Upcoming};
+use timeline::{Action, AtEnd, Repeat, Timeline, TimelineError};
 
 const COMMAND_QUEUE: usize = 64;
 const RETIRED_QUEUE: usize = 8;
+/// Antecedência de um salto, para a ordem chegar à callback a tempo.
+const JUMP_NOTICE_MS: u64 = 100;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum EngineError {
@@ -47,6 +49,14 @@ pub enum EngineError {
     Route(usize),
     #[error("a saída de áudio não está respondendo")]
     NotResponding,
+    #[error("a música já mudou")]
+    SongChanged,
+    #[error("o destino está fora da música")]
+    OutOfSong,
+    #[error("o ponto do salto já passou ou está perto demais")]
+    TooLate,
+    #[error(transparent)]
+    Timeline(#[from] TimelineError),
     #[error("pare a reprodução antes de trocar ou fechar a saída de áudio")]
     Playing,
 }
@@ -55,6 +65,8 @@ pub enum EngineError {
 #[serde(rename_all = "camelCase")]
 pub struct TransportStatus {
     pub state: TransportState,
+    /// Identifica a música nos comandos. `None` sem música preparada.
+    pub song: Option<SongId>,
     pub position_frames: u64,
     /// Relógio mestre: frames entregues ao dispositivo.
     pub device_frames: u64,
@@ -62,6 +74,11 @@ pub struct TransportStatus {
     pub sample_rate: Option<u32>,
     /// `None` sem música preparada.
     pub song_frames: Option<u64>,
+    /// Silêncio que falta para a próxima música, no estado `waiting`.
+    pub wait_frames: u64,
+    /// Está em um trecho que vai se repetir.
+    pub repeating: bool,
+    pub jump_scheduled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -93,27 +110,173 @@ struct Shared {
     control: Mutex<Control>,
 }
 
-#[derive(Default)]
+/// Música com os ajustes das pistas e a linha do tempo, pronta para o motor.
+pub struct SongSetup {
+    song: Arc<Song>,
+    /// Compartilhados com a callback.
+    controls: Arc<MixControls>,
+    timeline: Arc<Timeline>,
+    /// Número dado por quem montou a música, para reconhecê-la depois.
+    tag: u32,
+}
+
+impl SongSetup {
+    /// Vale mesmo com a música tocando.
+    pub fn set_at_end(&self, at_end: AtEnd) {
+        self.timeline.set_at_end(at_end);
+    }
+
+    pub fn stem_name(&self, index: usize) -> Option<&str> {
+        self.song.stems.get(index).map(|stem| stem.name.as_str())
+    }
+}
+
+#[derive(Clone)]
+struct Item {
+    id: SongId,
+    setup: Arc<SongSetup>,
+}
+
+impl Item {
+    fn deck(&self) -> Deck {
+        Deck::new(
+            self.id,
+            Arc::clone(&self.setup.song),
+            Arc::clone(&self.setup.controls),
+            Arc::clone(&self.setup.timeline),
+        )
+    }
+}
+
+/// Lista de próximas músicas que a callback ainda pode usar.
+struct SentList {
+    serial: u64,
+    items: Vec<Item>,
+}
+
 struct Control {
     output: Option<Link>,
-    cued: Option<Cued>,
+    retired: Option<Consumer<Retired>>,
+    /// Devolvido pela callback, para ser desalocado sem segurar o lock.
+    unused: Vec<Retired>,
+    current: Option<Item>,
+    queue: Vec<Item>,
+    /// Há músicas depois da fila que ainda não estão prontas.
+    more_pending: bool,
+    /// A callback ainda não recebeu a fila atual.
+    queue_changed: bool,
+    /// Da mais antiga para a mais nova.
+    sent: Vec<SentList>,
+    last_serial: u64,
+    next_id: SongId,
 }
 
-struct Cued {
-    song: Arc<Song>,
-    /// Compartilhado com a callback.
-    controls: Arc<MixControls>,
-    /// Compartilhada com a callback.
-    timeline: Arc<Timeline>,
+impl Default for Control {
+    fn default() -> Self {
+        Self {
+            output: None,
+            retired: None,
+            unused: Vec::new(),
+            current: None,
+            queue: Vec::new(),
+            more_pending: false,
+            queue_changed: false,
+            sent: Vec::new(),
+            last_serial: 0,
+            next_id: SongId::FIRST,
+        }
+    }
 }
 
-impl Cued {
-    fn deck(&self) -> Box<Deck> {
-        Box::new(Deck::new(
-            Arc::clone(&self.song),
-            Arc::clone(&self.controls),
-            Arc::clone(&self.timeline),
-        ))
+impl Control {
+    fn item(&mut self, setup: &Arc<SongSetup>) -> Item {
+        let id = self.next_id;
+        self.next_id = id.next();
+        Item {
+            id,
+            setup: Arc::clone(setup),
+        }
+    }
+
+    /// Acompanha as músicas que a callback trocou sozinha.
+    /// Devolve a situação do transporte em que se baseou.
+    fn sync(&mut self, clock: &EngineClock) -> Transport {
+        // Lido antes da fila: uma lista substituída antes desta leitura já foi devolvida.
+        let now = clock.now();
+        let playing = now.song;
+        if let Some(retired) = &mut self.retired {
+            while let Ok(unused) = retired.pop() {
+                if let Retired::Upcoming(list) = &unused {
+                    self.sent.retain(|sent| sent.serial != list.serial);
+                }
+                self.unused.push(unused);
+            }
+        }
+        if playing != self.current.as_ref().map(|item| item.id) {
+            // A lista mais antiga é a que está em uso; as demais ainda não foram lidas.
+            let found = self.sent.iter().find_map(|list| {
+                let index = list
+                    .items
+                    .iter()
+                    .position(|item| Some(item.id) == playing)?;
+                list.items.get(..=index)
+            });
+            // Sem ela, a callback ainda não recebeu a última troca.
+            if let Some(played) = found {
+                self.current = played.last().cloned();
+                self.queue
+                    .retain(|item| played.iter().all(|played| played.id != item.id));
+                // Substituir a lista também libera a memória das músicas que ela já tocou.
+                self.queue_changed = true;
+            }
+        }
+        if self.queue_changed {
+            self.send_queue();
+        }
+        now
+    }
+
+    fn upcoming(&mut self) -> Option<Box<Upcoming>> {
+        let after = self.current.as_ref()?.id;
+        self.last_serial += 1;
+        let decks = self.queue.iter().map(Item::deck).collect();
+        let list = Upcoming::new(self.last_serial, after, decks, self.more_pending);
+        Some(Box::new(list))
+    }
+
+    /// Se a fila de comandos estiver cheia, tenta de novo na próxima chamada.
+    fn send_queue(&mut self) {
+        if self.output.is_none() {
+            return;
+        }
+        let Some(upcoming) = self.upcoming() else {
+            return;
+        };
+        let sent = self
+            .output
+            .as_mut()
+            .map(|o| o.send(Command::Queue(upcoming)));
+        if sent == Some(Ok(())) {
+            self.remember_sent();
+        }
+    }
+
+    fn remember_sent(&mut self) {
+        self.queue_changed = false;
+        self.sent.push(SentList {
+            serial: self.last_serial,
+            items: self.queue.clone(),
+        });
+    }
+
+    /// A saída e a música atual, se for esta.
+    fn output_for(&mut self, song: SongId) -> Result<(&mut Link, &Item), EngineError> {
+        let output = self.output.as_mut().ok_or(EngineError::NoOutput)?;
+        let item = self.current.as_ref().ok_or(EngineError::NoSong)?;
+        if item.id != song {
+            return Err(EngineError::SongChanged);
+        }
+        Ok((output, item))
     }
 }
 
@@ -124,6 +287,16 @@ struct Link {
 }
 
 impl Link {
+    fn check_rate(&self, song: &Song) -> Result<(), EngineError> {
+        if song.sample_rate == self.sample_rate {
+            return Ok(());
+        }
+        Err(EngineError::SampleRate {
+            song: song.sample_rate,
+            output: self.sample_rate,
+        })
+    }
+
     fn send(&mut self, command: Command) -> Result<(), EngineError> {
         self.commands
             .push(command)
@@ -131,81 +304,104 @@ impl Link {
     }
 }
 
-/// Saída em uso pelo motor. Só a `audio-control` a possui; feche com `Engine::close_output`.
-pub struct ActiveOutput {
-    pub device: OpenOutput,
-    /// Músicas substituídas pela callback.
-    retired: Consumer<Retired>,
-}
-
-impl ActiveOutput {
-    /// Desaloca as músicas que a callback devolveu. Chamar periodicamente.
-    pub fn drop_retired_songs(&mut self) {
-        while self.retired.pop().is_ok() {}
-    }
-}
-
 impl Engine {
     fn control(&self) -> MutexGuard<'_, Control> {
-        self.0
-            .control
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.synced().0
+    }
+
+    fn synced(&self) -> (MutexGuard<'_, Control>, Transport) {
+        let control = self.0.control.lock();
+        let mut control = control.unwrap_or_else(PoisonError::into_inner);
+        let now = control.sync(&self.0.clock);
+        (control, now)
+    }
+
+    /// Desaloca o que a callback devolveu e envia as mudanças pendentes da fila. Chamar
+    /// periodicamente, fora da callback.
+    pub fn collect_unused(&self) {
+        let unused = std::mem::take(&mut self.control().unused);
+        // Liberar gigabytes pode demorar: o lock já foi solto.
+        drop(unused);
     }
 
     /// Abre o dispositivo e passa a enviar os comandos a ele. A saída anterior já deve ter sido
-    /// fechada.
+    /// fechada. Só a `audio-control` guarda o resultado; feche com `close_output`.
     pub fn open_output(
         &self,
         sample_rate: u32,
         open: impl FnOnce(Renderer) -> Result<OpenOutput, OutputError>,
-    ) -> Result<ActiveOutput, OutputError> {
-        let (renderer, commands, retired) = self.prepare(sample_rate);
+    ) -> Result<OpenOutput, OutputError> {
+        let (renderer, commands) = self.prepare(sample_rate);
         let device = open(renderer)?;
         self.connect(commands, sample_rate, Arc::clone(&device.stats));
-        Ok(ActiveOutput { device, retired })
+        Ok(device)
     }
 
     /// Fecha o dispositivo. Antes, use `disconnect`.
-    pub fn close_output(&self, output: ActiveOutput) {
+    pub fn close_output(&self, output: OpenOutput) {
         drop(output);
         self.rewind();
+        self.collect_unused();
     }
 
     /// Fecha um dispositivo que falhou. A música que tocava fica pausada onde parou.
-    pub fn close_lost_output(&self, output: ActiveOutput) {
+    pub fn close_lost_output(&self, output: OpenOutput) {
         drop(output);
-        let (state, position) = self.0.clock.transport();
-        if state.is_running() {
-            self.0.clock.set_transport(TransportState::Paused, position);
+        let now = self.0.clock.now();
+        if now.state.is_running() {
+            self.0.clock.set_transport(Transport {
+                state: TransportState::Paused,
+                ..now
+            });
         }
+        self.collect_unused();
     }
 
     /// Volta ao início sem a callback, que é quem atualiza o transporte com a saída aberta.
     pub fn rewind(&self) {
-        self.0.clock.set_transport(TransportState::Stopped, 0);
+        let control = self.control();
+        self.rewind_to(control.current.as_ref());
     }
 
-    /// Cria o processamento de uma nova saída, com a música atual e seus ajustes, se ela servir para a
+    fn rewind_to(&self, current: Option<&Item>) {
+        self.0.clock.set_transport(Transport {
+            state: TransportState::Stopped,
+            song: current.map(|item| item.id),
+            position: 0,
+        });
+    }
+
+    /// Cria o processamento de uma nova saída, com a música atual e a fila, se servirem para a
     /// taxa. A posição deixada por uma saída que falhou é mantida.
-    fn prepare(&self, sample_rate: u32) -> (Renderer, Producer<Command>, Consumer<Retired>) {
+    fn prepare(&self, sample_rate: u32) -> (Renderer, Producer<Command>) {
         let (commands, command_receiver) = RingBuffer::new(COMMAND_QUEUE);
         let (retired_sender, retired) = RingBuffer::new(RETIRED_QUEUE);
         let mut control = self.control();
+        // `control` já recolheu tudo da saída anterior.
+        control.retired = Some(retired);
+        control.sent.clear();
         control
-            .cued
-            .take_if(|cued| cued.song.sample_rate != sample_rate);
-        if control.cued.is_none() {
-            self.rewind();
+            .current
+            .take_if(|item| item.setup.song.sample_rate != sample_rate);
+        if control.current.is_none() {
+            control.queue.clear();
+            control.more_pending = false;
+            control.queue_changed = false;
+            self.rewind_to(None);
+        }
+        let upcoming = control.upcoming();
+        if upcoming.is_some() {
+            control.remember_sent();
         }
         let renderer = Renderer::new(
             command_receiver,
             retired_sender,
             Arc::clone(&self.0.clock),
-            control.cued.as_ref().map(Cued::deck),
+            control.current.as_ref().map(|item| Box::new(item.deck())),
+            upcoming,
             sample_rate,
         );
-        (renderer, commands, retired)
+        (renderer, commands)
     }
 
     fn connect(&self, commands: Producer<Command>, sample_rate: u32, stats: Arc<OutputStats>) {
@@ -225,25 +421,27 @@ impl Engine {
     /// o app esteja encerrando (`force`).
     pub fn disconnect(&self, force: bool) -> Result<(), EngineError> {
         let mut control = self.control();
-        if !force && self.0.clock.transport().0.is_running() {
+        if !force && self.0.clock.now().state.is_running() {
             return Err(EngineError::Playing);
         }
         control.output = None;
         Ok(())
     }
 
-    /// Coloca a música no motor, parada no início. Se outra estiver tocando, ela sai com um fade.
+    /// Reúne uma música e seus ajustes para `cue` e `set_queue`.
     ///
     /// Exige os ajustes de todas as pistas: a guia e o click nunca passam por uma saída padrão.
-    pub fn cue(&self, song: Arc<Song>, tracks: &[TrackSettings]) -> Result<(), EngineError> {
-        let mut control = self.control();
-        let output = control.output.as_mut().ok_or(EngineError::NoOutput)?;
-        if song.sample_rate != output.sample_rate {
-            return Err(EngineError::SampleRate {
-                song: song.sample_rate,
-                output: output.sample_rate,
-            });
-        }
+    pub fn setup(
+        &self,
+        song: Arc<Song>,
+        tracks: &[TrackSettings],
+        actions: &[Action],
+        at_end: AtEnd,
+        tag: u32,
+    ) -> Result<Arc<SongSetup>, EngineError> {
+        let control = self.control();
+        let output = control.output.as_ref().ok_or(EngineError::NoOutput)?;
+        output.check_rate(&song)?;
         if tracks.len() != song.stems.len() {
             return Err(EngineError::TrackCount {
                 expected: song.stems.len(),
@@ -254,31 +452,89 @@ impl Engine {
             check_gain(index, track)?;
             check_route(index, track, output.stats.clips.channels())?;
         }
-        let cued = Cued {
+        let timeline = Timeline::new(actions, at_end, song.frames() as u64, song.sample_rate)?;
+        Ok(Arc::new(SongSetup {
             song,
             controls: Arc::new(MixControls::new(tracks)),
-            timeline: Arc::default(),
-        };
-        output.send(Command::Cue(cued.deck()))?;
-        control.cued = Some(cued);
+            timeline: Arc::new(timeline),
+            tag,
+        }))
+    }
+
+    /// Coloca a música no motor, parada no início, e esvazia a fila. Se outra estiver tocando, ela
+    /// sai com um fade.
+    pub fn cue(&self, setup: &Arc<SongSetup>) -> Result<SongId, EngineError> {
+        let mut control = self.control();
+        let item = control.item(setup);
+        let output = control.output.as_mut().ok_or(EngineError::NoOutput)?;
+        output.check_rate(&setup.song)?;
+        output.send(Command::Cue(Box::new(item.deck())))?;
+        let id = item.id;
+        control.current = Some(item);
+        control.queue.clear();
+        control.more_pending = false;
+        control.queue_changed = false;
+        control.sent.clear();
+        Ok(id)
+    }
+
+    /// Define as músicas que vêm depois da atual, sem afetá-la. `more_pending` avisa que há outras
+    /// depois delas, ainda não carregadas.
+    ///
+    /// Falha se a atual não for mais `after`: quem montou a lista precisa refazê-la.
+    pub fn set_queue(
+        &self,
+        after: SongId,
+        setups: &[Arc<SongSetup>],
+        more_pending: bool,
+    ) -> Result<(), EngineError> {
+        let mut control = self.control();
+        let (output, _) = control.output_for(after)?;
+        for setup in setups {
+            output.check_rate(&setup.song)?;
+        }
+        let queued = control.queue.iter().map(|item| &item.setup);
+        if control.more_pending == more_pending
+            && queued.len() == setups.len()
+            && queued.zip(setups).all(|(a, b)| Arc::ptr_eq(a, b))
+        {
+            return Ok(());
+        }
+        // As que já estavam na fila mantêm o número, para a UI e para `sync`.
+        let mut known = std::mem::take(&mut control.queue);
+        for setup in setups {
+            let index = known
+                .iter()
+                .position(|item| Arc::ptr_eq(&item.setup, setup));
+            let item = match index {
+                Some(index) => known.swap_remove(index),
+                None => control.item(setup),
+            };
+            control.queue.push(item);
+        }
+        control.more_pending = more_pending;
+        control.queue_changed = true;
+        control.send_queue();
         Ok(())
     }
 
-    /// Altera os ajustes de uma pista da música preparada, em qualquer estado do transporte.
-    pub fn set_track(&self, index: usize, settings: TrackSettings) -> Result<(), EngineError> {
-        let control = self.control();
-        let output = control.output.as_ref().ok_or(EngineError::NoOutput)?;
-        let cued = control.cued.as_ref().ok_or(EngineError::NoSong)?;
-        let current = cued
-            .controls
-            .get(index)
-            .ok_or(EngineError::NoTrack(index))?;
+    /// Altera os ajustes de uma pista da música atual, em qualquer estado do transporte.
+    pub fn set_track(
+        &self,
+        song: SongId,
+        index: usize,
+        settings: TrackSettings,
+    ) -> Result<(), EngineError> {
+        let mut control = self.control();
+        let (output, item) = control.output_for(song)?;
+        let controls = &item.setup.controls;
+        let current = controls.get(index).ok_or(EngineError::NoTrack(index))?;
         check_gain(index, &settings)?;
         // Após trocar de interface, a saída atual pode não existir; o volume ainda pode mudar.
         if settings.output != current.output {
             check_route(index, &settings, output.stats.clips.channels())?;
         }
-        cued.controls.set(index, settings);
+        controls.set(index, settings);
         Ok(())
     }
 
@@ -286,8 +542,9 @@ impl Engine {
         let control = self.control();
         let clips = control.output.as_ref().map(|output| &output.stats.clips);
         let channels = clips.map_or(0, |clips| clips.channels());
-        let tracks = control.cued.iter().flat_map(|cued| {
-            let stems = cued.song.stems.iter().zip(cued.controls.iter());
+        let tracks = control.current.iter().flat_map(|item| {
+            let setup = &item.setup;
+            let stems = setup.song.stems.iter().zip(setup.controls.iter());
             stems.map(|(stem, settings)| TrackStatus {
                 name: stem.name.clone(),
                 settings,
@@ -298,6 +555,19 @@ impl Engine {
             tracks: tracks.collect(),
             clipped_samples: clips.map(|clips| clips.totals()).unwrap_or_default(),
         }
+    }
+
+    /// `None` sem saída aberta.
+    pub fn sample_rate(&self) -> Option<u32> {
+        let control = self.control();
+        control.output.as_ref().map(|output| output.sample_rate)
+    }
+
+    /// Música atual e o número que ela recebeu em `setup`.
+    pub fn current(&self) -> Option<(SongId, u32)> {
+        let control = self.control();
+        let item = control.current.as_ref()?;
+        Some((item.id, item.setup.tag))
     }
 
     /// `None` sem saída aberta.
@@ -320,13 +590,51 @@ impl Engine {
     }
 
     /// Posições além do fim valem como o fim da música.
-    pub fn seek(&self, frame: u64) -> Result<(), EngineError> {
-        self.send_with_song(Command::Seek(frame))
+    pub fn seek(&self, song: SongId, frame: u64) -> Result<(), EngineError> {
+        let mut control = self.control();
+        let (output, _) = control.output_for(song)?;
+        output.send(Command::Seek { song, frame })
+    }
+
+    /// Ao chegar a `at`, segue de `to`, sem perder o tempo. Substitui o salto agendado antes.
+    pub fn schedule_jump(&self, song: SongId, at: u64, to: u64) -> Result<(), EngineError> {
+        let (mut control, now) = self.synced();
+        let (output, item) = control.output_for(song)?;
+        let frames = item.setup.song.frames() as u64;
+        if at > frames || to >= frames {
+            return Err(EngineError::OutOfSong);
+        }
+        check_notice(now, song, at, output.sample_rate)?;
+        output.send(Command::ScheduleJump { song, at, to })
+    }
+
+    pub fn cancel_jump(&self) -> Result<(), EngineError> {
+        self.send_with_song(Command::CancelJump)
+    }
+
+    /// Repete o trecho até `release_repeat`, sem alterar a linha do tempo da música.
+    pub fn hold(&self, song: SongId, start: u64, end: u64) -> Result<(), EngineError> {
+        let (mut control, now) = self.synced();
+        let (output, item) = control.output_for(song)?;
+        let repeat = Repeat {
+            start,
+            end,
+            passes: None,
+        };
+        let frames = item.setup.song.frames() as u64;
+        timeline::check_repeat(&repeat, frames, output.sample_rate)?;
+        check_notice(now, song, end, output.sample_rate)?;
+        output.send(Command::Hold { song, start, end })
+    }
+
+    /// Sai do trecho repetido ao fim da passada atual.
+    pub fn release_repeat(&self) -> Result<(), EngineError> {
+        self.send_with_song(Command::ReleaseRepeat)
     }
 
     fn send_with_song(&self, command: Command) -> Result<(), EngineError> {
         let mut control = self.control();
-        let has_song = control.cued.is_some();
+        let has_song = control.current.is_some();
         let output = control.output.as_mut().ok_or(EngineError::NoOutput)?;
         if !has_song {
             return Err(EngineError::NoSong);
@@ -335,15 +643,48 @@ impl Engine {
     }
 
     pub fn status(&self) -> TransportStatus {
-        let control = self.control();
-        let (state, position_frames) = self.0.clock.transport();
+        let (control, now) = self.synced();
+        let song = control.current.as_ref().map(|item| item.id);
+        // Uma troca recém-pedida ainda não chegou à callback.
+        let now = Some(now).filter(|now| now.song == song);
+        let activity = now.map(|_| self.0.clock.activity()).unwrap_or_default();
         TransportStatus {
-            state,
-            position_frames,
+            state: now.map_or(TransportState::Stopped, |now| now.state),
+            song,
+            position_frames: now.map_or(0, |now| now.position),
             device_frames: self.0.clock.device_frames(),
             sample_rate: control.output.as_ref().map(|output| output.sample_rate),
-            song_frames: control.cued.as_ref().map(|cued| cued.song.frames() as u64),
+            song_frames: control
+                .current
+                .as_ref()
+                .map(|item| item.setup.song.frames() as u64),
+            wait_frames: activity.wait,
+            repeating: activity.repeating,
+            jump_scheduled: activity.jump_scheduled,
         }
+    }
+}
+
+fn check_notice(
+    now: Transport,
+    song: SongId,
+    at: u64,
+    sample_rate: u32,
+) -> Result<(), EngineError> {
+    let position = if now.song == Some(song) {
+        now.position
+    } else {
+        0
+    };
+    let notice = if now.state == TransportState::Playing {
+        u64::from(sample_rate) * JUMP_NOTICE_MS / 1000
+    } else {
+        0
+    };
+    if at > position + notice {
+        Ok(())
+    } else {
+        Err(EngineError::TooLate)
     }
 }
 
@@ -371,6 +712,26 @@ mod tests {
     use crate::audio::loader::Stem;
     use crate::test_alloc::live_bytes;
     use assert_no_alloc::assert_no_alloc;
+
+    impl Engine {
+        /// Sem ações na linha do tempo.
+        pub fn cue_song(
+            &self,
+            song: Arc<Song>,
+            tracks: &[TrackSettings],
+        ) -> Result<SongId, EngineError> {
+            self.cue(&self.setup(song, tracks, &[], AtEnd::Stop, 0)?)
+        }
+
+        pub fn set_current_track(
+            &self,
+            index: usize,
+            settings: TrackSettings,
+        ) -> Result<(), EngineError> {
+            let song = self.status().song.unwrap_or(SongId::FIRST);
+            self.set_track(song, index, settings)
+        }
+    }
 
     fn song(sample_rate: u32) -> Arc<Song> {
         Arc::new(Song {
@@ -402,22 +763,22 @@ mod tests {
         let engine = Engine::default();
         assert_eq!(engine.play(), Err(EngineError::NoOutput));
         assert_eq!(
-            engine.cue(song(48_000), &[track(Pair(0))]),
+            engine.cue_song(song(48_000), &[track(Pair(0))]),
             Err(EngineError::NoOutput)
         );
 
-        let (_renderer, commands, _retired) = engine.prepare(48_000);
+        let (_renderer, commands) = engine.prepare(48_000);
         engine.connect(commands, 48_000, stats(2));
         assert_eq!(engine.play(), Err(EngineError::NoSong));
         assert_eq!(
-            engine.cue(song(44_100), &[track(Pair(0))]),
+            engine.cue_song(song(44_100), &[track(Pair(0))]),
             Err(EngineError::SampleRate {
                 song: 44_100,
                 output: 48_000
             })
         );
         engine
-            .cue(song(48_000), &[track(Pair(0))])
+            .cue_song(song(48_000), &[track(Pair(0))])
             .expect("preparar");
         for _ in 1..COMMAND_QUEUE {
             engine.play().expect("fila com espaço");
@@ -428,10 +789,10 @@ mod tests {
     #[test]
     fn the_output_cannot_be_replaced_while_playing_unless_forced() {
         let engine = Engine::default();
-        let (mut renderer, commands, _retired) = engine.prepare(48_000);
+        let (mut renderer, commands) = engine.prepare(48_000);
         engine.connect(commands, 48_000, stats(2));
         engine
-            .cue(song(48_000), &[track(Pair(0))])
+            .cue_song(song(48_000), &[track(Pair(0))])
             .expect("preparar");
         engine.play().expect("tocar");
         renderer.take_commands();
@@ -446,14 +807,14 @@ mod tests {
     #[test]
     fn a_new_output_keeps_the_song_and_the_clock_if_the_rate_matches() {
         let engine = Engine::default();
-        let (mut renderer, commands, _retired) = engine.prepare(48_000);
+        let (mut renderer, commands) = engine.prepare(48_000);
         engine.connect(commands, 48_000, stats(2));
         engine
-            .cue(song(48_000), &[track(Pair(0))])
+            .cue_song(song(48_000), &[track(Pair(0))])
             .expect("preparar");
         renderer.process(&mut [0.0; 20], 2);
 
-        let (mut renderer, commands, _retired) = engine.prepare(48_000);
+        let (mut renderer, commands) = engine.prepare(48_000);
         engine.connect(commands, 48_000, stats(2));
         engine.play().expect("tocar");
         let mut out = [0.0; 20];
@@ -470,30 +831,30 @@ mod tests {
     fn invalid_mixer_settings_are_refused_and_change_nothing() {
         let engine = Engine::default();
         assert_eq!(
-            engine.set_track(0, track(Mono(0))),
+            engine.set_current_track(0, track(Mono(0))),
             Err(EngineError::NoOutput)
         );
-        let (_renderer, commands, _retired) = engine.prepare(48_000);
+        let (_renderer, commands) = engine.prepare(48_000);
         engine.connect(commands, 48_000, stats(4));
         assert_eq!(
-            engine.set_track(0, track(Mono(0))),
+            engine.set_current_track(0, track(Mono(0))),
             Err(EngineError::NoSong)
         );
         assert_eq!(
-            engine.cue(song(48_000), &[]),
+            engine.cue_song(song(48_000), &[]),
             Err(EngineError::TrackCount {
                 expected: 1,
                 given: 0
             })
         );
         assert_eq!(
-            engine.cue(song(48_000), &[track(Mono(4))]),
+            engine.cue_song(song(48_000), &[track(Mono(4))]),
             Err(EngineError::Route(0))
         );
         assert_eq!(engine.mixer_status().tracks, []);
 
         engine
-            .cue(song(48_000), &[track(Pair(2))])
+            .cue_song(song(48_000), &[track(Pair(2))])
             .expect("preparar");
         let before = engine.mixer_status();
         for gain in [-0.1, MAX_GAIN + 0.1, f32::NAN, f32::INFINITY] {
@@ -501,16 +862,19 @@ mod tests {
                 gain,
                 ..track(Pair(2))
             };
-            assert_eq!(engine.set_track(0, settings), Err(EngineError::Gain(0)));
+            assert_eq!(
+                engine.set_current_track(0, settings),
+                Err(EngineError::Gain(0))
+            );
         }
         for output in [Mono(4), Pair(1), Pair(4)] {
             assert_eq!(
-                engine.set_track(0, track(output)),
+                engine.set_current_track(0, track(output)),
                 Err(EngineError::Route(0))
             );
         }
         assert_eq!(
-            engine.set_track(1, track(Mono(0))),
+            engine.set_current_track(1, track(Mono(0))),
             Err(EngineError::NoTrack(1))
         );
         assert_eq!(engine.mixer_status(), before);
@@ -519,20 +883,22 @@ mod tests {
     #[test]
     fn settings_survive_a_smaller_interface_and_missing_outputs_stay_silent() {
         let engine = Engine::default();
-        let (_renderer, commands, _retired) = engine.prepare(48_000);
+        let (_renderer, commands) = engine.prepare(48_000);
         engine.connect(commands, 48_000, stats(4));
         engine
-            .cue(song(48_000), &[track(Mono(3))])
+            .cue_song(song(48_000), &[track(Mono(3))])
             .expect("preparar");
         assert!(engine.mixer_status().tracks[0].output_available);
 
-        let (mut renderer, commands, _retired) = engine.prepare(48_000);
+        let (mut renderer, commands) = engine.prepare(48_000);
         engine.connect(commands, 48_000, stats(2));
         let quieter = TrackSettings {
             gain: 0.5,
             ..track(Mono(3))
         };
-        engine.set_track(0, quieter).expect("mudar só o volume");
+        engine
+            .set_current_track(0, quieter)
+            .expect("mudar só o volume");
         let status = engine.mixer_status();
         assert_eq!(status.tracks[0].settings, quieter);
         assert!(!status.tracks[0].output_available);
@@ -550,26 +916,249 @@ mod tests {
         let engine = Engine::default();
         let cycle = || {
             let mut out = [0_i32; 1024];
-            let (renderer, commands, mut retired) = engine.prepare(48_000);
+            let (renderer, commands) = engine.prepare(48_000);
             let stats = stats(2);
             engine.connect(commands, 48_000, Arc::clone(&stats));
             let mut callback = output::Callback::new(renderer, stats);
             for _ in 0..3 {
                 engine
-                    .cue(song(48_000), &[track(Pair(0))])
+                    .cue_song(song(48_000), &[track(Pair(0))])
                     .expect("preparar");
                 engine.play().expect("tocar");
                 assert_no_alloc(|| callback.fill(&mut out));
-                while retired.pop().is_ok() {}
+                engine.collect_unused();
             }
             engine.disconnect(true).expect("desconectar");
         };
-        // O primeiro ciclo inclui o que fica alocado uma única vez.
+        // Os primeiros ciclos incluem o que fica alocado uma única vez.
+        cycle();
         cycle();
         let baseline = live_bytes();
         for _ in 0..500 {
             cycle();
         }
         assert_eq!(live_bytes(), baseline);
+    }
+
+    /// Músicas de 1000 frames emendadas; o valor das amostras identifica cada uma.
+    struct Show {
+        engine: Engine,
+        renderer: Renderer,
+        setups: Vec<Arc<SongSetup>>,
+        first: SongId,
+    }
+
+    impl Show {
+        /// Toca a primeira de `count` músicas, com `queued` na fila.
+        fn new(count: usize, queued: &[usize]) -> Self {
+            let engine = Engine::default();
+            let (renderer, commands) = engine.prepare(48_000);
+            engine.connect(commands, 48_000, stats(2));
+            let setup = |index: usize| {
+                let song = Song {
+                    sample_rate: 48_000,
+                    stems: vec![Stem {
+                        name: String::new(),
+                        channels: vec![vec![index as f32; 1000]],
+                        unknown_delay: false,
+                    }],
+                    rejected_files: Vec::new(),
+                };
+                let tracks = [track(Pair(0))];
+                engine
+                    .setup(Arc::new(song), &tracks, &[], AtEnd::Continue, 0)
+                    .expect("preparar")
+            };
+            let setups: Vec<_> = (0..count).map(setup).collect();
+            let first = engine.cue(&setups[0]).expect("colocar");
+            let show = Self {
+                engine,
+                renderer,
+                setups,
+                first,
+            };
+            show.set_queue(queued).expect("fila");
+            show.engine.play().expect("tocar");
+            show
+        }
+
+        fn set_queue(&self, queued: &[usize]) -> Result<(), EngineError> {
+            let setups: Vec<_> = queued
+                .iter()
+                .map(|&index| Arc::clone(&self.setups[index]))
+                .collect();
+            let song = self.engine.status().song.expect("música atual");
+            self.engine.set_queue(song, &setups, false)
+        }
+
+        fn process(&mut self, frames: usize) -> f32 {
+            let mut out = vec![0.0; frames * 2];
+            self.renderer.process(&mut out, 2);
+            out[frames * 2 - 1]
+        }
+
+        /// Uma callback; devolve a última amostra.
+        fn run(&mut self, frames: usize) -> f32 {
+            self.renderer.take_commands();
+            self.process(frames)
+        }
+
+        /// Quem toca a cada 1000 frames, a partir do meio da música atual.
+        fn order(&mut self, count: usize) -> Vec<f32> {
+            (0..count)
+                .map(|_| {
+                    // Como faz a `audio-control`, várias vezes por música.
+                    self.engine.collect_unused();
+                    self.run(1000)
+                })
+                .collect()
+        }
+    }
+
+    #[test]
+    fn the_queue_can_change_while_a_song_plays() {
+        let mut show = Show::new(5, &[1, 2, 3]);
+        assert_eq!(show.run(500), 0.0);
+        show.set_queue(&[3, 1, 4]).expect("reordenar");
+        assert_eq!(show.engine.status().position_frames, 500);
+        assert_eq!(show.order(3), [3.0, 1.0, 4.0]);
+        assert_ne!(show.engine.status().song, Some(show.first));
+    }
+
+    /// A callback avança depois de o `Engine` enviar a lista e antes de recebê-la.
+    #[test]
+    fn a_queue_change_that_crosses_with_an_advance_loses_and_repeats_nothing() {
+        for (edited, expected) in [
+            // Reordenada: a 1 já começou e não toca de novo.
+            (vec![2, 1, 3], vec![1.0, 2.0, 3.0]),
+            // Removida tarde demais: continua, e as demais seguem.
+            (vec![3, 2], vec![1.0, 3.0, 2.0]),
+            (vec![4, 1], vec![1.0, 4.0]),
+        ] {
+            let mut show = Show::new(5, &[1, 2, 3]);
+            show.run(500);
+            show.set_queue(&edited).expect("editar");
+            let mut order = vec![show.process(1000)];
+            order.extend(show.order(expected.len() - 1));
+            assert_eq!(order, expected, "edição {edited:?}");
+        }
+    }
+
+    #[test]
+    fn several_songs_may_pass_before_the_engine_notices() {
+        let mut show = Show::new(5, &[1, 2, 3]);
+        show.run(500);
+        show.set_queue(&[1, 2, 3, 4]).expect("acrescentar");
+        assert_eq!(show.process(2000), 2.0);
+        assert_eq!(show.order(2), [3.0, 4.0]);
+    }
+
+    #[test]
+    fn commands_for_the_previous_song_are_refused() {
+        let mut show = Show::new(2, &[1]);
+        show.run(1500);
+        let old = show.first;
+        let engine = &show.engine;
+        let refused = Err(EngineError::SongChanged);
+        assert_eq!(engine.set_track(old, 0, track(Pair(0))), refused);
+        assert_eq!(engine.seek(old, 0), refused);
+        assert_eq!(engine.schedule_jump(old, 900, 0), refused);
+        assert_eq!(engine.set_queue(old, &[], false), refused);
+    }
+
+    #[test]
+    fn a_reopened_output_keeps_the_song_that_was_playing_and_the_queue() {
+        let mut show = Show::new(4, &[1, 2]);
+        // Avança sem que o `Engine` seja consultado antes da falha.
+        show.run(1500);
+        let (renderer, commands) = show.engine.prepare(48_000);
+        show.renderer = renderer;
+        show.engine.connect(commands, 48_000, stats(2));
+        assert_eq!(show.engine.status().position_frames, 500);
+        show.engine.play().expect("retomar");
+        assert_eq!(show.order(2), [2.0, 0.0]);
+    }
+
+    #[test]
+    fn cueing_forgets_the_old_queue() {
+        let mut show = Show::new(4, &[1, 2]);
+        show.run(500);
+        show.engine.cue(&show.setups[3]).expect("trocar");
+        // A callback ainda avança na fila antiga antes de receber a troca.
+        assert_eq!(show.process(1000), 1.0);
+        let song = show.engine.status().song;
+        show.run(1000);
+        assert_eq!(show.engine.status().song, song);
+        show.engine.play().expect("tocar");
+        assert_eq!(show.run(500), 3.0);
+        assert_eq!(show.run(1000), 0.0);
+        assert_eq!(show.engine.status().state, TransportState::Stopped);
+    }
+
+    #[test]
+    fn jumps_and_holds_are_validated() {
+        let engine = Engine::default();
+        let (mut renderer, commands) = engine.prepare(48_000);
+        engine.connect(commands, 48_000, stats(2));
+        let long = Arc::new(Song {
+            sample_rate: 48_000,
+            stems: vec![Stem {
+                name: String::new(),
+                channels: vec![vec![1.0; 50_000]],
+                unknown_delay: false,
+            }],
+            rejected_files: Vec::new(),
+        });
+        let song = engine.cue_song(long, &[track(Pair(0))]).expect("preparar");
+        engine.play().expect("tocar");
+        renderer.take_commands();
+        renderer.process(&mut [0.0; 20_000], 2);
+
+        let jump = |at, to| engine.schedule_jump(song, at, to);
+        assert_eq!(jump(14_800, 0), Err(EngineError::TooLate));
+        assert_eq!(jump(50_001, 0), Err(EngineError::OutOfSong));
+        assert_eq!(jump(20_000, 50_000), Err(EngineError::OutOfSong));
+        assert_eq!(jump(14_801, 0), Ok(()));
+        assert_eq!(engine.hold(song, 0, 14_800), Err(EngineError::TooLate));
+        assert_eq!(
+            engine.hold(song, 20_000, 20_100),
+            Err(EngineError::Timeline(TimelineError::ShortRepeat))
+        );
+        assert_eq!(engine.hold(song, 5000, 20_000), Ok(()));
+        renderer.take_commands();
+        renderer.process(&mut [0.0; 20], 2);
+        let status = engine.status();
+        assert!(status.repeating && status.jump_scheduled);
+        engine.cancel_jump().expect("cancelar");
+        engine.release_repeat().expect("liberar");
+        renderer.take_commands();
+        renderer.process(&mut [0.0; 20], 2);
+        let status = engine.status();
+        assert!(!status.repeating && !status.jump_scheduled);
+    }
+
+    #[test]
+    fn memory_does_not_grow_with_advances_and_queue_changes() {
+        let mut show = Show::new(2, &[]);
+        let mut cycle = || {
+            show.set_queue(&[1]).expect("fila");
+            show.run(700);
+            show.set_queue(&[1, 0]).expect("fila");
+            show.run(700);
+            show.set_queue(&[0]).expect("fila");
+            show.run(700);
+            show.engine.play().expect("tocar");
+            show.run(1);
+            show.engine.collect_unused();
+        };
+        for _ in 0..50 {
+            cycle();
+        }
+        let baseline = live_bytes();
+        for _ in 0..500 {
+            cycle();
+        }
+        let grown = live_bytes() as i64 - baseline as i64;
+        assert!(grown.abs() < 5000, "{grown} bytes");
     }
 }
