@@ -5,20 +5,25 @@
 
 pub mod clock;
 pub mod health;
+pub mod life_tone;
 pub mod mixer;
 pub mod output;
 mod render;
 pub mod timeline;
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 
 use rtrb::{Consumer, Producer, RingBuffer};
 use serde::Serialize;
 
+use super::click::ClickTrack;
+use super::click::sound::ClickSounds;
+use super::click::tempo::BeatGrid;
 use super::loader::Song;
 use clock::{EngineClock, SongId, Transport, TransportState};
 use health::{HealthStatus, OutputStats};
-use mixer::{Deck, MAX_GAIN, MixControls, TrackSettings};
+use life_tone::{LEVEL_DB, LifeTone, LifeToneFault, LifeToneSettings, ToneGenerator};
+use mixer::{Deck, MAX_GAIN, MixControls, OutputRoute, TrackSettings};
 use output::{OpenOutput, OutputError};
 pub use render::Renderer;
 use render::{Command, Retired, Upcoming};
@@ -47,6 +52,22 @@ pub enum EngineError {
     Gain(usize),
     #[error("a saída escolhida para a pista {} não existe nesta interface", .0 + 1)]
     Route(usize),
+    #[error("a música não tem click")]
+    NoClick,
+    #[error("a música não tem mapa de andamento")]
+    NoTempoMap,
+    #[error("volume inválido no click")]
+    ClickGain,
+    #[error("a saída escolhida para o click não existe nesta interface")]
+    ClickRoute,
+    #[error("a saída {} é exclusiva do Tom de Vida", .0 + 1)]
+    ReservedOutput(u16),
+    #[error("a saída {} já está em uso; o Tom de Vida precisa de uma só para ele", .0 + 1)]
+    OutputInUse(u16),
+    #[error("a saída escolhida para o Tom de Vida não existe nesta interface")]
+    ToneRoute,
+    #[error("o nível do Tom de Vida precisa estar entre {} e {} dBFS", LEVEL_DB.start(), LEVEL_DB.end())]
+    ToneLevel,
     #[error("a saída de áudio não está respondendo")]
     NotResponding,
     #[error("a música já mudou")]
@@ -95,8 +116,36 @@ pub struct TrackStatus {
 pub struct MixerStatus {
     /// Vazio sem música preparada.
     pub tracks: Vec<TrackStatus>,
+    /// `None` se a música não tem click.
+    pub click: Option<ClickStatus>,
     /// Amostras cortadas em cada saída física desde que a interface foi aberta.
     pub clipped_samples: Vec<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClickStatus {
+    pub settings: TrackSettings,
+    /// Como em `TrackStatus`.
+    pub output_available: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LifeToneStatus {
+    /// `None` se está desligado.
+    pub settings: Option<LifeToneSettings>,
+    /// O que o silenciou, até ser rearmado.
+    pub fault: Option<LifeToneFault>,
+    /// Se está sendo enviado à interface.
+    pub sounding: bool,
+}
+
+/// Situação do motor para o watchdog.
+pub struct Probe {
+    pub accepts_commands: bool,
+    /// `None` sem saída aberta.
+    pub health: Option<HealthStatus>,
 }
 
 /// Controle do motor, compartilhado entre os comandos da UI e a `audio-control`.
@@ -108,6 +157,14 @@ struct Shared {
     clock: Arc<EngineClock>,
     /// Nunca usado pela callback. Serializa quem envia comandos, pois a fila aceita um só produtor.
     control: Mutex<Control>,
+    life_tone: Arc<LifeTone>,
+}
+
+/// Click de uma música, para `Engine::setup`.
+pub struct ClickSetup {
+    pub grid: BeatGrid,
+    pub sounds: Arc<ClickSounds>,
+    pub settings: TrackSettings,
 }
 
 /// Música com os ajustes das pistas e a linha do tempo, pronta para o motor.
@@ -116,6 +173,7 @@ pub struct SongSetup {
     /// Compartilhados com a callback.
     controls: Arc<MixControls>,
     timeline: Arc<Timeline>,
+    click: Option<Arc<ClickTrack>>,
     /// Número dado por quem montou a música, para reconhecê-la depois.
     tag: u32,
 }
@@ -124,6 +182,18 @@ impl SongSetup {
     /// Vale mesmo com a música tocando.
     pub fn set_at_end(&self, at_end: AtEnd) {
         self.timeline.set_at_end(at_end);
+    }
+
+    /// Se o click da música, havendo um, usa estes sons.
+    pub fn uses_sounds(&self, sounds: &Arc<ClickSounds>) -> bool {
+        let mut click = self.click.iter();
+        click.all(|click| Arc::ptr_eq(&click.sounds, sounds))
+    }
+
+    fn uses_output(&self, output: u16) -> bool {
+        let click = self.click.iter().flat_map(|click| click.controls.iter());
+        let mut tracks = self.controls.iter().chain(click);
+        tracks.any(|track| track.output.covers(output))
     }
 
     pub fn stem_name(&self, index: usize) -> Option<&str> {
@@ -144,6 +214,7 @@ impl Item {
             Arc::clone(&self.setup.song),
             Arc::clone(&self.setup.controls),
             Arc::clone(&self.setup.timeline),
+            self.setup.click.clone(),
         )
     }
 }
@@ -169,6 +240,7 @@ struct Control {
     sent: Vec<SentList>,
     last_serial: u64,
     next_id: SongId,
+    life_tone: Option<LifeToneSettings>,
 }
 
 impl Default for Control {
@@ -184,6 +256,7 @@ impl Default for Control {
             sent: Vec::new(),
             last_serial: 0,
             next_id: SongId::FIRST,
+            life_tone: None,
         }
     }
 }
@@ -267,6 +340,20 @@ impl Control {
             serial: self.last_serial,
             items: self.queue.clone(),
         });
+    }
+
+    /// `missing` é o erro se a saída não existir na interface aberta.
+    fn check_route(&self, route: OutputRoute, missing: EngineError) -> Result<(), EngineError> {
+        let output = self.output.as_ref().ok_or(EngineError::NoOutput)?;
+        if !route.is_valid() || !route.exists_on(output.stats.clips.channels()) {
+            return Err(missing);
+        }
+        match self.life_tone {
+            Some(tone) if route.covers(tone.output) => {
+                Err(EngineError::ReservedOutput(tone.output))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// A saída e a música atual, se for esta.
@@ -399,6 +486,7 @@ impl Engine {
             Arc::clone(&self.0.clock),
             control.current.as_ref().map(|item| Box::new(item.deck())),
             upcoming,
+            ToneGenerator::new(Arc::clone(&self.0.life_tone), sample_rate),
             sample_rate,
         );
         (renderer, commands)
@@ -414,6 +502,7 @@ impl Engine {
 
     /// Deixa de enviar comandos a uma saída que falhou, antes de `close_lost_output`.
     pub fn release_output(&self) {
+        self.0.life_tone.trip(LifeToneFault::OutputLost);
         self.control().output = None;
     }
 
@@ -437,6 +526,7 @@ impl Engine {
         tracks: &[TrackSettings],
         actions: &[Action],
         at_end: AtEnd,
+        click: Option<ClickSetup>,
         tag: u32,
     ) -> Result<Arc<SongSetup>, EngineError> {
         let control = self.control();
@@ -450,13 +540,26 @@ impl Engine {
         }
         for (index, track) in tracks.iter().enumerate() {
             check_gain(index, track)?;
-            check_route(index, track, output.stats.clips.channels())?;
+            control.check_route(track.output, EngineError::Route(index))?;
         }
+        if let Some(click) = &click {
+            check_click_gain(&click.settings)?;
+            control.check_route(click.settings.output, EngineError::ClickRoute)?;
+        }
+        let click = click.map(|click| {
+            let ClickSetup {
+                grid,
+                sounds,
+                settings,
+            } = click;
+            Arc::new(ClickTrack::new(grid, sounds, settings, song.sample_rate))
+        });
         let timeline = Timeline::new(actions, at_end, song.frames() as u64, song.sample_rate)?;
         Ok(Arc::new(SongSetup {
             song,
             controls: Arc::new(MixControls::new(tracks)),
             timeline: Arc::new(timeline),
+            click,
             tag,
         }))
     }
@@ -526,16 +629,90 @@ impl Engine {
         settings: TrackSettings,
     ) -> Result<(), EngineError> {
         let mut control = self.control();
-        let (output, item) = control.output_for(song)?;
-        let controls = &item.setup.controls;
+        let (_, item) = control.output_for(song)?;
+        let setup = Arc::clone(&item.setup);
+        let controls = &setup.controls;
         let current = controls.get(index).ok_or(EngineError::NoTrack(index))?;
         check_gain(index, &settings)?;
         // Após trocar de interface, a saída atual pode não existir; o volume ainda pode mudar.
         if settings.output != current.output {
-            check_route(index, &settings, output.stats.clips.channels())?;
+            control.check_route(settings.output, EngineError::Route(index))?;
         }
         controls.set(index, settings);
         Ok(())
+    }
+
+    /// Altera os ajustes do click da música atual, em qualquer estado do transporte.
+    pub fn set_click(&self, song: SongId, settings: TrackSettings) -> Result<(), EngineError> {
+        let mut control = self.control();
+        let (_, item) = control.output_for(song)?;
+        let click = item.setup.click.clone().ok_or(EngineError::NoClick)?;
+        let current = click.controls.get(0).ok_or(EngineError::NoClick)?;
+        check_click_gain(&settings)?;
+        if settings.output != current.output {
+            control.check_route(settings.output, EngineError::ClickRoute)?;
+        }
+        click.controls.set(0, settings);
+        Ok(())
+    }
+
+    /// Liga, ajusta ou desliga (`None`) o Tom de Vida. A saída dele não pode ter outro uso.
+    pub fn set_life_tone(&self, settings: Option<LifeToneSettings>) -> Result<(), EngineError> {
+        let mut control = self.control();
+        if let Some(LifeToneSettings { output, level_db }) = settings {
+            let link = control.output.as_ref().ok_or(EngineError::NoOutput)?;
+            if usize::from(output) >= link.stats.clips.channels() {
+                return Err(EngineError::ToneRoute);
+            }
+            if !LEVEL_DB.contains(&level_db) {
+                return Err(EngineError::ToneLevel);
+            }
+            let mut items = control.current.iter().chain(&control.queue);
+            if items.any(|item| item.setup.uses_output(output)) {
+                return Err(EngineError::OutputInUse(output));
+            }
+        }
+        control.life_tone = settings;
+        self.0.life_tone.set(settings);
+        Ok(())
+    }
+
+    /// Volta a emitir o tom depois de uma falha. Se ela persistir, ele é silenciado de novo.
+    pub fn rearm_life_tone(&self) {
+        self.0.life_tone.rearm();
+    }
+
+    pub fn life_tone_status(&self) -> LifeToneStatus {
+        let control = self.control();
+        let fault = self.0.life_tone.fault();
+        let channels = control.output.as_ref().map(|o| o.stats.clips.channels());
+        let available = control
+            .life_tone
+            .zip(channels)
+            .is_some_and(|(tone, channels)| usize::from(tone.output) < channels);
+        LifeToneStatus {
+            settings: control.life_tone,
+            fault,
+            sounding: available && fault.is_none(),
+        }
+    }
+
+    pub fn life_tone(&self) -> &LifeTone {
+        &self.0.life_tone
+    }
+
+    /// Consulta sem esperar. `None` se o motor estiver ocupado.
+    pub fn probe(&self) -> Option<Probe> {
+        let control = match self.0.control.try_lock() {
+            Ok(control) => control,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return None,
+        };
+        let output = control.output.as_ref();
+        Some(Probe {
+            accepts_commands: output.is_none_or(|output| output.commands.slots() > 0),
+            health: output.map(|output| output.stats.health.status()),
+        })
     }
 
     pub fn mixer_status(&self) -> MixerStatus {
@@ -553,6 +730,13 @@ impl Engine {
         });
         MixerStatus {
             tracks: tracks.collect(),
+            click: control.current.as_ref().and_then(|item| {
+                let settings = item.setup.click.as_ref()?.controls.get(0)?;
+                Some(ClickStatus {
+                    settings,
+                    output_available: settings.output.exists_on(channels),
+                })
+            }),
             clipped_samples: clips.map(|clips| clips.totals()).unwrap_or_default(),
         }
     }
@@ -606,6 +790,61 @@ impl Engine {
         }
         check_notice(now, song, at, output.sample_rate)?;
         output.send(Command::ScheduleJump { song, at, to })
+    }
+
+    /// Ao fim do compasso atual, avança `bars` compassos (ou volta, se negativo).
+    ///
+    /// Voltar 1 repete o compasso que está tocando; avançar 1 pula o seguinte.
+    pub fn jump_bars(&self, song: SongId, bars: i32) -> Result<(), EngineError> {
+        self.jump_at_bar(song, |grid, next| {
+            let target = next.saturating_add_signed(bars as isize);
+            grid.bar_start(target).ok_or(EngineError::OutOfSong)
+        })
+    }
+
+    /// Ao fim do compasso atual, vai ao início do compasso que contém `frame`.
+    pub fn jump_to_bar_of(&self, song: SongId, frame: u64) -> Result<(), EngineError> {
+        self.jump_at_bar(song, |grid, _| {
+            grid.bar_of(frame).ok_or(EngineError::OutOfSong)
+        })
+    }
+
+    /// Agenda um salto para o fim do compasso atual. `target` recebe o compasso que começaria ali.
+    fn jump_at_bar(
+        &self,
+        song: SongId,
+        target: impl FnOnce(&BeatGrid, usize) -> Result<u64, EngineError>,
+    ) -> Result<(), EngineError> {
+        let (mut control, now) = self.synced();
+        let (output, item) = control.output_for(song)?;
+        let click = item.setup.click.as_ref().ok_or(EngineError::NoTempoMap)?;
+        let (next, at) = next_bar(&click.grid, now, song, output.sample_rate)?;
+        let to = target(&click.grid, next)?;
+        if to >= item.setup.song.frames() as u64 {
+            return Err(EngineError::OutOfSong);
+        }
+        output.send(Command::ScheduleJump { song, at, to })
+    }
+
+    /// Repete os últimos `bars` compassos, com o atual, até `release_repeat`.
+    pub fn hold_bars(&self, song: SongId, bars: u32) -> Result<(), EngineError> {
+        let (mut control, now) = self.synced();
+        let (output, item) = control.output_for(song)?;
+        let click = item.setup.click.as_ref().ok_or(EngineError::NoTempoMap)?;
+        let (next, _) = next_bar(&click.grid, now, song, output.sample_rate)?;
+        // Antes do primeiro tempo ainda não há compasso atual: segura o primeiro.
+        let next = next.max(1);
+        let first = next.saturating_sub(bars.max(1) as usize);
+        let bar = |bar| click.grid.bar_start(bar).ok_or(EngineError::OutOfSong);
+        let (start, end) = (bar(first)?, bar(next)?);
+        let repeat = Repeat {
+            start,
+            end,
+            passes: None,
+        };
+        let frames = item.setup.song.frames() as u64;
+        timeline::check_repeat(&repeat, frames, output.sample_rate)?;
+        output.send(Command::Hold { song, start, end })
     }
 
     pub fn cancel_jump(&self) -> Result<(), EngineError> {
@@ -665,12 +904,8 @@ impl Engine {
     }
 }
 
-fn check_notice(
-    now: Transport,
-    song: SongId,
-    at: u64,
-    sample_rate: u32,
-) -> Result<(), EngineError> {
+/// Primeiro frame depois do qual ainda dá tempo de agendar algo.
+fn notice_limit(now: Transport, song: SongId, sample_rate: u32) -> u64 {
     let position = if now.song == Some(song) {
         now.position
     } else {
@@ -681,11 +916,37 @@ fn check_notice(
     } else {
         0
     };
-    if at > position + notice {
+    position + notice
+}
+
+fn check_notice(
+    now: Transport,
+    song: SongId,
+    at: u64,
+    sample_rate: u32,
+) -> Result<(), EngineError> {
+    if at > notice_limit(now, song, sample_rate) {
         Ok(())
     } else {
         Err(EngineError::TooLate)
     }
+}
+
+/// Fim do compasso atual e o número do compasso que começa ali. Se ele estiver perto demais, vale o
+/// seguinte.
+fn next_bar(
+    grid: &BeatGrid,
+    now: Transport,
+    song: SongId,
+    sample_rate: u32,
+) -> Result<(usize, u64), EngineError> {
+    let bar = grid.next_bar(notice_limit(now, song, sample_rate));
+    bar.and_then(|bar| Some((bar, grid.bar_start(bar)?)))
+        .ok_or(EngineError::TooLate)
+}
+
+fn check_click_gain(click: &TrackSettings) -> Result<(), EngineError> {
+    check_gain(0, click).map_err(|_| EngineError::ClickGain)
 }
 
 fn check_gain(index: usize, track: &TrackSettings) -> Result<(), EngineError> {
@@ -697,18 +958,11 @@ fn check_gain(index: usize, track: &TrackSettings) -> Result<(), EngineError> {
     }
 }
 
-fn check_route(index: usize, track: &TrackSettings, channels: usize) -> Result<(), EngineError> {
-    if track.output.is_valid() && track.output.exists_on(channels) {
-        Ok(())
-    } else {
-        Err(EngineError::Route(index))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::mixer::OutputRoute::{self, Mono, Pair};
     use super::*;
+    use crate::audio::click::tests::test_click;
     use crate::audio::loader::Stem;
     use crate::test_alloc::live_bytes;
     use assert_no_alloc::assert_no_alloc;
@@ -720,7 +974,13 @@ mod tests {
             song: Arc<Song>,
             tracks: &[TrackSettings],
         ) -> Result<SongId, EngineError> {
-            self.cue(&self.setup(song, tracks, &[], AtEnd::Stop, 0)?)
+            self.cue(&self.setup(song, tracks, &[], AtEnd::Stop, None, 0)?)
+        }
+
+        /// Impede qualquer comando enquanto `during` executa.
+        pub fn while_locked(&self, during: impl FnOnce()) {
+            let _control = self.0.control.lock();
+            during();
         }
 
         pub fn set_current_track(
@@ -966,7 +1226,7 @@ mod tests {
                 };
                 let tracks = [track(Pair(0))];
                 engine
-                    .setup(Arc::new(song), &tracks, &[], AtEnd::Continue, 0)
+                    .setup(Arc::new(song), &tracks, &[], AtEnd::Continue, None, 0)
                     .expect("preparar")
             };
             let setups: Vec<_> = (0..count).map(setup).collect();
@@ -1160,5 +1420,135 @@ mod tests {
         }
         let grown = live_bytes() as i64 - baseline as i64;
         assert!(grown.abs() < 5000, "{grown} bytes");
+    }
+
+    /// Compassos de 48 000 frames, com o click na saída 2.
+    fn clicking_setup(engine: &Engine) -> Arc<SongSetup> {
+        let frames = 48_000 * 5;
+        let click = test_click(frames, 100, Mono(1));
+        let long = Arc::new(Song {
+            sample_rate: 48_000,
+            stems: vec![Stem {
+                name: String::new(),
+                channels: vec![vec![0.0; frames as usize]],
+                unknown_delay: false,
+            }],
+            rejected_files: Vec::new(),
+        });
+        let click = ClickSetup {
+            grid: click.grid,
+            sounds: click.sounds,
+            settings: track(Mono(1)),
+        };
+        let tracks = [track(Mono(0))];
+        engine
+            .setup(long, &tracks, &[], AtEnd::Stop, Some(click), 0)
+            .expect("preparar")
+    }
+
+    #[test]
+    fn rescues_wait_for_the_bar_and_land_on_a_strong_beat() {
+        type Rescue = fn(&Engine, SongId) -> Result<(), EngineError>;
+        // Posição do pedido, pedido, e posição 1 frame depois do fim do compasso em que ele age.
+        let cases: [(usize, Rescue, usize, u64); 8] = [
+            (100_000, |e, s| e.jump_bars(s, -2), 144_000, 48_001),
+            (100_000, |e, s| e.jump_bars(s, -9), 144_000, 1),
+            (100_000, |e, s| e.jump_bars(s, 1), 144_000, 192_001),
+            (100_000, |e, s| e.hold_bars(s, 1), 144_000, 96_001),
+            (100_000, |e, s| e.hold_bars(s, 2), 144_000, 48_001),
+            (100_000, |e, s| e.jump_to_bar_of(s, 47_000), 144_000, 48_001),
+            // A menos de 100 ms do fim do compasso, vale o seguinte.
+            (140_000, |e, s| e.jump_bars(s, -1), 192_000, 144_001),
+            (140_000, |e, s| e.hold_bars(s, 1), 192_000, 144_001),
+        ];
+        for (index, (at, rescue, end, expected)) in cases.into_iter().enumerate() {
+            let engine = Engine::default();
+            let (mut renderer, commands) = engine.prepare(48_000);
+            engine.connect(commands, 48_000, stats(2));
+            let song = engine.cue(&clicking_setup(&engine)).expect("colocar");
+            engine.play().expect("tocar");
+            let mut run = |frames: usize| {
+                let mut out = vec![0.0; frames * 2];
+                renderer.take_commands();
+                renderer.process(&mut out, 2);
+                out[frames * 2 - 1]
+            };
+            run(at);
+            rescue(&engine, song).expect("pedido");
+            // O ataque do tempo forte soa inteiro no frame seguinte ao fim do compasso.
+            assert_eq!(run(end - at), 0.0);
+            assert_eq!(run(1), 1.0, "caso {index}");
+            assert_eq!(engine.status().position_frames, expected, "caso {index}");
+        }
+    }
+
+    #[test]
+    fn rescues_that_make_no_sense_are_refused() {
+        let engine = Engine::default();
+        let (mut renderer, commands) = engine.prepare(48_000);
+        engine.connect(commands, 48_000, stats(2));
+        let plain = engine
+            .cue_song(song(48_000), &[track(Pair(0))])
+            .expect("preparar");
+        assert_eq!(engine.jump_bars(plain, 1), Err(EngineError::NoTempoMap));
+        assert_eq!(engine.hold_bars(plain, 1), Err(EngineError::NoTempoMap));
+        assert_eq!(
+            engine.set_click(plain, track(Mono(0))),
+            Err(EngineError::NoClick)
+        );
+
+        let song = engine.cue(&clicking_setup(&engine)).expect("colocar");
+        engine.play().expect("tocar");
+        renderer.take_commands();
+        renderer.process(&mut vec![0.0; 100_000 * 2], 2);
+        assert_eq!(engine.jump_bars(song, 2), Err(EngineError::OutOfSong));
+        // No último compasso, voltar ainda é possível; depois do aviso mínimo, não há mais onde.
+        renderer.process(&mut vec![0.0; 138_000 * 2], 2);
+        assert_eq!(engine.jump_bars(song, -1), Err(EngineError::TooLate));
+    }
+
+    #[test]
+    fn the_life_tone_ignores_the_transport_and_owns_its_output() {
+        let engine = Engine::default();
+        let tone = |output, level_db| Some(LifeToneSettings { output, level_db });
+        assert_eq!(
+            engine.set_life_tone(tone(2, -12.0)),
+            Err(EngineError::NoOutput)
+        );
+        let (mut renderer, commands) = engine.prepare(48_000);
+        engine.connect(commands, 48_000, stats(3));
+        engine.cue(&clicking_setup(&engine)).expect("colocar");
+        for (settings, error) in [
+            (tone(3, -12.0), EngineError::ToneRoute),
+            (tone(2, f32::NAN), EngineError::ToneLevel),
+            (tone(2, 0.1), EngineError::ToneLevel),
+            (tone(0, -12.0), EngineError::OutputInUse(0)),
+            (tone(1, -12.0), EngineError::OutputInUse(1)),
+        ] {
+            assert_eq!(engine.set_life_tone(settings), Err(error));
+        }
+        engine.set_life_tone(tone(2, 0.0)).expect("ligar");
+        let song = engine.status().song.expect("música");
+        let reserved = Err(EngineError::ReservedOutput(2));
+        assert_eq!(engine.set_track(song, 0, track(Mono(2))), reserved);
+        assert_eq!(engine.set_click(song, track(Mono(2))), reserved);
+
+        let mut run = |command: Option<Result<(), EngineError>>| {
+            command.transpose().expect("comando");
+            let mut out = vec![0.0; 480 * 3];
+            renderer.take_commands();
+            renderer.process(&mut out, 3);
+            out.chunks(3).map(|frame| frame[2]).collect::<Vec<_>>()
+        };
+        run(None);
+        // Um período inteiro a cada bloco: o tom é idêntico em todos.
+        let reference = run(None);
+        assert!(reference.contains(&1.0));
+        for command in [Engine::play, Engine::pause, Engine::play, Engine::stop] {
+            assert_eq!(run(Some(command(&engine))), reference);
+        }
+        engine.cue(&clicking_setup(&engine)).expect("trocar");
+        assert_eq!(run(None), reference);
+        assert!(engine.life_tone_status().sounding);
     }
 }

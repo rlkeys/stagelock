@@ -3,11 +3,13 @@
 #[cfg(windows)]
 pub mod asio_probe;
 mod awake;
+pub mod click;
 pub mod control;
 pub mod device;
 pub mod engine;
 pub mod loader;
 pub mod sequence;
+pub mod watchdog;
 
 use serde::Serialize;
 

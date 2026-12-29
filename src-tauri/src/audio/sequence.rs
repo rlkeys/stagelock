@@ -10,12 +10,15 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use super::click::sound::{ClickFiles, ClickSounds};
+use super::click::tempo::{BeatGrid, TempoMap};
 use super::engine::clock::{SongId, TransportState};
+use super::engine::life_tone::LifeToneSettings;
 use super::engine::mixer::TrackSettings;
 use super::engine::timeline::{Action, AtEnd, convert_frame};
-use super::engine::{Engine, EngineError, SongSetup};
+use super::engine::{ClickSetup, Engine, EngineError, SongSetup};
 use super::loader::priority::LowPriority;
-use super::loader::{LoadError, Song, SongSummary, load_folder, memory};
+use super::loader::{LoadError, RejectedFile, Song, SongSummary, load_folder, memory};
 
 /// Intervalo com que a thread acompanha o motor quando não há o que carregar.
 const TICK: Duration = Duration::from_millis(100);
@@ -38,6 +41,15 @@ pub struct TrackEntry {
     pub settings: TrackSettings,
 }
 
+/// Click de uma música.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClickEntry {
+    pub map: TempoMap,
+    /// Volume, mute, solo e saída.
+    pub settings: TrackSettings,
+}
+
 /// Lugar da música com nome, para ir direto a ele.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -53,6 +65,8 @@ pub struct EntrySettings {
     pub at_end: AtEnd,
     pub actions: Vec<Action>,
     pub markers: Vec<Marker>,
+    /// `None`: sem click.
+    pub click: Option<ClickEntry>,
     /// Taxa em que os frames acima foram contados. Zero: a da saída.
     pub sample_rate: u32,
 }
@@ -67,6 +81,8 @@ pub enum SequenceError {
     NotReady,
     #[error("a marcação não existe")]
     NoMarker,
+    #[error("a música está tocando; pause ou pare antes")]
+    Playing,
     #[error("com a música tocando, é preciso informar em que ponto saltar")]
     NeedsMoment,
     #[error(transparent)]
@@ -115,6 +131,9 @@ pub struct SequenceStatus {
     pub current: Option<EntryId>,
     /// A próxima, se ainda não puder tocar. O motor vai parar em silêncio ao fim da atual.
     pub blocked: Option<EntryId>,
+    pub click_files: ClickFiles,
+    /// Sons de click que não puderam ser usados: o sintetizado toca no lugar. A UI deve avisar.
+    pub rejected_click_files: Vec<RejectedFile>,
 }
 
 enum Problem {
@@ -130,6 +149,11 @@ struct Entry {
     settings: EntrySettings,
     setup: Option<Arc<SongSetup>>,
     problem: Option<Problem>,
+}
+
+struct LoadedClick {
+    sounds: Arc<ClickSounds>,
+    rejected: Vec<RejectedFile>,
 }
 
 struct Loading {
@@ -159,6 +183,9 @@ struct State {
     songs: Vec<(PathBuf, Arc<Song>)>,
     loading: Option<Loading>,
     full: Option<Full>,
+    click_files: ClickFiles,
+    /// Na taxa da saída. `None` até a thread de carregamento prepará-los.
+    click: Option<LoadedClick>,
     /// Para desalocar sem segurar o lock.
     unused: Vec<Arc<Song>>,
 }
@@ -304,6 +331,7 @@ impl State {
                 entry.problem = None;
             }
             self.full = None;
+            self.click = None;
             self.cancel_loading();
         }
         let playing = engine.current();
@@ -316,13 +344,21 @@ impl State {
         }
         self.wanted.take_if(|wanted| self.current == Some(*wanted));
 
+        let sounds = self.click.as_ref().map(|click| &click.sounds);
         let songs = &self.songs;
         for entry in &mut self.entries {
+            // A que está no motor guarda os ajustes em uso; troca de som quando voltar a ele.
+            if playing.is_none_or(|(_, tag)| tag != entry.id.0) {
+                entry.drop_old_click(sounds);
+            }
+            if entry.settings.click.is_some() && sounds.is_none() {
+                continue;
+            }
             if entry.setup.is_none()
                 && entry.problem.is_none()
                 && let Some((_, song)) = songs.iter().find(|(path, _)| *path == entry.folder)
             {
-                match entry.prepare(song, engine) {
+                match entry.prepare(song, engine, sounds) {
                     Ok(setup) => entry.setup = Some(setup),
                     Err(problem) => entry.problem = Some(problem),
                 }
@@ -348,7 +384,25 @@ impl State {
 }
 
 impl Entry {
-    fn prepare(&self, song: &Arc<Song>, engine: &Engine) -> Result<Arc<SongSetup>, Problem> {
+    /// Se os sons do click mudaram, a preparação precisa ser refeita.
+    fn drop_old_click(&mut self, sounds: Option<&Arc<ClickSounds>>) {
+        if let Some(sounds) = sounds {
+            self.setup.take_if(|setup| !setup.uses_sounds(sounds));
+        }
+    }
+
+    fn uses_output(&self, output: u16) -> bool {
+        let tracks = self.settings.tracks.iter().map(|track| &track.settings);
+        let click = self.settings.click.iter().map(|click| &click.settings);
+        tracks.chain(click).any(|track| track.output.covers(output))
+    }
+
+    fn prepare(
+        &self,
+        song: &Arc<Song>,
+        engine: &Engine,
+        sounds: Option<&Arc<ClickSounds>>,
+    ) -> Result<Arc<SongSetup>, Problem> {
         let mut tracks = Vec::with_capacity(song.stems.len());
         let mut missing = Vec::new();
         for stem in &song.stems {
@@ -366,8 +420,24 @@ impl Entry {
         let actions = self.settings.actions.iter();
         let actions: Vec<_> = actions.map(|a| a.at_rate(from, to, frames)).collect();
         let at_end = self.settings.at_end.at_rate(from, to);
+        let click = match self.settings.click.as_ref().zip(sounds) {
+            Some((click, sounds)) => Some(ClickSetup {
+                grid: BeatGrid::new(&click.map, from, frames, to)
+                    .map_err(|error| Problem::Settings(error.to_string()))?,
+                sounds: Arc::clone(sounds),
+                settings: click.settings,
+            }),
+            None => None,
+        };
         engine
-            .setup(Arc::clone(song), &tracks, &actions, at_end, self.id.0)
+            .setup(
+                Arc::clone(song),
+                &tracks,
+                &actions,
+                at_end,
+                click,
+                self.id.0,
+            )
             .map_err(|error| Problem::Settings(error.to_string()))
     }
 }
@@ -479,8 +549,8 @@ impl Sequence {
         })
     }
 
-    /// Substitui os ajustes. Se a música estiver no motor, use `set_track`, `set_at_end` e
-    /// `set_markers`.
+    /// Substitui os ajustes. Se a música estiver no motor, use `set_track`, `set_at_end`,
+    /// `set_markers`, `set_click` e `set_click_track`.
     pub fn configure(&self, id: EntryId, settings: EntrySettings) -> Result<(), SequenceError> {
         self.edit(|state, engine| {
             if engine.current().is_some_and(|(_, tag)| tag == id.0) {
@@ -516,6 +586,68 @@ impl Sequence {
         })
     }
 
+    /// Troca o mapa de andamento e os ajustes do click. A música que está no motor não pode estar
+    /// tocando; ela fica parada na mesma posição.
+    pub fn set_click(&self, id: EntryId, click: Option<ClickEntry>) -> Result<(), SequenceError> {
+        self.edit(|state, engine| {
+            let sounds = state.click.as_ref().map(|click| Arc::clone(&click.sounds));
+            let status = engine.status();
+            let in_engine = engine.current().is_some_and(|(_, tag)| tag == id.0);
+            if in_engine && status.state.is_running() {
+                return Err(SequenceError::Playing);
+            }
+            let song = state.song(&state.entries[state.index(id)?].folder).cloned();
+            let entry = state.entry(id)?;
+            entry.settings.click = click;
+            entry.setup = None;
+            entry
+                .problem
+                .take_if(|problem| !matches!(problem, Problem::Load(_)));
+            if in_engine && let Some(song) = song {
+                match entry.prepare(&song, engine, sounds.as_ref()) {
+                    Ok(setup) => {
+                        let id = engine.cue(&setup)?;
+                        entry.setup = Some(setup);
+                        engine.seek(id, status.position_frames)?;
+                    }
+                    Err(problem) => entry.problem = Some(problem),
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Troca os sons do click do show inteiro. A música que está no motor mantém os atuais até ser
+    /// colocada nele de novo.
+    pub fn set_click_files(&self, files: ClickFiles) -> Result<(), SequenceError> {
+        self.edit(|state, _| {
+            state.click_files = files;
+            state.click = None;
+            // São arquivos curtos: não esperam a música em carregamento, que recomeça depois.
+            state.cancel_loading();
+            Ok(())
+        })
+    }
+
+    /// Liga, ajusta ou desliga o Tom de Vida. Nenhuma música do show pode usar a saída dele.
+    pub fn set_life_tone(&self, settings: Option<LifeToneSettings>) -> Result<(), SequenceError> {
+        self.edit(|state, engine| {
+            if let Some(tone) = settings
+                && state.entries.iter().any(|e| e.uses_output(tone.output))
+            {
+                return Err(EngineError::OutputInUse(tone.output).into());
+            }
+            engine.set_life_tone(settings)?;
+            // Uma música recusada por causa da saída anterior do tom pode servir agora.
+            for entry in &mut state.entries {
+                entry
+                    .problem
+                    .take_if(|problem| matches!(problem, Problem::Settings(_)));
+            }
+            Ok(())
+        })
+    }
+
     /// Lê os arquivos de novo, depois de corrigidos.
     pub fn reload(&self, id: EntryId) -> Result<(), SequenceError> {
         self.edit(|state, _| {
@@ -540,6 +672,9 @@ impl Sequence {
     pub fn go_to(&self, id: EntryId) -> Result<SongId, SequenceError> {
         self.edit(|state, engine| {
             let index = state.index(id)?;
+            let sounds = state.click.as_ref().map(|click| Arc::clone(&click.sounds));
+            state.entries[index].drop_old_click(sounds.as_ref());
+            state.refresh(engine);
             let Some(setup) = state.entries[index].setup.clone() else {
                 state.wanted = Some(id);
                 return Ok(None);
@@ -553,7 +688,8 @@ impl Sequence {
     }
 
     /// Vai a uma marcação da música atual. Com ela parada, de imediato; tocando, só ao chegar ao
-    /// frame `at`, para não quebrar o tempo da banda.
+    /// frame `at`, para não quebrar o tempo da banda. Sem `at`, espera o fim do compasso e entra no
+    /// início do compasso da marcação.
     pub fn go_to_marker(
         &self,
         song: SongId,
@@ -571,8 +707,14 @@ impl Sequence {
         let marker = marker.ok_or(SequenceError::NoMarker)?;
         let to = convert_frame(marker.at, settings.sample_rate, rate);
         if engine.status().state == TransportState::Playing {
-            let at = at.ok_or(SequenceError::NeedsMoment)?;
-            Ok(engine.schedule_jump(song, at, to)?)
+            let result = match at {
+                Some(at) => engine.schedule_jump(song, at, to),
+                None => engine.jump_to_bar_of(song, to),
+            };
+            result.map_err(|error| match error {
+                EngineError::NoTempoMap => SequenceError::NeedsMoment,
+                error => error.into(),
+            })
         } else {
             Ok(engine.seek(song, to)?)
         }
@@ -605,6 +747,23 @@ impl Sequence {
         Ok(())
     }
 
+    /// Ajusta o click da música atual e guarda o ajuste na sequência.
+    pub fn set_click_track(
+        &self,
+        song: SongId,
+        settings: TrackSettings,
+    ) -> Result<(), SequenceError> {
+        let mut state = self.state();
+        self.0.engine.set_click(song, settings)?;
+        if let Some((_, tag)) = self.0.engine.current()
+            && let Ok(entry) = state.entry(EntryId(tag))
+            && let Some(click) = &mut entry.settings.click
+        {
+            click.settings = settings;
+        }
+        Ok(())
+    }
+
     pub fn status(&self) -> SequenceStatus {
         let mut state = self.state();
         state.refresh(&self.0.engine);
@@ -616,6 +775,12 @@ impl Sequence {
             blocked: next
                 .filter(|entry| entry.setup.is_none())
                 .map(|entry| entry.id),
+            click_files: state.click_files.clone(),
+            rejected_click_files: state
+                .click
+                .as_ref()
+                .map(|click| click.rejected.clone())
+                .unwrap_or_default(),
         }
     }
 }
@@ -705,10 +870,34 @@ impl Preloader {
         }
     }
 
+    /// Prepara os sons do click, se faltarem.
+    fn load_click(&self) {
+        let engine = &self.sequence.0.engine;
+        let (files, sample_rate) = {
+            let mut state = self.sequence.state();
+            state.refresh(engine);
+            let Some(sample_rate) = state.sample_rate.filter(|_| state.click.is_none()) else {
+                return;
+            };
+            (state.click_files.clone(), sample_rate)
+        };
+        let (sounds, rejected) = ClickSounds::load(&files, sample_rate);
+        let mut state = self.sequence.state();
+        // Se mudaram enquanto isso, a próxima chamada os prepara de novo.
+        if state.click_files == files && state.sample_rate == Some(sample_rate) {
+            state.click = Some(LoadedClick {
+                sounds: Arc::new(sounds),
+                rejected,
+            });
+            state.refresh(engine);
+        }
+    }
+
     /// Acompanha o motor e carrega, no máximo, uma música. Falso se não havia o que carregar.
     fn step(&self) -> bool {
         let engine = &self.sequence.0.engine;
         engine.collect_unused();
+        self.load_click();
         let mut state = self.sequence.state();
         state.refresh(engine);
         state
@@ -818,6 +1007,7 @@ mod tests {
     use std::sync::atomic::AtomicU64;
 
     use super::*;
+    use crate::audio::click::tempo::TempoChange;
     use crate::audio::engine::mixer::OutputRoute;
     use crate::audio::engine::output::simulated::{self, SimulatedDevice};
     use crate::audio::engine::output::{OpenOutput, OutputRequest};
@@ -1267,5 +1457,159 @@ mod tests {
         assert_eq!(song.expect("carregada").sample_rate, 44_100);
         show.start(id);
         assert_eq!(show.engine.status().position_frames, 100);
+    }
+
+    /// Compassos de uma colcheia a 400 BPM, 3600 frames cada: cabem nas músicas de teste.
+    fn click(output: u16) -> ClickEntry {
+        ClickEntry {
+            map: TempoMap {
+                first_beat: 0,
+                changes: vec![TempoChange {
+                    bar: 0,
+                    beat: 0,
+                    bpm: 400.0,
+                    beats: 1,
+                    unit: 8,
+                    gradual: false,
+                }],
+            },
+            settings: track("", output).settings,
+        }
+    }
+
+    #[test]
+    fn the_click_is_stored_and_adjusted_with_the_song() {
+        let mut show = Show::new(10);
+        let id = show.add("1");
+        show.sequence
+            .set_click(id, Some(click(1)))
+            .expect("definir o click");
+        show.load_all();
+        show.start(id);
+        let song = show.engine.status().song.expect("música");
+        assert!(show.engine.mixer_status().click.is_some());
+        assert_eq!(
+            show.sequence.set_click(id, None),
+            Err(SequenceError::Playing)
+        );
+        let quieter = TrackSettings {
+            gain: 0.5,
+            ..click(1).settings
+        };
+        show.sequence
+            .set_click_track(song, quieter)
+            .expect("ajustar");
+        let stored = show.sequence.status().entries.remove(0).settings.click;
+        assert_eq!(stored.expect("click").settings, quieter);
+
+        // Pausada, aceita outro mapa sem perder a posição.
+        show.engine.pause().expect("pausar");
+        show.device.run(1000);
+        let position = show.engine.status().position_frames;
+        assert!(position > 0);
+        show.sequence.set_click(id, None).expect("tirar o click");
+        show.device.run(10);
+        assert_eq!(show.engine.status().position_frames, position);
+        assert_eq!(show.engine.mixer_status().click, None);
+        assert_eq!(show.current(), Some(id));
+    }
+
+    #[test]
+    fn a_bad_tempo_map_is_reported() {
+        let show = Show::new(10);
+        let id = show.add("1");
+        let mut bad = click(0);
+        bad.map.changes.clear();
+        show.sequence.set_click(id, Some(bad)).expect("guardar");
+        show.load_all();
+        assert!(matches!(show.states()[0], EntryState::Failed { .. }));
+        show.sequence
+            .set_click(id, Some(click(0)))
+            .expect("corrigir");
+        assert_eq!(show.ready(), [true]);
+    }
+
+    #[test]
+    fn new_click_sounds_reach_the_songs_and_bad_files_are_reported() {
+        let mut show = Show::new(10);
+        let ids = [show.add("1"), show.add("2")];
+        for id in ids {
+            show.sequence.set_click(id, Some(click(0))).expect("click");
+        }
+        show.load_all();
+        show.start(ids[0]);
+        let files = ClickFiles {
+            strong: Some(show.root.join("ausente.wav")),
+            weak: None,
+        };
+        show.sequence
+            .set_click_files(files.clone())
+            .expect("trocar os sons");
+        // A próxima continua pronta enquanto os sons carregam.
+        assert_eq!(show.ready(), [true, true]);
+        show.load_all();
+        let status = show.sequence.status();
+        assert_eq!(status.click_files, files);
+        assert_eq!(status.rejected_click_files.len(), 1);
+        assert_eq!(show.ready(), [true, true]);
+        let sounds = Arc::clone(&show.sequence.state().click.as_ref().expect("sons").sounds);
+        let updated = |show: &Show| {
+            let state = show.sequence.state();
+            let setups = state.entries.iter().map(|e| e.setup.as_ref());
+            setups
+                .map(|setup| setup.expect("pronta").uses_sounds(&sounds))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(updated(&show), [false, true]);
+        show.sequence.go_to(ids[0]).expect("recolocar");
+        assert_eq!(updated(&show), [true, true]);
+    }
+
+    #[test]
+    fn a_marker_waits_for_the_bar_when_there_is_a_tempo_map() {
+        let mut show = Show::new(10);
+        let id = show.add("1");
+        // Compassos de 3600 frames. A marcação foi feita um pouco antes do tempo forte.
+        show.sequence.set_click(id, Some(click(0))).expect("click");
+        let marker = Marker {
+            name: "Refrão".into(),
+            at: 7100,
+        };
+        show.sequence
+            .set_markers(id, vec![marker])
+            .expect("marcações");
+        // O aviso mínimo é de 4800 frames: o salto fica para o frame 7200.
+        show.load_all();
+        show.start(id);
+        let song = show.engine.status().song.expect("música");
+        show.sequence.go_to_marker(song, 0, None).expect("agendar");
+        show.device.run(7099);
+        assert_eq!(show.engine.status().position_frames, 7199);
+        show.device.run(11);
+        assert_eq!(show.engine.status().position_frames, 7210);
+        assert!(!show.engine.status().jump_scheduled);
+    }
+
+    #[test]
+    fn the_life_tone_output_is_never_shared() {
+        let show = Show::new(10);
+        let tone = |output| {
+            Some(LifeToneSettings {
+                output,
+                level_db: -12.0,
+            })
+        };
+        let id = show.add("1");
+        let in_use = |output| Err(EngineError::OutputInUse(output).into());
+        assert_eq!(show.sequence.set_life_tone(tone(0)), in_use(0));
+        show.sequence.set_life_tone(tone(1)).expect("ligar");
+        show.sequence
+            .set_click(id, Some(click(1)))
+            .expect("guardar");
+        show.load_all();
+        assert!(matches!(show.states()[0], EntryState::Failed { .. }));
+        show.sequence.set_life_tone(None).expect("desligar");
+        assert_eq!(show.ready(), [true]);
+        assert_eq!(show.sequence.set_life_tone(tone(1)), in_use(1));
     }
 }

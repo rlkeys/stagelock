@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::clock::SongId;
 use super::timeline::Timeline;
+use crate::audio::click::ClickTrack;
 use crate::audio::loader::{Song, Stem};
 
 /// Cerca de +6 dB.
@@ -34,6 +35,14 @@ impl OutputRoute {
         match self {
             Self::Mono(channel) => usize::from(channel) < channels,
             Self::Pair(first) => usize::from(first) + 1 < channels || (first == 0 && channels == 1),
+        }
+    }
+
+    /// Se usa esta saída física.
+    pub fn covers(self, channel: u16) -> bool {
+        match self {
+            Self::Mono(own) => own == channel,
+            Self::Pair(first) => channel.checked_sub(first).is_some_and(|side| side < 2),
         }
     }
 
@@ -135,18 +144,28 @@ pub struct Crossfade {
 
 impl Crossfade {
     /// Depende só da posição, e não do tamanho dos blocos.
-    fn sample(&self, channel: &[f32], position: usize) -> f32 {
-        let at = |frame: Option<u64>| {
-            let frame = frame.and_then(|frame| usize::try_from(frame).ok());
+    fn blend(&self, at: impl Fn(u64) -> f32, position: u64) -> f32 {
+        let left = self.at.saturating_sub(position);
+        let weight = (self.frames + 1).saturating_sub(left) as f32 / self.frames as f32;
+        let incoming = self.to.checked_sub(left).map_or(0.0, &at);
+        at(position) * (1.0 - weight) + incoming * weight
+    }
+
+    fn sample(&self, channel: &[f32], position: u64) -> f32 {
+        let at = |frame| {
+            let frame = usize::try_from(frame).ok();
             let sample = frame.and_then(|frame| channel.get(frame));
             sample.copied().unwrap_or(0.0)
         };
-        let position = position as u64;
-        let left = self.at.saturating_sub(position);
-        let weight = (self.frames + 1).saturating_sub(left) as f32 / self.frames as f32;
-        let incoming = at(self.to.checked_sub(left));
-        at(Some(position)) * (1.0 - weight) + incoming * weight
+        self.blend(at, position)
     }
+}
+
+/// De onde vem o som de uma pista.
+#[derive(Clone, Copy)]
+enum Source<'a> {
+    Stem(&'a Stem),
+    Click(&'a ClickTrack),
 }
 
 /// Música preparada para a callback, com o estado da mixagem. Criar e descartar fora dela.
@@ -158,6 +177,7 @@ pub struct Deck {
     pub frames: u64,
     controls: Arc<MixControls>,
     tracks: Vec<TrackMix>,
+    click: Option<(Arc<ClickTrack>, TrackMix)>,
     ramp_frames: u32,
 }
 
@@ -167,8 +187,13 @@ impl Deck {
         song: Arc<Song>,
         controls: Arc<MixControls>,
         timeline: Arc<Timeline>,
+        click: Option<Arc<ClickTrack>>,
     ) -> Self {
         let tracks = controls.iter().map(TrackMix::new).collect();
+        let click = click.and_then(|click| {
+            let mix = TrackMix::new(click.controls.get(0)?);
+            Some((click, mix))
+        });
         let ramp_frames = (song.sample_rate * RAMP_MS / 1000).max(1);
         let mut deck = Self {
             id,
@@ -177,6 +202,7 @@ impl Deck {
             timeline,
             controls,
             tracks,
+            click,
             ramp_frames,
         };
         deck.read_controls();
@@ -186,8 +212,12 @@ impl Deck {
 
     /// Lê os ajustes atuais. Chamar uma vez no início de cada callback.
     pub fn read_controls(&mut self) {
-        let any_solo = self.controls.iter().any(|track| track.solo);
-        for (track, settings) in self.tracks.iter_mut().zip(self.controls.iter()) {
+        let click = self.click.as_mut();
+        let click = click.and_then(|(click, mix)| Some((mix, click.controls.get(0)?)));
+        let any_solo = self.controls.iter().any(|track| track.solo)
+            || click.as_ref().is_some_and(|(_, settings)| settings.solo);
+        let tracks = self.tracks.iter_mut().zip(self.controls.iter());
+        for (track, settings) in tracks.chain(click) {
             let audible = !settings.muted && (settings.solo || !any_solo);
             track.wanted_gain = if audible { settings.gain } else { 0.0 };
             track.wanted_output = settings.output;
@@ -197,7 +227,8 @@ impl Deck {
 
     /// Aplica os ajustes de imediato. Usar só em silêncio.
     pub fn skip_ramps(&mut self) {
-        for track in &mut self.tracks {
+        let click = self.click.as_mut().map(|(_, mix)| mix);
+        for track in self.tracks.iter_mut().chain(click) {
             track.skip_ramp();
         }
     }
@@ -212,7 +243,12 @@ impl Deck {
         crossfade: Option<Crossfade>,
     ) {
         for (track, stem) in self.tracks.iter_mut().zip(&self.song.stems) {
+            let stem = Source::Stem(stem);
             track.mix(stem, start, run, channels, crossfade, self.ramp_frames);
+        }
+        if let Some((click, track)) = &mut self.click {
+            let click = Source::Click(click);
+            track.mix(click, start, run, channels, crossfade, self.ramp_frames);
         }
     }
 }
@@ -269,7 +305,7 @@ impl TrackMix {
 
     fn mix(
         &mut self,
-        stem: &Stem,
+        source: Source<'_>,
         mut start: usize,
         mut run: &mut [f32],
         channels: usize,
@@ -289,7 +325,7 @@ impl TrackMix {
             let Some((segment, tail)) = run.split_at_mut_checked(frames * channels) else {
                 return;
             };
-            self.add(stem, start, segment, channels, crossfade);
+            self.add(source, start, segment, channels, crossfade);
             if self.remaining > 0 {
                 self.remaining = self.remaining.saturating_sub(frames as u32);
                 self.gain = self.gain_at(self.remaining);
@@ -311,7 +347,7 @@ impl TrackMix {
     /// Soma um trecho que não ultrapassa o fim da rampa.
     fn add(
         &self,
-        stem: &Stem,
+        source: Source<'_>,
         start: usize,
         segment: &mut [f32],
         channels: usize,
@@ -322,12 +358,26 @@ impl TrackMix {
         if !self.output.exists_on(channels) || (self.remaining == 0 && self.gain == 0.0) {
             return;
         }
+        let stem = match source {
+            Source::Stem(stem) => stem,
+            Source::Click(click) => {
+                let samples = (start as u64..).map(|position| {
+                    let sample = match crossfade {
+                        Some(crossfade) => crossfade.blend(|at| click.sample(at), position),
+                        None => click.sample(position),
+                    };
+                    (sample, sample)
+                });
+                self.write(segment, channels, samples);
+                return;
+            }
+        };
         let Some(left) = stem.channels.first() else {
             return;
         };
         let right = stem.channels.get(1).unwrap_or(left);
         if let Some(crossfade) = crossfade {
-            let samples = (start..).map(|position| {
+            let samples = (start as u64..).map(|position| {
                 (
                     crossfade.sample(left, position),
                     crossfade.sample(right, position),
@@ -413,6 +463,7 @@ mod tests {
             Arc::new(song),
             Arc::new(MixControls::new(&settings)),
             Arc::default(),
+            None,
         )
     }
 

@@ -24,6 +24,10 @@ const UNSUPPORTED_EXTENSIONS: [&str; 12] = [
     "aac", "alac", "ape", "caf", "m4a", "mp2", "mp4", "oga", "ogg", "opus", "wma", "wv",
 ];
 
+const MAX_SOUND_SECONDS: u64 = 2;
+/// Fração do pico abaixo da qual o início de um som de click é silêncio (-60 dB).
+const SOUND_SILENCE: f32 = 0.001;
+
 /// Áudio de uma pista. Imutável depois de carregado.
 #[derive(Debug)]
 pub struct Stem {
@@ -133,6 +137,8 @@ pub enum StemError {
     Channels(usize),
     #[error("não contém áudio")]
     Empty,
+    #[error("é longo demais para um som de click; use até {MAX_SOUND_SECONDS} s")]
+    TooLong,
     #[error("está incompleto; exporte ou copie o arquivo novamente")]
     Truncated,
     #[error("está corrompido: {0}")]
@@ -261,6 +267,39 @@ pub fn load_folder(
         stems,
         rejected_files: rejected,
     })
+}
+
+/// Carrega um som curto em mono, na taxa pedida. O silêncio inicial sai: atrasaria o click.
+pub fn load_sound(path: &Path, sample_rate: u32) -> Result<Vec<f32>, RejectedFile> {
+    guarded(|| {
+        let cancel = AtomicBool::new(false);
+        let info = decode::inspect(path, &cancel)?;
+        if info.frames > MAX_SOUND_SECONDS * u64::from(info.sample_rate) {
+            return Err(StemError::TooLong);
+        }
+        let channels = decode::decode(path, &info, &cancel, |_| {})?;
+        let scale = 1.0 / channels.len() as f32;
+        let mut channels = channels.into_iter();
+        let mut sound = channels.next().ok_or(StemError::Empty)?;
+        for channel in channels {
+            for (sample, other) in sound.iter_mut().zip(channel) {
+                *sample += other;
+            }
+        }
+        sound.iter_mut().for_each(|sample| *sample *= scale);
+        let peak = sound.iter().fold(0.0_f32, |peak, s| peak.max(s.abs()));
+        let audible = |sample: &f32| sample.abs() > peak * SOUND_SILENCE;
+        let start = sound.iter().position(audible).ok_or(StemError::Empty)?;
+        // Antes do resampling, que espalha um pouco do ataque para trás.
+        sound.drain(..start);
+        if info.sample_rate != sample_rate {
+            let converted =
+                resample::resample(vec![sound], info.sample_rate, sample_rate, &cancel, || {})?;
+            sound = converted.into_iter().next().ok_or(StemError::Empty)?;
+        }
+        Ok(sound)
+    })
+    .map_err(|error| RejectedFile::new(file_name(path), &error))
 }
 
 struct StemFile {

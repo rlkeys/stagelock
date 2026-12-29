@@ -5,14 +5,17 @@ mod test_alloc;
 use std::path::PathBuf;
 
 use audio::EngineInfo;
+use audio::click::sound::ClickFiles;
 use audio::control::{AudioControl, OutputStatus};
 use audio::device::DeviceList;
 use audio::engine::clock::SongId;
+use audio::engine::life_tone::LifeToneSettings;
 use audio::engine::mixer::TrackSettings;
 use audio::engine::output::{OutputInfo, OutputRequest};
 use audio::engine::timeline::AtEnd;
-use audio::engine::{Engine, MixerStatus, TransportStatus};
-use audio::sequence::{EntryId, EntrySettings, Marker, Sequence, SequenceStatus};
+use audio::engine::{Engine, LifeToneStatus, MixerStatus, TransportStatus};
+use audio::sequence::{ClickEntry, EntryId, EntrySettings, Marker, Sequence, SequenceStatus};
+use audio::watchdog;
 use tauri::{RunEvent, State};
 
 #[tauri::command]
@@ -91,6 +94,60 @@ fn set_song_markers(
         .map_err(|error| error.to_string())
 }
 
+/// Troca o mapa de andamento e os ajustes do click, com a música parada ou pausada.
+#[tauri::command]
+fn set_song_click(
+    sequence: State<'_, Sequence>,
+    id: EntryId,
+    click: Option<ClickEntry>,
+) -> Result<(), String> {
+    sequence
+        .set_click(id, click)
+        .map_err(|error| error.to_string())
+}
+
+/// Troca os sons do click do show inteiro.
+#[tauri::command]
+fn set_click_files(sequence: State<'_, Sequence>, files: ClickFiles) -> Result<(), String> {
+    sequence
+        .set_click_files(files)
+        .map_err(|error| error.to_string())
+}
+
+/// Altera volume, mute, solo e saída do click da música atual, mesmo com ela tocando.
+#[tauri::command]
+fn set_click_track(
+    sequence: State<'_, Sequence>,
+    song: SongId,
+    settings: TrackSettings,
+) -> Result<(), String> {
+    sequence
+        .set_click_track(song, settings)
+        .map_err(|error| error.to_string())
+}
+
+/// Liga, ajusta ou desliga (`null`) o Tom de Vida.
+#[tauri::command]
+fn set_life_tone(
+    sequence: State<'_, Sequence>,
+    settings: Option<LifeToneSettings>,
+) -> Result<(), String> {
+    sequence
+        .set_life_tone(settings)
+        .map_err(|error| error.to_string())
+}
+
+/// Volta a emitir o Tom de Vida depois de uma falha.
+#[tauri::command]
+fn rearm_life_tone(engine: State<'_, Engine>) {
+    engine.rearm_life_tone();
+}
+
+#[tauri::command]
+fn life_tone_status(engine: State<'_, Engine>) -> LifeToneStatus {
+    engine.life_tone_status()
+}
+
 /// Lê de novo os arquivos de uma música que falhou ou mudou.
 #[tauri::command]
 fn reload_song(sequence: State<'_, Sequence>, id: EntryId) -> Result<(), String> {
@@ -131,7 +188,8 @@ fn go_to_song(sequence: State<'_, Sequence>, id: EntryId) -> Result<SongId, Stri
     sequence.go_to(id).map_err(|error| error.to_string())
 }
 
-/// Vai a uma marcação da música atual. Com ela tocando, `at` é o frame em que o salto ocorre.
+/// Vai a uma marcação da música atual. Com ela tocando, `at` é o frame em que o salto ocorre;
+/// sem ele, o salto espera o fim do compasso.
 #[tauri::command]
 fn go_to_marker(
     sequence: State<'_, Sequence>,
@@ -195,6 +253,22 @@ fn cancel_jump(engine: State<'_, Engine>) -> Result<(), String> {
     engine.cancel_jump().map_err(|error| error.to_string())
 }
 
+/// Ao fim do compasso atual, avança ou volta (negativo) esta quantidade de compassos.
+#[tauri::command]
+fn jump_bars(engine: State<'_, Engine>, song: SongId, bars: i32) -> Result<(), String> {
+    engine
+        .jump_bars(song, bars)
+        .map_err(|error| error.to_string())
+}
+
+/// Repete os últimos compassos, com o atual, até `release_repeat`.
+#[tauri::command]
+fn hold_bars(engine: State<'_, Engine>, song: SongId, bars: u32) -> Result<(), String> {
+    engine
+        .hold_bars(song, bars)
+        .map_err(|error| error.to_string())
+}
+
 /// Repete um trecho da música atual até `release_repeat`.
 #[tauri::command]
 fn hold_section(
@@ -227,6 +301,7 @@ pub fn run() {
     let engine = Engine::default();
     let audio = AudioControl::spawn(engine.clone()).expect("falha ao iniciar o controle de áudio");
     let sequence = Sequence::spawn(engine.clone()).expect("falha ao iniciar o pré-carregamento");
+    watchdog::spawn(engine.clone()).expect("falha ao iniciar o watchdog de áudio");
     tracing::info!(info = ?audio.info(), "iniciando StageLock");
 
     tauri::Builder::default()
@@ -243,6 +318,12 @@ pub fn run() {
             configure_song,
             set_song_end,
             set_song_markers,
+            set_song_click,
+            set_click_files,
+            set_click_track,
+            set_life_tone,
+            rearm_life_tone,
+            life_tone_status,
             reload_song,
             open_output,
             close_output,
@@ -257,6 +338,8 @@ pub fn run() {
             seek,
             schedule_jump,
             cancel_jump,
+            jump_bars,
+            hold_bars,
             hold_section,
             release_repeat,
             transport_status

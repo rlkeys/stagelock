@@ -56,7 +56,7 @@
   - Base do Resgate do Cantor: **salto agendado** (ao chegar em um frame, ir para outro) e **repetição criada durante a música**, ambos com a emenda sem clique.
   - Testar sem hardware: emendas e repetições no frame exato com qualquer tamanho de bloco.
 
-- [ ] **1.5 Gerador de Click Sintetizado e Tom de Vida (1 kHz):**
+- [x] **1.5 Gerador de Click Sintetizado e Tom de Vida (1 kHz):**
   - Criar módulo `audio::click` que sintetiza o metrônomo (tempo forte e fraco via oscilador/envelope matemático) baseado em um mapa com mudanças de BPM/compasso e no Master Clock.
   - Som de click personalizado, opcional: um arquivo para o tempo forte e outro para o fraco, convertidos para a taxa do dispositivo e carregados na memória antes do Play. Se faltar ou estiver com defeito, avisar e usar o som sintetizado.
   - Cada música tem o próprio mapa, com a posição do primeiro tempo (a gravação pode ter silêncio ou anacruse antes dele). Os stems nunca são esticados: é o click que se ajusta a eles.
@@ -79,6 +79,8 @@
   - Repetir um trecho com CPU e disco sob carga. O uso de memória, do app e do WebView, não pode crescer ao longo do teste.
   - Desconectar a interface durante a reprodução: o app não pode fechar e o Tom de Vida deve cessar.
   - Registrar interface, driver, buffer e resultado. A Fase 2 só começa após a aprovação.
+
+> **Tom de Vida:** ainda não validado com um chaveador real, por falta de equipamento. Antes de confiar nele em um show, calibrar o nível (sugestão: -12 dBFS) e, com ele ligado, encerrar o processo à força: alguns drivers podem repetir o último buffer em vez de silenciar.
 
 > **macOS:** manter a tela acesa com a saída aberta só funciona no Windows (`audio/awake.rs`). Implementar e testar quando houver um Mac disponível.
 

@@ -1,4 +1,4 @@
-//! Prioridade da thread que carrega músicas.
+//! Prioridade das threads que carregam músicas e que vigiam o áudio.
 
 /// Reduz a prioridade da thread atual enquanto existir, para que o carregamento ceda a CPU ao áudio
 /// e à UI. No macOS não faz nada: a thread de áudio do CoreAudio já é de tempo real.
@@ -11,6 +11,7 @@ pub struct LowPriority {
 mod system {
     use windows_sys::Win32::System::Threading::{
         GetCurrentThread, GetThreadPriority, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+        THREAD_PRIORITY_HIGHEST,
     };
 
     /// Valor que `GetThreadPriority` devolve quando falha.
@@ -29,6 +30,18 @@ mod system {
 
     pub fn lower() -> bool {
         set(THREAD_PRIORITY_BELOW_NORMAL)
+    }
+
+    pub fn raise() -> bool {
+        set(THREAD_PRIORITY_HIGHEST)
+    }
+}
+
+/// Aumenta a prioridade da thread atual, para que ela rode mesmo com a CPU ocupada.
+pub fn raise_current_thread() {
+    #[cfg(windows)]
+    if !system::raise() {
+        tracing::warn!("não foi possível aumentar a prioridade da thread");
     }
 }
 

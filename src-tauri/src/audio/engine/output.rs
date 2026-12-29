@@ -262,13 +262,17 @@ mod tests {
 
     use super::*;
     use crate::audio::awake::KeepAwake;
-    use crate::audio::engine::Engine;
+    use crate::audio::click::sound::ClickSounds;
+    use crate::audio::click::tempo::{BeatGrid, TempoChange, TempoMap};
     use crate::audio::engine::clock::TransportState;
+    use crate::audio::engine::life_tone::LifeToneSettings;
     use crate::audio::engine::mixer::{OutputRoute, TrackSettings};
     use crate::audio::engine::timeline::AtEnd;
+    use crate::audio::engine::{ClickSetup, Engine};
     use crate::audio::loader::priority::LowPriority;
     use crate::audio::loader::test_files::{TempDir, write_wav};
     use crate::audio::loader::{LoadError, Song, Stem, load_folder, memory};
+    use crate::audio::watchdog;
 
     fn track(output: OutputRoute) -> TrackSettings {
         TrackSettings {
@@ -446,7 +450,8 @@ mod tests {
     ///
     /// Variáveis: `STAGELOCK_DEVICE` (ID, ex.: `asio:DUO-CAPTURE EX`), `STAGELOCK_MINUTES`,
     /// `STAGELOCK_RATE` e `STAGELOCK_BUFFER`. Toca 12 stems estéreo com tons bem baixos (-50 dBFS),
-    /// distribuídos entre as saídas, até a 8ª, enquanto carrega outra música de 12 stems, com
+    /// distribuídos entre as saídas, até a 8ª, com click na primeira e o Tom de Vida na última,
+    /// enquanto carrega outra música de 12 stems, com
     /// resampling, sem parar. `STAGELOCK_LOAD=0` desliga esse carregamento, para comparar.
     #[test]
     #[ignore = "exige uma interface de áudio"]
@@ -461,7 +466,37 @@ mod tests {
         let engine = Engine::default();
         let mut output = open_hardware(&engine, &request);
         println!("{:?}", output.info);
-        let outputs = output.info.channels.min(8);
+        let outputs = output.info.channels.min(8) - 1;
+        engine
+            .set_life_tone(Some(LifeToneSettings {
+                output: outputs,
+                level_db: -50.0,
+            }))
+            .expect("ligar o Tom de Vida");
+        watchdog::spawn(engine.clone()).expect("iniciar o watchdog");
+        let sounds = Arc::new(ClickSounds::synthesized(request.sample_rate));
+        let click = |song: &Song| {
+            let map = TempoMap {
+                first_beat: 0,
+                changes: vec![TempoChange {
+                    bar: 0,
+                    beat: 0,
+                    bpm: 137.0,
+                    beats: 4,
+                    unit: 4,
+                    gradual: false,
+                }],
+            };
+            let grid = BeatGrid::new(&map, 0, song.frames() as u64, song.sample_rate);
+            Some(ClickSetup {
+                grid: grid.expect("mapa"),
+                sounds: Arc::clone(&sounds),
+                settings: TrackSettings {
+                    gain: 0.005,
+                    ..track(OutputRoute::Mono(0))
+                },
+            })
+        };
         let tracks = 12_u16;
         let tones = |seconds: usize| {
             let frames = seconds * request.sample_rate as usize;
@@ -608,7 +643,8 @@ mod tests {
                     _ => {
                         let setup = |index: usize| {
                             let song = Arc::clone(&songs[index % 2]);
-                            engine.setup(song, &direct, &[], AtEnd::Continue, 0)
+                            let click = click(&song);
+                            engine.setup(song, &direct, &[], AtEnd::Continue, click, 0)
                         };
                         let first = actions as usize / 8;
                         let queue = [first + 1, first + 2].map(|i| setup(i).expect("montar"));
@@ -639,6 +675,11 @@ mod tests {
              avanço {longest_stall:?}, {actions} comandos, {mixer_actions} ajustes, {errors} erros"
         );
         let clipped = engine.mixer_status().clipped_samples;
+        assert_eq!(
+            engine.life_tone_status().fault,
+            None,
+            "o tom foi silenciado"
+        );
         assert!(clipped.iter().all(|&n| n == 0), "clipping: {clipped:?}");
         engine.stop().expect("parar");
         std::thread::sleep(Duration::from_millis(200));

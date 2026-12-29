@@ -8,6 +8,7 @@ use std::sync::Arc;
 use rtrb::{Consumer, Producer};
 
 use super::clock::{Activity, EngineClock, SongId, Transport, TransportState};
+use super::life_tone::ToneGenerator;
 use super::mixer::{Crossfade, Deck};
 use super::timeline::{AtEnd, Repeat, fade_frames};
 
@@ -133,6 +134,8 @@ pub struct Renderer {
     /// Ganho do fade, de 0 a `fade_frames`. Inteiro para não acumular erro.
     gain: u32,
     fade_frames: u32,
+    /// Independente do transporte: soa mesmo sem música.
+    life_tone: ToneGenerator,
 }
 
 impl Renderer {
@@ -142,6 +145,7 @@ impl Renderer {
         clock: Arc<EngineClock>,
         deck: Option<Box<Deck>>,
         upcoming: Option<Box<Upcoming>>,
+        life_tone: ToneGenerator,
         sample_rate: u32,
     ) -> Self {
         // Uma saída nova nunca começa tocando.
@@ -167,6 +171,7 @@ impl Renderer {
             jump: None,
             gain: 0,
             fade_frames: fade_frames(sample_rate),
+            life_tone,
         }
     }
 
@@ -287,6 +292,7 @@ impl Renderer {
             rest = tail;
         }
         self.settle();
+        self.life_tone.render(out, channels);
         self.clock.advance_device(total as u64);
         self.clock.set_activity(self.activity());
         self.clock.set_transport(Transport {
@@ -638,6 +644,7 @@ mod tests {
     use rtrb::RingBuffer;
 
     use super::*;
+    use crate::audio::click::tests::test_click;
     use crate::audio::engine::mixer::{MixControls, OutputRoute, TrackSettings};
     use crate::audio::engine::timeline::{Action, Timeline};
     use crate::audio::loader::{Song, Stem};
@@ -676,6 +683,7 @@ mod tests {
             song,
             Arc::new(controls),
             Arc::default(),
+            None,
         ))
     }
 
@@ -717,6 +725,7 @@ mod tests {
                 Arc::clone(&clock),
                 song.map(deck),
                 None,
+                ToneGenerator::new(Arc::default(), RATE),
                 RATE,
             );
             Self {
@@ -973,6 +982,7 @@ mod tests {
                 song,
                 Arc::clone(&controls),
                 Arc::default(),
+                None,
             ))));
             rig.send(Command::Play);
             let mut out = Vec::new();
@@ -1030,6 +1040,7 @@ mod tests {
             song,
             Arc::clone(&controls),
             Arc::default(),
+            None,
         ))));
         rig.run(10);
         controls.set(
@@ -1068,6 +1079,7 @@ mod tests {
             song,
             Arc::new(controls),
             Arc::new(timeline.expect("linha do tempo")),
+            None,
         ))
     }
 
@@ -1612,5 +1624,69 @@ mod tests {
         rig.send(Command::CancelJump);
         rig.run(10);
         assert_eq!(rig.clock.activity(), Activity::default());
+    }
+
+    /// Uma música em silêncio, só com o click.
+    fn clicking(frames: usize, actions: &[Action], at_end: AtEnd) -> Box<Deck> {
+        let timeline = Timeline::new(actions, at_end, frames as u64, RATE);
+        let click = test_click(frames as u64, 100, OutputRoute::Pair(0));
+        Box::new(Deck::new(
+            SongId::FIRST,
+            song(vec![vec![vec![0.0; frames]]]),
+            Arc::new(MixControls::new(&[DEFAULT])),
+            Arc::new(timeline.expect("linha do tempo")),
+            Some(Arc::new(click)),
+        ))
+    }
+
+    /// Onde cada click começa e se é forte.
+    fn onsets(out: &[f32]) -> Vec<(usize, bool)> {
+        let previous = std::iter::once(&0.0).chain(out);
+        let starts = out.iter().zip(previous).enumerate();
+        starts
+            .filter(|(_, (sample, previous))| **previous == 0.0 && **sample != 0.0)
+            .map(|(at, (sample, _))| (at, *sample == 1.0))
+            .collect()
+    }
+
+    #[test]
+    fn the_click_stays_on_the_beat_through_repeats_jumps_and_the_next_song() {
+        let play = |block| {
+            let mut rig = Rig::new(None);
+            // O primeiro compasso toca 2 vezes e a música emenda na próxima após 2 compassos.
+            let first = clicking(96_000, &[repeat(0, 48_000, Some(2))], AtEnd::Continue);
+            rig.send(Command::Cue(first));
+            rig.run(1);
+            let next = clicking(96_000, &[], AtEnd::Stop);
+            rig.send(queue([next], false));
+            rig.send(Command::Play);
+            let song = SongId::FIRST;
+            // Na segunda música, salta do fim do primeiro compasso de volta ao início dele.
+            let jump = Command::ScheduleJump {
+                song,
+                at: 48_000,
+                to: 0,
+            };
+            play_in_blocks(&mut rig, block, 240_000, vec![(150_000, jump)])
+        };
+        let reference = play(441);
+        let expected: Vec<_> = (0..20).map(|beat| (beat * 12_000, beat % 4 == 0)).collect();
+        assert_eq!(onsets(&reference), expected);
+        for block in [64, 4096] {
+            assert!(play(block) == reference, "bloco de {block} frames");
+        }
+    }
+
+    #[test]
+    fn the_click_follows_a_seek_and_stops_with_the_transport() {
+        let mut rig = Rig::new(None);
+        rig.send(Command::Cue(clicking(96_000, &[], AtEnd::Stop)));
+        rig.send(seek(47_000));
+        rig.run(10);
+        rig.send(Command::Play);
+        assert_eq!(onsets(&rig.run(14_000)), [(1000, true), (13_000, false)]);
+        rig.send(Command::Pause);
+        rig.run(FADE);
+        assert_eq!(rig.run(20_000), [0.0; 20_000]);
     }
 }

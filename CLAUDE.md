@@ -42,6 +42,9 @@ Só adicione dependências quando a tarefa atual precisar delas.
 6. **Uma única thread `audio-control`**, viva até o fim do app, faz todo acesso ao `cpal` (enumerar, abrir, fechar). Comandos Tauri conversam com ela por canal; nunca chame `cpal` diretamente de um comando. **Listar drivers ASIO** é a exceção: cada um é consultado via `asio-sys` em um processo auxiliar (`--asio-probe`), comandado por essa thread, para que um driver com defeito não trave nem derrube o app.
 7. **Um dispositivo de saída por engine.** Duas interfaces têm relógios distintos e derivam entre si. Não crie, pause ou destrua streams durante a reprodução: play/pause/stop são estados internos do motor.
 8. **Tom de Vida** independe de volume, mute, solo e transporte, e **silencia** quando o watchdog detecta falha: silêncio é o que aciona o chaveamento para o reserva.
+   - A saída dele é exclusiva: nenhuma pista ou click pode usá-la.
+   - Depois de uma falha, só volta com rearme manual, mesmo que a interface reconecte.
+   - O watchdog (`audio/watchdog.rs`) não vigia a UI nem a `audio-control`: travá-las não para o áudio e não pode tirar o show deste computador.
 9. `panic = "unwind"` em release: um panic na UI não pode derrubar o áudio.
 10. **Com a saída aberta, a tela não apaga e o PC não suspende** (`audio/awake.rs`): religar a tela atrasou a callback em mais de um buffer, em 3 de 10 vezes medidas.
 
@@ -60,6 +63,9 @@ Só adicione dependências quando a tarefa atual precisar delas.
 - Uma música que não está pronta nunca é pulada, e nada começa sozinho depois de uma parada por falta dela.
 - Pistas são ligadas às saídas pelo **nome do arquivo**, nunca pelo índice: um arquivo ausente mandaria a guia ao público.
 - A callback avança na fila sozinha. O `Engine` só descobre depois (`Control::sync`), então comandos sobre uma música levam o `SongId` dela.
+- O click é uma pista do `Deck` calculada só pela posição da música (`audio/click`), sem estado próprio. O mapa vira uma tabela de batidas fora da callback.
+- BPM é sempre em semínimas por minuto. Uma mudança de andamento pode ficar em qualquer pulso; a de fórmula, só no início do compasso. Nas graduais, o BPM varia igualmente a cada segundo, como no Reaper (`gradual_changes_match_reaper`).
+- Com mapa de andamento, `hold_bars`, `jump_bars` e `go_to_marker` sem `at` agem no fim do compasso atual e caem em um tempo forte.
 - Ordem dos locks: sequência, depois motor. Nunca o contrário.
 
 ## 4. Ambiente de Desenvolvimento no Windows
