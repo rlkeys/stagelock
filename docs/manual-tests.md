@@ -50,4 +50,40 @@ With the song and the life tone playing:
 
 ## Stability
 
-See [Tests with a real interface](../CONTRIBUTING.md#tests-with-a-real-interface).
+To test only the engine, see [Tests with a real interface](../CONTRIBUTING.md#tests-with-a-real-interface).
+
+### The whole app (Windows)
+
+`scripts/acceptance.mjs` starts the release app and controls it by itself: it plays two 12-stem songs in turns, loading each one again while the other plays, with seeks, holds, jumps, pauses and the life tone. It reports glitches, stops and faults, and measures the memory of the app and of the WebView. The sound is very quiet and the files take about 500 MB in `src-tauri/target/acceptance`, where the reports are also saved.
+
+Close StageLock and the programs you do not need, then build the current version, which the script does not do by itself:
+
+```sh
+pnpm tauri build --no-bundle
+
+# Lists the interfaces
+node scripts/acceptance.mjs
+
+# 2 hours, then 30 minutes with the CPU and the disk under load
+node scripts/acceptance.mjs --device "asio:<driver>"
+
+# Asks you to unplug the interface and plug it back in
+node scripts/acceptance.mjs --device "asio:<driver>" --disconnect
+```
+
+- `--rate`, `--buffer`, `--minutes` and `--load-minutes` change the defaults. Without `--buffer`, the driver chooses.
+- Do not use the app window during the test. The level meters may miss some peaks, because the script reads them too.
+- Ctrl+C ends the test early and closes the output first. Never end the app by force.
+- It fails with any late callback, xrun, clipping or stop, or if the memory grows from the second quarter of the test to the last by more than 20 MB in the app or 50 MB in the WebView. Tests shorter than about 35 minutes do not judge the memory.
+
+### Results
+
+| Date | Version | Interface and driver | Rate and buffer | Test | Result |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-29 | 0.1.0 (`fe24a4a`) | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 320 frames | 2 h, then 30 min under load | Passed: 83 song changes and 586 actions, no late callbacks or xruns, worst load 13.1%. Memory: app 1116 to 1118 MB, WebView 258 to 255 MB |
+| 2026-12-29 | 0.1.0 (`fe24a4a`) | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 320 frames | Disconnection | Passed: the app stayed open, the life tone stopped and only came back after the rearm |
+| 2026-12-30 | 0.1.0 (`fe24a4a`) | ASIO4ALL v2 | 48 kHz, 512 frames | 20 min, then 15 min under load | Passed: 19 song changes, no late callbacks or xruns, worst load 7.7%, stable memory |
+| 2026-12-30 | 0.1.0 (`fe24a4a`) | ASIO4ALL v2 | 48 kHz, 128, 256 and 2048 frames | 3 min, then 2 min under load, each | Passed: no late callbacks or xruns, worst load 12.5% (128 frames) |
+| 2026-12-30 | 0.1.0 (`fe24a4a`) | ASIO4ALL v2 | 48 kHz, 64 frames | 3 min, then 2 min under load | **Failed:** 13365 late callbacks and life tone silenced. Do not use 64 frames |
+| 2026-12-30 | 0.1.0 (`fe24a4a`) | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 640, 1280 and 10240 frames | 3 min, then 2 min under load, each | Passed: no late callbacks or xruns, worst load 2.8% |
+| 2026-12-30 | 0.1.0 (`fe24a4a`) | Roland DUO-CAPTURE EX, WASAPI | 48 kHz, 480 frames | 20 min, then 15 min under load | **Failed:** 639 late callbacks and life tone silenced. Probably a false alarm: in a 30 min measurement in silence, Windows skipped callbacks in the same way for about 6 min, but its queue never ran out (at least 96 frames, 2 ms) |

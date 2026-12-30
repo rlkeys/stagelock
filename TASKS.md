@@ -75,13 +75,32 @@
   - Warn the operator not to open the driver panel during the show: each confirmation cuts the sound for about 1 s and leaves the song paused (in Roland's panel, Apply and OK count as two).
   - No operation (loading, listing, opening an interface) may freeze the screen. Hanging or reloading the UI on purpose must not interrupt the audio. (Tested by ear on the DUO-CAPTURE EX on 2026-12-29, including F5 and a 10 s freeze. Soak of 30 min without xruns or late callbacks, worst load 5.5%.)
 
-- [ ] **1.7 Phase 1 Acceptance (Stability Criterion):**
+- [x] **1.7 Phase 1 Acceptance (Stability Criterion):**
   - Run for 2 hours straight in release, without xruns, with seeks and song changes.
   - Repeat part of it with CPU and disk under load. Memory use, of the app and the WebView, must not grow over the test.
   - Disconnect the interface during playback: the app must not close and the life tone must stop.
-  - Record the interface, driver, buffer and result. Phase 2 only starts after approval.
+  - Record the interface, driver, buffer and result. Phase 2 only starts after approval. (Approved on 2026-12-30 with the DUO-CAPTURE EX on ASIO, 320 frames. Results in `docs/manual-tests.md`.)
+
+- [ ] **1.7b WASAPI Queue and Late Callbacks:**
+  - Windows sometimes skips a 10 ms callback and asks for twice as much in the next one. The sound is not cut, since its queue still has audio, but it counted as late and silenced the life tone, which would hand the show to the backup for nothing.
+  - On WASAPI, count a callback as late only when the queue may have run out. ASIO and CoreAudio stay as they are.
+  - Ask for a queue of about 40 ms instead of 22: only 2 ms were left when a callback was skipped.
+  - Repeat the 35 min acceptance on WASAPI and the 30 min soak on ASIO.
+
+- [ ] **1.8 Live Rescue on the Next Beat:** (Requested on 2026-12-30.)
+  - Waiting for the bar cannot fix a performance that is off by less than a bar: the vocals come in on beat 2 instead of 1, for example.
+  - Let the operator choose when the existing corrections act: at the end of the **bar** (default) or on the **next beat**. The amounts are still whole bars: no buttons to move by beats, which would confuse whoever is counting.
+  - On the next beat, the operator counts along with the stage and presses on its beat 1, whatever the beat of the tracks. The song falls into place with the stage, so the downbeat moves.
+  - The operator chooses how to press, in the settings and not during the show, to find out which is easier:
+    - **On beat 1** (default): the press means "beat 1 is now". It counts for the nearest beat, so a little early or late gives the same result. The tracks join on the following beat, already on beat 2.
+    - **Before beat 1:** as in Ableton Live, the press comes between two beats and the tracks join on the next one, on beat 1.
+  - If there is not enough notice for that beat, join on the one after, already on the beat where the stage will be. Take the output latency into account: the operator presses by what is heard.
+  - The joins stay without pops and with the click on time. Test tempo and time signature changes, presses slightly early or late, and fast tempos.
+  - Update the rule at the top of this file and in `docs/architecture.md`, which today only allow jumps at the bar.
 
 > **Life tone:** not yet validated with a real switcher, for lack of equipment. Before relying on it in a show, calibrate the level (suggestion: -12 dBFS) and, with it on, force-kill the process: some drivers may repeat the last buffer instead of going silent.
+
+> **Smaller buffers:** try the DUO-CAPTURE EX below 320 frames, if its panel allows it, and any other ASIO interface that offers 64 or 128. The limit so far is the driver, not the computer: the worst load at 320 was 13.1%.
 
 > **macOS:** keeping the screen on while the output is open only works on Windows (`audio/awake.rs`). Implement and test it when a Mac is available.
 
