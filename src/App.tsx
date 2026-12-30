@@ -3,6 +3,7 @@ import { ClickPanel } from "./bench/ClickPanel.tsx";
 import { InterfacePanel } from "./bench/InterfacePanel.tsx";
 import { LifeTonePanel } from "./bench/LifeTonePanel.tsx";
 import { MetersPanel } from "./bench/MetersPanel.tsx";
+import type { Draft } from "./bench/OutputsForm.tsx";
 import { OutputsPanel } from "./bench/OutputsPanel.tsx";
 import { RescuePanel } from "./bench/RescuePanel.tsx";
 import { SongsPanel } from "./bench/SongsPanel.tsx";
@@ -12,8 +13,8 @@ import { type EngineInfo, engine } from "./engine.ts";
 import { useI18n } from "./i18n/I18nProvider.tsx";
 import { isLocale, LOCALES } from "./i18n/translate.ts";
 import { usePolled } from "./polling.ts";
-import { live, sequence, useTransport } from "./status.ts";
-import { ActionsProvider, Button, Select } from "./ui.tsx";
+import { live, mixer, sequence, useTransport } from "./status.ts";
+import { ActionsProvider, Button, Select, useActions } from "./ui.tsx";
 
 const FREEZE_MS = 10_000;
 
@@ -30,7 +31,13 @@ export function App() {
 
 function Bench() {
   const [chosen, setChosen] = useState<number | null>(null);
-  const entries = usePolled(sequence, ({ entries }) => entries) ?? [];
+  const { run } = useActions();
+  const [draft, setDraft] = useState<Draft | null>(null);
+  /** Added with the engine empty: goes there as soon as it loads. */
+  const [first, setFirst] = useState<number | null>(null);
+  const all = usePolled(sequence, ({ entries }) => entries) ?? [];
+  // One that has not been confirmed yet is not part of the show.
+  const entries = all.filter(({ id }) => !draft?.isNew || id !== draft.id);
   const last = usePolled(sequence, ({ current }) => current);
   const song = useTransport("song");
   // The sequence remembers the song even after the engine has let go of it.
@@ -39,7 +46,23 @@ function Bench() {
     entries.find(({ id }) => id === chosen) ??
     entries.find(({ id }) => id === current) ??
     entries[0];
-  const inEngine = entry && entry.id === current ? song : null;
+  const firstIsReady = all.some(({ id, state }) => id === first && state === "ready");
+
+  useEffect(() => {
+    if (first === null || (song === null && !firstIsReady)) {
+      return;
+    }
+    setFirst(null);
+    // Another song may have been placed there in the meantime.
+    if (song === null) {
+      void run(async () => {
+        await engine.goToSong(first);
+        await Promise.all([sequence, live, mixer].map((polled) => polled.refresh()));
+      });
+    }
+  }, [first, firstIsReady, song, run]);
+
+  const isCurrent = entry !== undefined && entry.id === current;
 
   return (
     <div className="grid items-start gap-4 md:grid-cols-2">
@@ -47,12 +70,18 @@ function Bench() {
         <InterfacePanel />
         <SongsPanel
           entries={entries}
+          draft={draft}
+          onDraft={setDraft}
+          onAdded={(id) => {
+            setChosen(id);
+            setFirst(song === null ? id : null);
+          }}
           current={current}
           selected={entry?.id ?? null}
           onSelect={setChosen}
         />
-        {entry && <TracksPanel entry={entry} song={inEngine} />}
-        {entry && <ClickPanel key={entry.id} entry={entry} song={inEngine} />}
+        {entry && entry.id !== draft?.id && <TracksPanel entry={entry} isCurrent={isCurrent} />}
+        {entry && <ClickPanel key={entry.id} entry={entry} isCurrent={isCurrent} />}
       </div>
       <div className="flex min-w-0 flex-col gap-4">
         <TransportPanel />

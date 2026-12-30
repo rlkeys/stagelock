@@ -3,6 +3,7 @@ import type { TransportStatus } from "./engine.ts";
 import {
   bufferSizes,
   dbToGain,
+  defaultRoute,
   formatTime,
   gainToDb,
   MAX_DB,
@@ -10,6 +11,7 @@ import {
   type PendingRescue,
   parseRoute,
   rescueTime,
+  routeExists,
   routeKey,
   routesOf,
 } from "./units.ts";
@@ -35,6 +37,24 @@ test("offers only outputs that exist, and recognizes each one", () => {
     expect(parseRoute(routeKey(route))).toEqual(route);
   }
   expect(parseRoute("")).toBeNull();
+});
+
+test("suggests outputs 1-2, unless the life tone uses them", () => {
+  expect(defaultRoute(8, null)).toEqual({ pair: 0 });
+  expect(defaultRoute(8, 2)).toEqual({ pair: 0 });
+  expect(defaultRoute(1, null)).toEqual({ mono: 0 });
+  expect(defaultRoute(0, null)).toBeNull();
+  for (const lifeTone of [0, 1]) {
+    expect(defaultRoute(2, lifeTone)).toBeNull();
+  }
+});
+
+test("warns about outputs the interface does not have", () => {
+  expect(routeExists({ pair: 0 }, 2)).toBe(true);
+  expect(routeExists({ pair: 2 }, 3)).toBe(false);
+  expect(routeExists({ mono: 2 }, 3)).toBe(true);
+  expect(routeExists({ mono: 3 }, 3)).toBe(false);
+  expect(routeExists({ mono: 3 }, 0)).toBe(true);
 });
 
 test("offers buffer sizes the driver accepts", () => {

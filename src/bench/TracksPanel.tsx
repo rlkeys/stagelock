@@ -1,85 +1,59 @@
-import { useState } from "react";
 import { type EntryStatus, engine, type OutputRoute } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
-import { usePolled } from "../polling.ts";
-import { mixer, sequence, useChannels } from "../status.ts";
+import { sequence, useChannels } from "../status.ts";
 import { Panel, RouteSelect, useActions } from "../ui.tsx";
+import { folderName } from "../units.ts";
 import { TrackControls } from "./TrackControls.tsx";
 
-export function TracksPanel({ entry, song }: { entry: EntryStatus; song: number | null }) {
+export function TracksPanel({ entry, isCurrent }: { entry: EntryStatus; isCurrent: boolean }) {
   const { t } = useI18n();
+  const { tracks } = entry.settings;
+  // Without the song in memory, the ones already configured.
+  const names = (entry.song?.stems ?? tracks).map(({ name }) => name);
   return (
-    <Panel title={t("tracks.title")}>
-      {song === null ? <Routing entry={entry} /> : <Mixer song={song} />}
+    <Panel title={t("tracks.title", { name: folderName(entry.folder) })}>
+      {!isCurrent && <p className="text-amber-300">{t("tracks.notCurrent")}</p>}
+      <ul className="flex flex-col gap-3">
+        {names.map((name) => {
+          const key = `${entry.id}:${name}`;
+          const settings = tracks.find((track) => track.name === name)?.settings;
+          return settings ? (
+            <TrackControls
+              key={key}
+              name={name}
+              settings={settings}
+              send={(settings) => engine.setTrack(entry.id, name, settings)}
+            />
+          ) : (
+            <Unrouted key={key} id={entry.id} name={name} />
+          );
+        })}
+      </ul>
     </Panel>
   );
 }
 
-function Mixer({ song }: { song: number }) {
-  const tracks = usePolled(mixer, ({ tracks }) => tracks) ?? [];
-  return (
-    <ul className="flex flex-col gap-3">
-      {tracks.map(({ name, settings, outputAvailable }, index) => (
-        <TrackControls
-          key={`${song}:${name}`}
-          name={name}
-          settings={settings}
-          available={outputAvailable}
-          send={(settings) => engine.setTrack(song, index, settings)}
-        />
-      ))}
-    </ul>
-  );
-}
-
-/** Before the song goes to the engine. No output is suggested: the guide must not reach the audience. */
-function Routing({ entry }: { entry: EntryStatus }) {
+/** A track that was not there when the outputs were chosen: it must not start to sound by itself. */
+function Unrouted({ id, name }: { id: number; name: string }) {
   const { t } = useI18n();
   const { run } = useActions();
   const channels = useChannels();
-  // One change at a time: each one sends the settings of every track.
-  const [busy, setBusy] = useState(false);
-
-  async function choose(name: string, output: OutputRoute) {
-    const { tracks } = entry.settings;
-    const previous = tracks.find((track) => track.name === name)?.settings;
-    const settings = { gain: 1, muted: false, solo: false, ...previous, output };
-    const others = tracks.filter((track) => track.name !== name);
-    setBusy(true);
-    await run(() =>
-      engine.configureSong(entry.id, {
-        ...entry.settings,
-        tracks: [...others, { name, settings }],
-      }),
-    );
-    await sequence.refresh();
-    setBusy(false);
-  }
-
-  if (!entry.song) {
-    return <p className="text-neutral-300">{t("tracks.notLoaded")}</p>;
-  }
+  const choose = (output: OutputRoute) =>
+    run(async () => {
+      await engine.setTrack(id, name, { gain: 1, muted: false, solo: false, output });
+      await sequence.refresh();
+    });
   return (
-    <>
-      <p className="text-neutral-300">{t("tracks.routingHint")}</p>
-      <ul className="flex flex-col gap-3">
-        {entry.song.stems.map(({ name }) => (
-          <li key={name} className="flex items-center gap-3">
-            <span className="w-60 truncate" title={name}>
-              {name}
-            </span>
-            <RouteSelect
-              label={t("tracks.outputOf", { name })}
-              route={
-                entry.settings.tracks.find((track) => track.name === name)?.settings.output ?? null
-              }
-              channels={channels}
-              disabled={busy}
-              onChange={(output) => choose(name, output)}
-            />
-          </li>
-        ))}
-      </ul>
-    </>
+    <li className="flex items-center gap-3">
+      <span className="w-40 truncate" title={name}>
+        {name}
+      </span>
+      <RouteSelect
+        label={t("tracks.outputOf", { name })}
+        route={null}
+        channels={channels}
+        onChange={choose}
+      />
+    </li>
   );
 }

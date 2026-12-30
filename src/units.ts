@@ -27,6 +27,23 @@ export function routesOf(channels: number): OutputRoute[] {
   return [...pairs.map((pair) => ({ pair })), ...outputs.map((mono) => ({ mono }))];
 }
 
+/**
+ * Outputs 1-2, or the only one there is. `null` if the life tone is using them, since its output is
+ * exclusive, or if no interface is open.
+ */
+export function defaultRoute(channels: number, lifeTone: number | null): OutputRoute | null {
+  if (channels === 0 || (lifeTone !== null && lifeTone < Math.min(channels, 2))) {
+    return null;
+  }
+  return channels === 1 ? { mono: 0 } : { pair: 0 };
+}
+
+/** Whether the open interface has it. Without one, there is nothing to warn about yet. */
+export function routeExists(route: OutputRoute, channels: number): boolean {
+  const last = "pair" in route ? route.pair + 1 : route.mono;
+  return channels === 0 || last < channels;
+}
+
 /** Identifies a route in a `<select>`. */
 export function routeKey(route: OutputRoute): string {
   return "pair" in route ? `pair:${route.pair}` : `mono:${route.mono}`;
@@ -83,4 +100,8 @@ export function rescueTime(
     return null;
   }
   return ((correctedFrames - pending.arrived) * 1000) / sampleRate + latencyMs;
+}
+
+export function folderName(folder: string): string {
+  return folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder;
 }

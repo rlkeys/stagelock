@@ -13,12 +13,21 @@ Run `pnpm tauri dev --no-watch`. Without `--no-watch`, saving any file of the ba
 ### Outputs and mixer
 
 1. Choose the interface and open it. The state changes to "Open" and the latency appears.
-2. Add the folder. While it loads, scroll and use the other panels: the screen must not freeze.
-3. Choose a different output for each track, as far as the interface allows, and put the song in the engine.
+2. Add the folder. The tracks are listed at once, all with outputs 1-2. While the song loads, scroll and use the other panels: the screen must not freeze.
+3. Choose a different output for each track, as far as the interface allows, and confirm. The first song becomes the current one by itself once it loads.
 4. Play. Confirm **by ear** that each track comes out of the right connector, and that the level meter of that output moves.
 5. Move the volumes quickly, and use mute and solo. There must be no pops, and the volume must stay where it was released.
 
 6. In the master, drag the volume of a pair quickly, down to silence and back: L and R move together, without pops, and the other outputs do not change. Unlink them and move only one side.
+
+### Adding songs
+
+1. With a song playing, add another folder. Stop, Pause and Live Rescue can still be used with the outputs on the screen, and nothing changes in the sound.
+2. Cancel: the song does not appear in the list. Add it again and confirm: it only enters the list, and the current one goes on.
+3. Copy one more file to the folder of the song that is not the current one and press Update tracks: the other tracks keep their outputs, and the new one is highlighted, without an output. Cancel: the song is still ready, as before. Repeat and choose its output.
+4. With a song playing, select the next one in the list and change its volumes, mute and solo: the sound does not change. When it plays, it uses the new settings.
+5. Set the current song to play the next one right away, then after a gap of 3 seconds, and let it end each time. With "Stop", the next one is ready and only starts with Play. Each song has its own click: turn it on in both.
+6. Turn the life tone on at output 1 or 2 and add a song: no output is suggested.
 
 ### Transport
 

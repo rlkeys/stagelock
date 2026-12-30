@@ -93,7 +93,7 @@
   - CPU: the screen used far more than the audio. It now follows the show 15 times per second instead of 30.
   - The DUO-CAPTURE EX passed the 35 min acceptance at 224 frames.
 
-- [x] **1.8 Live Rescue on the Next Beat:** (Requested and approved by ear on 2026-12-30. The 30 min soak is still pending: it runs at the end of 1.8b.)
+- [x] **1.8 Live Rescue on the Next Beat:** (Requested and approved by ear on 2026-12-30. The 30 min soak is still pending, see below.)
   - Waiting for the bar cannot fix a performance that is off by less than a bar: the vocals come in on beat 2 instead of 1, for example.
   - Let the operator choose when the existing corrections act: at the end of the **bar** (default) or on the **next beat**. The amounts are still whole bars: no buttons to move by beats, which would confuse whoever is counting.
   - On the next beat, the operator counts along with the stage and presses on its last beat or right after it, as in Ableton Live. The tracks join on beat 1, together with the stage, so the downbeat moves.
@@ -102,7 +102,7 @@
   - The joins stay without pops and with the click on time. Test tempo and time signature changes, presses slightly early or late, and fast tempos.
   - Update the rule at the top of this file and in `docs/architecture.md`, which today only allow jumps at the bar.
 
-- [ ] **1.8b Outputs Chosen When Adding a Song:** (Requested on 2026-12-30.)
+- [x] **1.8b Outputs Chosen When Adding a Song:** (Requested and approved in the app on 2026-12-30. The 30 min soak is still pending, see below.)
   - After choosing the folder, a panel lists the tracks right away, each with its output. For a new song, all of them come with outputs 1-2 selected: a test takes one click, and nobody adds a song without seeing where the guide goes.
   - The song loads while the operator chooses, so the panel adds no waiting. This needs a command that lists the tracks of a folder without decoding them.
   - **OK** adds the song to the sequence with those outputs. If the engine has no song, it is also placed there, ready to play; otherwise the current one is not touched. **Cancel** adds nothing and frees what was loaded.
@@ -110,8 +110,12 @@
   - The panel must not cover or block Stop, Pause and Live Rescue: a song may be added while another one plays.
   - If the interface has a single output, use it. If the life tone uses 1 or 2, or no interface is open, leave the outputs empty. A track without an output keeps the song from being ready, as today.
   - The output field of the click also comes with 1-2, but the click still only turns on when applied.
+  - Volume, mute, solo and output of the tracks and the click of every song, not only the current one, to prepare the next while one plays. What is playing must not change. (Requested on 2026-12-30.)
+  - Choose on the screen what happens at the end of each song: stop and wait (default), join the next one or play it after a while. The engine already did it, but the screen had no control. (Requested on 2026-12-30.)
+  - Say why a song cannot be chosen while another one plays, and stop calling it "put in the engine".
   - Update the comments and texts that say no output is suggested.
-  - Before closing it, run the 30 min soak on the DUO-CAPTURE EX, which also covers the changes of 1.8 to the audio callback. Do not use the new version in a show before it passes.
+
+> **Pending: 30 min soak of 1.8 and 1.8b** on the DUO-CAPTURE EX. Task 1.8 changed the audio callback. Do not use this version in a show, nor start another change to the callback, before it passes.
 
 > **Life tone:** not yet validated with a real switcher, for lack of equipment. Before relying on it in a show, calibrate the level (suggestion: -12 dBFS) and, with it on, force-kill the process: some drivers may repeat the last buffer instead of going silent.
 
@@ -155,5 +159,6 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
     - Before deciding, compare with how other products do it and pick the defaults that suit the stage best.
   - Uncommitted idea: an action that jumps to a marker automatically.
   - The size of the show must not be limited by RAM: only the current song and the upcoming ones that fit stay in memory.
+  - Preparing a song has several steps (folder, outputs, click, volumes, what happens at the end), and it is easy to forget one. Rethink the flow, and show at a glance what is still missing in each song before the show, such as a song without a click or that stops at the end when the others go on. (Noted by the operator on 2026-12-30.)
   - Check of the whole show when opening the setlist: missing, corrupted or unsupported files, and songs that do not fit in memory, reported before going on stage.
   - Live order changes: measure the time to load a song out of sequence and, if it is long, keep an already converted version on disk.

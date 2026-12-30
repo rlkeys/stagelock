@@ -135,9 +135,13 @@ export interface ClickEntry {
   settings: TrackSettings;
 }
 
+/** What happens at the end of a song. The silence before the next one is in frames. */
+export type AtEnd = "stop" | "continue" | { continueAfter: number };
+
 export interface EntrySettings {
   tracks: { name: string; settings: TrackSettings }[];
   click: ClickEntry | null;
+  atEnd: AtEnd;
   /** Rate used to count frames. */
   sampleRate: number;
 }
@@ -185,6 +189,8 @@ export const engine = {
     invoke<void>("set_output_volumes", { first, gains }),
 
   pickFolder: () => invoke<string | null>("pick_folder"),
+  /** In the order a person would list them. */
+  listTracks: (folder: string) => invoke<string[]>("list_tracks", { folder }),
   sequenceStatus: () => invoke<SequenceStatus>("sequence_status"),
   insertSong: (index: number, folder: string, settings: Partial<EntrySettings>) =>
     invoke<number>("insert_song", { index, folder, settings }),
@@ -194,11 +200,13 @@ export const engine = {
     invoke<void>("configure_song", { id, settings }),
   goToSong: (id: number) => invoke<number>("go_to_song", { id }),
 
-  setTrack: (song: number, index: number, settings: TrackSettings) =>
-    invoke<void>("set_track", { song, index, settings }),
+  /** Any song: what is playing only changes if it is this one. */
+  setTrack: (id: number, name: string, settings: TrackSettings) =>
+    invoke<void>("set_track", { id, name, settings }),
   setSongClick: (id: number, click: ClickEntry) => invoke<void>("set_song_click", { id, click }),
-  setClickTrack: (song: number, settings: TrackSettings) =>
-    invoke<void>("set_click_track", { song, settings }),
+  setClickTrack: (id: number, settings: TrackSettings) =>
+    invoke<void>("set_click_track", { id, settings }),
+  setSongEnd: (id: number, atEnd: AtEnd) => invoke<void>("set_song_end", { id, atEnd }),
 
   lifeToneStatus: () => invoke<LifeToneStatus>("life_tone_status"),
   setLifeTone: (settings: LifeToneSettings | null) => invoke<void>("set_life_tone", { settings }),

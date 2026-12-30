@@ -18,7 +18,9 @@ for (const match of source.matchAll(
 )) {
   const [, name = "", args = ""] = match;
   const names = [...args.matchAll(/(\w+): (?!State|WebviewWindow)/g)].map((arg) => arg[1] ?? "");
-  commands.set(name, names.sort());
+  // Tauri expects them in camel case.
+  const camel = names.map((name) => name.replace(/_(\w)/g, (_, next) => next.toUpperCase()));
+  commands.set(name, camel.sort());
 }
 
 test("every call matches a backend command and its arguments", async () => {

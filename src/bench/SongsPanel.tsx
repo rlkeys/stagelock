@@ -1,15 +1,28 @@
-import { type EntryState, type EntryStatus, engine } from "../engine.ts";
+import { useState } from "react";
+import { type EntryStatus, engine } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
+import { usePolled } from "../polling.ts";
 import { live, mixer, sequence, useRunning, useTransport } from "../status.ts";
 import { Button, Panel, useActions } from "../ui.tsx";
+import { folderName } from "../units.ts";
+import { EndControl } from "./EndControl.tsx";
+import { type Draft, OutputsForm } from "./OutputsForm.tsx";
+import { StateLine } from "./StateLine.tsx";
 
 export function SongsPanel({
   entries,
+  draft,
+  onDraft,
+  onAdded,
   current,
   selected,
   onSelect,
 }: {
   entries: EntryStatus[];
+  draft: Draft | null;
+  onDraft: (draft: Draft | null) => void;
+  /** A new song has just entered the show. */
+  onAdded: (id: number) => void;
   /** The one in the engine. */
   current: number | null;
   selected: number | null;
@@ -19,6 +32,9 @@ export function SongsPanel({
   const { run } = useActions();
   const running = useRunning();
   const sampleRate = useTransport("sampleRate");
+  const drafted = usePolled(sequence, ({ entries }) => entries.find(({ id }) => id === draft?.id));
+  /** Until the form opens: a second folder would take its place. */
+  const [picking, setPicking] = useState(false);
 
   const change = (action: () => Promise<unknown>) =>
     run(async () => {
@@ -26,22 +42,48 @@ export function SongsPanel({
       await Promise.all([sequence, live, mixer].map((polled) => polled.refresh()));
     });
 
-  const add = () =>
-    change(async () => {
-      const folder = await engine.pickFolder();
-      if (folder && sampleRate) {
-        onSelect(await engine.insertSong(entries.length, folder, { sampleRate }));
-      }
+  async function add() {
+    setPicking(true);
+    await change(insert);
+    setPicking(false);
+  }
+
+  const insert = async () => {
+    const folder = await engine.pickFolder();
+    if (folder && sampleRate) {
+      const names = await engine.listTracks(folder);
+      const id = await engine.insertSong(entries.length, folder, { sampleRate });
+      onDraft({ id, folder, names, isNew: true, sampleRate });
+    }
+  };
+
+  const update = ({ id, folder, settings }: EntryStatus) =>
+    run(async () => {
+      const names = await engine.listTracks(folder);
+      onDraft({ id, folder, names, isNew: false, sampleRate: settings.sampleRate });
     });
 
   return (
     <Panel title={t("songs.title")}>
       <div className="flex items-center gap-3">
-        <Button disabled={!sampleRate} onClick={add}>
+        <Button disabled={!sampleRate || draft !== null || picking} onClick={add}>
           {t("songs.add")}
         </Button>
-        {!sampleRate && <p className="text-neutral-300">{t("songs.needsOutput")}</p>}
+        <p className="text-neutral-300">{t(sampleRate ? "songs.addHint" : "songs.needsOutput")}</p>
       </div>
+      {draft && (
+        <OutputsForm
+          key={draft.id}
+          draft={draft}
+          entry={drafted ?? undefined}
+          onDone={(accepted) => {
+            onDraft(null);
+            if (accepted && draft.isNew) {
+              onAdded(draft.id);
+            }
+          }}
+        />
+      )}
       <ul className="flex flex-col gap-2">
         {entries.map((entry) => (
           <li
@@ -68,18 +110,22 @@ export function SongsPanel({
                 {t("songs.cue")}
               </Button>
               <Button
-                disabled={entry.id === current}
-                onClick={() => change(() => engine.reloadSong(entry.id))}
+                disabled={entry.id === current || draft !== null}
+                onClick={() => update(entry)}
               >
-                {t("songs.reload")}
+                {t("songs.update")}
               </Button>
               <Button
-                disabled={entry.id === current}
+                disabled={entry.id === current || entry.id === draft?.id}
                 onClick={() => change(() => engine.removeSong(entry.id))}
               >
                 {t("songs.remove")}
               </Button>
             </div>
+            {running && entry.id !== current && entry.state === "ready" && (
+              <p className="text-neutral-300 text-sm">{t("songs.cueBlocked")}</p>
+            )}
+            <EndControl entry={entry} />
             <EntryDetails entry={entry} />
           </li>
         ))}
@@ -90,19 +136,21 @@ export function SongsPanel({
 
 function EntryDetails({ entry }: { entry: EntryStatus }) {
   const { t, explain } = useI18n();
+  // A faulty file is already explained above.
+  const faulty = entry.song?.rejectedFiles.map(({ name }) => name) ?? [];
+  const absent = entry.absentTracks.filter((name) => !faulty.includes(name));
   const delayed = entry.song?.stems.filter((stem) => stem.unknownDelay) ?? [];
   return (
     <div className="flex flex-col gap-1 text-sm">
       <StateLine state={entry.state} />
+      {!entry.settings.click && <p className="text-neutral-300">{t("songs.noClick")}</p>}
       {entry.song?.rejectedFiles.map(({ name, reason }) => (
         <p key={name} className="text-red-400">
           {name}: {explain(reason)}
         </p>
       ))}
-      {entry.absentTracks.length > 0 && (
-        <p className="text-red-400">
-          {t("songs.absent", { names: entry.absentTracks.join(", ") })}
-        </p>
+      {absent.length > 0 && (
+        <p className="text-red-400">{t("songs.absent", { names: absent.join(", ") })}</p>
       )}
       {delayed.length > 0 && (
         <p className="text-amber-300">
@@ -111,32 +159,4 @@ function EntryDetails({ entry }: { entry: EntryStatus }) {
       )}
     </div>
   );
-}
-
-function StateLine({ state }: { state: EntryState }) {
-  const { t, explain } = useI18n();
-  if (state === "ready") {
-    return <p className="text-green-400">{t("songs.ready")}</p>;
-  }
-  if ("loading" in state) {
-    const { fraction } = state.loading;
-    return (
-      <p className="flex items-center gap-3">
-        <progress value={fraction} aria-label={t("songs.loading")} />
-        {t("songs.loading")} {Math.floor(fraction * 100)}%
-      </p>
-    );
-  }
-  if ("needsRouting" in state) {
-    return <p className="text-amber-300">{t("songs.needsRouting")}</p>;
-  }
-  if ("failed" in state) {
-    return <p className="whitespace-pre-line text-red-400">{explain(state.failed.reason)}</p>;
-  }
-  const { reason } = state.waiting;
-  return <p className="text-amber-300">{reason ? explain(reason) : t("songs.waiting")}</p>;
-}
-
-function folderName(folder: string): string {
-  return folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder;
 }

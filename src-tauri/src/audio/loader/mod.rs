@@ -258,6 +258,16 @@ impl Explain for LoadError {
     }
 }
 
+/// Names of the stems in the folder, without opening the files: some may still turn out to be
+/// faulty.
+pub fn list_stems(folder: &Path) -> Result<Vec<String>, LoadError> {
+    let FolderFiles { stems, rejected } = list_folder(folder)?;
+    if stems.is_empty() {
+        return Err(LoadError::AllRejected(rejected));
+    }
+    Ok(stems.iter().map(|path| file_name(path)).collect())
+}
+
 /// Loads the stems in the folder. Those that cannot be read are left out and reported in the song;
 /// it only fails if none is usable. `available` returns the free RAM, in bytes.
 pub fn load_folder(
@@ -695,6 +705,8 @@ mod tests {
         let whole = std::fs::read(dir.join("1 Click.wav")).expect("read");
         std::fs::write(dir.join("10 Choir.wav"), &whole[..whole.len() / 2]).expect("write");
         std::fs::write(dir.join("lyrics.txt"), b"").expect("write");
+        let listed = list_stems(dir.path()).expect("list");
+        assert_eq!(listed, ["1 Click.wav", "3 Bass.wav", "10 Choir.wav"]);
         let mut last = 0.0;
 
         let song = load_folder(

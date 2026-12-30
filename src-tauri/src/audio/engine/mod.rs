@@ -268,8 +268,8 @@ impl SongSetup {
         tracks.any(|track| track.output.covers(output))
     }
 
-    pub fn stem_name(&self, index: usize) -> Option<&str> {
-        self.song.stems.get(index).map(|stem| stem.name.as_str())
+    pub fn stem_index(&self, name: &str) -> Option<usize> {
+        self.song.stems.iter().position(|stem| stem.name == name)
     }
 }
 
@@ -710,34 +710,32 @@ impl Engine {
         Ok(())
     }
 
-    /// Changes the settings of a track of the current song, in any transport state.
+    /// Changes the settings of a track, in any transport state. If the song is not the current one,
+    /// they apply when it plays.
     pub fn set_track(
         &self,
-        song: SongId,
+        setup: &SongSetup,
         index: usize,
         settings: TrackSettings,
     ) -> Result<(), EngineError> {
-        let mut control = self.control();
-        let (_, item) = control.output_for(song)?;
-        let setup = Arc::clone(&item.setup);
-        let controls = &setup.controls;
-        let current = controls.get(index).ok_or(EngineError::NoTrack(index))?;
+        let current = setup.controls.get(index);
+        let current = current.ok_or(EngineError::NoTrack(index))?;
         check_gain(index, &settings)?;
+        let control = self.control();
         // After changing interfaces, the current output may not exist; the volume can still change.
         if settings.output != current.output {
             control.check_route(settings.output, EngineError::Route(index))?;
         }
-        controls.set(index, settings);
+        setup.controls.set(index, settings);
         Ok(())
     }
 
-    /// Changes the click settings of the current song, in any transport state.
-    pub fn set_click(&self, song: SongId, settings: TrackSettings) -> Result<(), EngineError> {
-        let mut control = self.control();
-        let (_, item) = control.output_for(song)?;
-        let click = item.setup.click.clone().ok_or(EngineError::NoClick)?;
+    /// Changes the click settings of a song, like `set_track`.
+    pub fn set_click(&self, setup: &SongSetup, settings: TrackSettings) -> Result<(), EngineError> {
+        let click = setup.click.as_ref().ok_or(EngineError::NoClick)?;
         let current = click.controls.get(0).ok_or(EngineError::NoClick)?;
         check_click_gain(&settings)?;
+        let control = self.control();
         if settings.output != current.output {
             control.check_route(settings.output, EngineError::ClickRoute)?;
         }
@@ -1239,8 +1237,13 @@ mod tests {
             index: usize,
             settings: TrackSettings,
         ) -> Result<(), EngineError> {
-            let song = self.status().song.unwrap_or(SongId::FIRST);
-            self.set_track(song, index, settings)
+            self.set_track(&self.current_setup(), index, settings)
+        }
+
+        fn current_setup(&self) -> Arc<SongSetup> {
+            let control = self.control();
+            let item = control.current.as_ref().expect("current song");
+            Arc::clone(&item.setup)
         }
     }
 
@@ -1344,16 +1347,8 @@ mod tests {
     #[test]
     fn invalid_mixer_settings_are_refused_and_change_nothing() {
         let engine = Engine::default();
-        assert_eq!(
-            engine.set_current_track(0, track(Mono(0))),
-            Err(EngineError::NoOutput)
-        );
         let (_renderer, commands) = engine.prepare(48_000);
         engine.connect(commands, 48_000, stats(4));
-        assert_eq!(
-            engine.set_current_track(0, track(Mono(0))),
-            Err(EngineError::NoSong)
-        );
         assert_eq!(
             engine.cue_song(song(48_000), &[]),
             Err(EngineError::TrackCount {
@@ -1575,7 +1570,6 @@ mod tests {
         let old = show.first;
         let engine = &show.engine;
         let refused = Err(EngineError::SongChanged);
-        assert_eq!(engine.set_track(old, 0, track(Pair(0))), refused);
         assert_eq!(engine.seek(old, 0), refused);
         assert_eq!(engine.schedule_jump(old, 900, 0), refused);
         assert_eq!(engine.set_queue(old, &[], false), refused);
@@ -2002,7 +1996,7 @@ mod tests {
             Err(EngineError::NoTempoMap)
         );
         assert_eq!(
-            engine.set_click(plain, track(Mono(0))),
+            engine.set_click(&engine.current_setup(), track(Mono(0))),
             Err(EngineError::NoClick)
         );
 
@@ -2081,10 +2075,10 @@ mod tests {
             assert_eq!(engine.set_life_tone(settings), Err(error));
         }
         engine.set_life_tone(tone(2, 0.0)).expect("turn on");
-        let song = engine.status().song.expect("song");
         let reserved = Err(EngineError::ReservedOutput(2));
-        assert_eq!(engine.set_track(song, 0, track(Mono(2))), reserved);
-        assert_eq!(engine.set_click(song, track(Mono(2))), reserved);
+        assert_eq!(engine.set_current_track(0, track(Mono(2))), reserved);
+        let setup = engine.current_setup();
+        assert_eq!(engine.set_click(&setup, track(Mono(2))), reserved);
 
         let mut run = |command: Option<Result<(), EngineError>>| {
             command.transpose().expect("command");

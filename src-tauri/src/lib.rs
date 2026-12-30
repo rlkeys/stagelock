@@ -15,6 +15,7 @@ use audio::engine::mixer::TrackSettings;
 use audio::engine::output::{OutputInfo, OutputRequest};
 use audio::engine::timeline::AtEnd;
 use audio::engine::{Engine, LifeToneStatus, LiveStatus, MixerStatus, RescueMoment};
+use audio::loader;
 use audio::sequence::{ClickEntry, EntryId, EntrySettings, Marker, Sequence, SequenceStatus};
 use audio::watchdog;
 use message::Message;
@@ -53,6 +54,12 @@ async fn pick_folder(window: WebviewWindow) -> Result<Option<PathBuf>, Message> 
         Ok::<_, Message>(folder.and_then(|folder| folder.into_path().ok()))
     })
     .await
+}
+
+/// Names of the tracks in a folder, to choose their outputs before the song loads.
+#[tauri::command]
+async fn list_tracks(folder: PathBuf) -> Result<Vec<String>, Message> {
+    blocking(move || loader::list_stems(&folder)).await
 }
 
 // Commands without `async` run on the window's thread. Whatever uses the sequence may wait for its
@@ -126,14 +133,14 @@ fn set_click_files(sequence: State<'_, Sequence>, files: ClickFiles) -> Result<(
     Ok(sequence.set_click_files(files)?)
 }
 
-/// Changes volume, mute, solo and output of the current song's click, even while it is playing.
+/// Changes volume, mute, solo and output of the click of a song, like `set_track`.
 #[tauri::command(async)]
 fn set_click_track(
     sequence: State<'_, Sequence>,
-    song: SongId,
+    id: EntryId,
     settings: TrackSettings,
 ) -> Result<(), Message> {
-    Ok(sequence.set_click_track(song, settings)?)
+    Ok(sequence.set_click_track(id, settings)?)
 }
 
 /// Turns the life tone on, adjusts it or turns it off (`null`).
@@ -203,15 +210,16 @@ fn go_to_marker(
     Ok(sequence.go_to_marker(song, marker, at, moment)?)
 }
 
-/// Changes volume, mute, solo and output of a track. May be called on every fader movement.
+/// Changes volume, mute, solo and output of a track of any song, even while it is playing. May be
+/// called on every fader movement.
 #[tauri::command(async)]
 fn set_track(
     sequence: State<'_, Sequence>,
-    song: SongId,
-    index: usize,
+    id: EntryId,
+    name: String,
     settings: TrackSettings,
 ) -> Result<(), Message> {
-    Ok(sequence.set_track(song, index, settings)?)
+    Ok(sequence.set_track(id, &name, settings)?)
 }
 
 /// Changes the volume of consecutive physical outputs, from `first` on. The life tone is not
@@ -340,6 +348,7 @@ pub fn run() {
             engine_info,
             list_audio_devices,
             pick_folder,
+            list_tracks,
             sequence_status,
             insert_song,
             move_song,

@@ -808,46 +808,73 @@ impl Sequence {
         }
     }
 
-    /// Adjusts a track of the current song and stores the setting in the sequence.
+    /// Adjusts a track of a song and stores the setting. It takes effect at once if the song is
+    /// playing; any other song will play with it, and what is playing does not change.
     pub fn set_track(
         &self,
-        song: SongId,
-        index: usize,
+        id: EntryId,
+        name: &str,
         settings: TrackSettings,
     ) -> Result<(), SequenceError> {
-        let mut state = self.state();
-        let id = self.entry_of(song)?;
-        self.0.engine.set_track(song, index, settings)?;
-        let Ok(entry) = state.entry(id) else {
-            return Ok(());
-        };
-        let name = entry
-            .setup
-            .as_ref()
-            .and_then(|setup| setup.stem_name(index));
-        if let Some(name) = name
-            && let Some(track) = entry.settings.tracks.iter_mut().find(|t| t.name == name)
-        {
-            track.settings = settings;
-        }
-        Ok(())
+        self.adjust(
+            id,
+            |engine, setup| match setup.stem_index(name) {
+                Some(index) => engine.set_track(setup, index, settings),
+                None => Ok(()),
+            },
+            |stored| {
+                match stored.tracks.iter_mut().find(|track| track.name == name) {
+                    Some(track) => track.settings = settings,
+                    None => stored.tracks.push(TrackEntry {
+                        name: name.to_owned(),
+                        settings,
+                    }),
+                }
+                Ok(())
+            },
+        )
     }
 
-    /// Adjusts the click of the current song and stores the setting in the sequence.
+    /// Adjusts the click of a song, like `set_track`.
     pub fn set_click_track(
         &self,
-        song: SongId,
+        id: EntryId,
         settings: TrackSettings,
     ) -> Result<(), SequenceError> {
+        self.adjust(
+            id,
+            |engine, setup| engine.set_click(setup, settings),
+            |stored| {
+                let click = stored.click.as_mut().ok_or(EngineError::NoClick)?;
+                click.settings = settings;
+                Ok(())
+            },
+        )
+    }
+
+    /// Changes a prepared song in place: rebuilding it would send the whole queue to the callback
+    /// again, on every fader movement.
+    fn adjust(
+        &self,
+        id: EntryId,
+        apply: impl FnOnce(&Engine, &SongSetup) -> Result<(), EngineError>,
+        store: impl FnOnce(&mut EntrySettings) -> Result<(), EngineError>,
+    ) -> Result<(), SequenceError> {
         let mut state = self.state();
-        let id = self.entry_of(song)?;
-        self.0.engine.set_click(song, settings)?;
-        if let Ok(entry) = state.entry(id)
-            && let Some(click) = &mut entry.settings.click
-        {
-            click.settings = settings;
+        let entry = state.entry(id)?;
+        if let Some(setup) = &entry.setup {
+            apply(&self.0.engine, setup)?;
+            return Ok(store(&mut entry.settings)?);
         }
-        Ok(())
+        drop(state);
+        self.edit(|state, _| {
+            let entry = state.entry(id)?;
+            store(&mut entry.settings)?;
+            entry
+                .problem
+                .take_if(|problem| !matches!(problem, Problem::Load(_)));
+            Ok(())
+        })
     }
 
     pub fn status(&self) -> SequenceStatus {
@@ -1512,12 +1539,13 @@ mod tests {
         let ids = [show.add("1"), show.add("2")];
         show.load_all();
         show.start(ids[0]);
-        let song = show.engine.status().song.expect("song");
         let quieter = TrackSettings {
             gain: 0.5,
             ..track("a.wav", 1).settings
         };
-        show.sequence.set_track(song, 0, quieter).expect("adjust");
+        show.sequence
+            .set_track(ids[0], "a.wav", quieter)
+            .expect("adjust");
         show.sequence
             .set_at_end(ids[0], AtEnd::Stop)
             .expect("change the end");
@@ -1527,6 +1555,32 @@ mod tests {
         show.device.run(FRAMES);
         assert_eq!(show.current(), Some(ids[1]));
         assert_eq!(show.engine.status().state, TransportState::Stopped);
+    }
+
+    #[test]
+    fn the_next_song_can_be_adjusted_without_touching_the_current_one() {
+        let mut show = Show::new(10);
+        let ids = [show.add("1"), show.add("2")];
+        let quieter = |gain| TrackSettings {
+            gain,
+            ..track("a.wav", 0).settings
+        };
+        // Before it loads, the setting is only stored.
+        let set = |show: &Show, gain| show.sequence.set_track(ids[1], "a.wav", quieter(gain));
+        set(&show, 0.7).expect("store");
+        show.load_all();
+        show.start(ids[0]);
+        let before = show.engine.mixer_status().tracks;
+        set(&show, 0.5).expect("adjust");
+        assert_eq!(show.engine.mixer_status().tracks, before);
+        assert_eq!(show.ready(), [true, true]);
+        let refused = show
+            .sequence
+            .set_track(ids[1], "a.wav", track("a.wav", 9).settings);
+        assert_eq!(refused, Err(EngineError::Route(0).into()));
+        show.device.run(FRAMES);
+        assert_eq!(show.current(), Some(ids[1]));
+        assert_eq!(show.engine.mixer_status().tracks[0].settings, quieter(0.5));
     }
 
     #[test]
@@ -1573,7 +1627,6 @@ mod tests {
             .expect("set the click");
         show.load_all();
         show.start(id);
-        let song = show.engine.status().song.expect("song");
         assert!(show.engine.mixer_status().click.is_some());
         assert_eq!(
             show.sequence.set_click(id, None),
@@ -1583,9 +1636,7 @@ mod tests {
             gain: 0.5,
             ..click(1).settings
         };
-        show.sequence
-            .set_click_track(song, quieter)
-            .expect("adjust");
+        show.sequence.set_click_track(id, quieter).expect("adjust");
         let stored = show.sequence.status().entries.remove(0).settings.click;
         assert_eq!(stored.expect("click").settings, quieter);
 

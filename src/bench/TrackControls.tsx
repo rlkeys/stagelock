@@ -3,22 +3,19 @@ import { useI18n } from "../i18n/I18nProvider.tsx";
 import { useDraft } from "../polling.ts";
 import { mixer, sequence, useChannels } from "../status.ts";
 import { Button, RouteSelect, useActions, VolumeFader } from "../ui.tsx";
-import { MAX_DB } from "../units.ts";
+import { MAX_DB, routeExists } from "../units.ts";
 
 /**
- * Volume, mute, solo and output of a track or click in the engine, even while it plays. Needs a
- * `key` with the song and the track.
+ * Volume, mute, solo and output of a track or click, even while it plays. Needs a `key` with the
+ * song and the track.
  */
 export function TrackControls({
   name,
   settings,
-  available,
   send,
 }: {
   name: string;
   settings: TrackSettings;
-  /** Whether the interface has the chosen output. */
-  available: boolean;
   send: (settings: TrackSettings) => Promise<unknown>;
 }) {
   const { t } = useI18n();
@@ -62,7 +59,9 @@ export function TrackControls({
       >
         {t("tracks.solo")}
       </Button>
-      {!available && <span className="text-red-400">{t("tracks.unavailable")}</span>}
+      {!routeExists(shown.output, channels) && (
+        <span className="text-red-400">{t("tracks.unavailable")}</span>
+      )}
     </li>
   );
 }
