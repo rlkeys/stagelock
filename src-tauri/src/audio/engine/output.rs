@@ -7,6 +7,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
+#[cfg(windows)]
+use cpal::HostId;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
     BufferSize, DeviceId, ErrorKind, FromSample, I24, SampleFormat, SizedSample, StreamConfig,
@@ -22,6 +24,9 @@ use crate::message::{Explain, Message};
 /// Frames processed at a time. Larger callbacks are split; their size may vary.
 const BLOCK_FRAMES: usize = 512;
 const ERROR_QUEUE: usize = 64;
+/// Audio queued in WASAPI. By default there are 22 ms, and a skipped callback leaves only 2.
+#[cfg(windows)]
+const WASAPI_QUEUE_MS: u32 = 40;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -98,7 +103,8 @@ fn try_open(request: &OutputRequest, renderer: Renderer) -> Result<OpenOutput, O
         .device_by_id(&id)
         .ok_or(OutputError::NotFound)?;
     let native = device.default_output_config()?;
-    let config = StreamConfig {
+    #[cfg_attr(not(windows), expect(unused_mut))]
+    let mut config = StreamConfig {
         channels: native.channels(),
         sample_rate: request.sample_rate,
         buffer_size: request
@@ -106,7 +112,14 @@ fn try_open(request: &OutputRequest, renderer: Renderer) -> Result<OpenOutput, O
             .map_or(BufferSize::Default, BufferSize::Fixed),
     };
     let stats = Arc::new(OutputStats::new(config.channels, config.sample_rate));
-    let callback = Callback::new(renderer, Arc::clone(&stats));
+    #[cfg_attr(not(windows), expect(unused_mut))]
+    let mut callback = Callback::new(renderer, Arc::clone(&stats));
+    #[cfg(windows)]
+    if id.host() == HostId::Wasapi {
+        // Windows sets the size of each callback; this only changes how much audio is queued.
+        config.buffer_size = BufferSize::Fixed(config.sample_rate * WASAPI_QUEUE_MS / 1000);
+        callback.timer = CallbackTimer::with_queue();
+    }
     let (stream, errors) = match native.sample_format() {
         SampleFormat::I16 => build::<i16>(&device, config, callback),
         SampleFormat::I24 => build::<I24>(&device, config, callback),

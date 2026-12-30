@@ -130,7 +130,7 @@ async function main() {
     report.problem(describe(error));
   } finally {
     await app.close(report);
-    if (options.device) {
+    if (options.device || report.problems > 0) {
       report.finish();
     }
   }
@@ -239,6 +239,13 @@ class App {
       this.#socket.onopen = done;
       this.#socket.onerror = () => fail(new Error("could not connect to the app"));
     });
+    // The page exists before it can take commands.
+    while (!(await this.invoke("engine_info").catch(() => null))) {
+      if (this.ended || Date.now() > deadline) {
+        throw new Error("the app is not taking commands");
+      }
+      await sleep(300);
+    }
   }
 
   /** Runs several commands at once and returns their results in order. */
@@ -525,7 +532,7 @@ class Show {
       `${this.changes} song changes, ${this.actions} actions, ` +
         (health
           ? `${health.late} late, ${health.driverXruns} xruns, ` +
-            `worst load ${(health.worstLoad * 100).toFixed(1)}%`
+            `worst load ${(health.worstLoad * 100).toFixed(1)}%, latency ${health.latencyMs?.toFixed(1)} ms`
           : "no output") +
         (memory
           ? `, app ${memory.app.toFixed(0)} MB, WebView ${memory.webview.toFixed(0)} MB`

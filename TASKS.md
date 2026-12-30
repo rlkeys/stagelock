@@ -81,7 +81,7 @@
   - Disconnect the interface during playback: the app must not close and the life tone must stop.
   - Record the interface, driver, buffer and result. Phase 2 only starts after approval. (Approved on 2026-12-30 with the DUO-CAPTURE EX on ASIO, 320 frames. Results in `docs/manual-tests.md`.)
 
-- [ ] **1.7b WASAPI Queue and Late Callbacks:**
+- [x] **1.7b WASAPI Queue and Late Callbacks:** (Tested on 2026-12-30; results in `docs/manual-tests.md`.)
   - Windows sometimes skips a 10 ms callback and asks for twice as much in the next one. The sound is not cut, since its queue still has audio, but it counted as late and silenced the life tone, which would hand the show to the backup for nothing.
   - On WASAPI, count a callback as late only when the queue may have run out. ASIO and CoreAudio stay as they are.
   - Ask for a queue of about 40 ms instead of 22: only 2 ms were left when a callback was skipped.
@@ -100,7 +100,7 @@
 
 > **Life tone:** not yet validated with a real switcher, for lack of equipment. Before relying on it in a show, calibrate the level (suggestion: -12 dBFS) and, with it on, force-kill the process: some drivers may repeat the last buffer instead of going silent.
 
-> **Smaller buffers:** try the DUO-CAPTURE EX below 320 frames, if its panel allows it, and any other ASIO interface that offers 64 or 128. The limit so far is the driver, not the computer: the worst load at 320 was 13.1%.
+> **Smaller buffers:** the DUO-CAPTURE EX goes down to 112 frames when its panel is set to the smallest buffer. At 112 it had 2 late callbacks in 15 minutes with the computer under load, so do not use it in a show; 320 passed the 2 h test. The sizes in between, such as 224, have not been tested.
 
 > **macOS:** keeping the screen on while the output is open only works on Windows (`audio/awake.rs`). Implement and test it when a Mac is available.
 
