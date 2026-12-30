@@ -168,6 +168,9 @@ export interface SequenceStatus {
   current: number | null;
 }
 
+/** When a correction takes effect: at the end of the bar or on the next beat. */
+export type RescueMoment = "bar" | "beat";
+
 /** Commands in `src-tauri/src/lib.rs`. */
 export const engine = {
   info: () => invoke<EngineInfo>("engine_info"),
@@ -207,8 +210,10 @@ export const engine = {
   seek: (song: number, frame: number) => invoke<void>("seek", { song, frame }),
   jumpToBarOf: (song: number, frame: number) => invoke<void>("jump_to_bar_of", { song, frame }),
   /** Like `holdBars`, returns the master clock when the order arrived. */
-  jumpBars: (song: number, bars: number) => invoke<number>("jump_bars", { song, bars }),
-  holdBars: (song: number, bars: number) => invoke<number>("hold_bars", { song, bars }),
+  jumpBars: (song: number, bars: number, moment: RescueMoment) =>
+    invoke<number>("jump_bars", { song, bars, moment }),
+  holdBars: (song: number, bars: number, moment: RescueMoment) =>
+    invoke<number>("hold_bars", { song, bars, moment }),
   releaseRepeat: () => invoke<void>("release_repeat"),
   cancelJump: () => invoke<void>("cancel_jump"),
 };

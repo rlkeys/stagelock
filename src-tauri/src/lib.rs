@@ -14,7 +14,7 @@ use audio::engine::life_tone::LifeToneSettings;
 use audio::engine::mixer::TrackSettings;
 use audio::engine::output::{OutputInfo, OutputRequest};
 use audio::engine::timeline::AtEnd;
-use audio::engine::{Engine, LifeToneStatus, LiveStatus, MixerStatus};
+use audio::engine::{Engine, LifeToneStatus, LiveStatus, MixerStatus, RescueMoment};
 use audio::sequence::{ClickEntry, EntryId, EntrySettings, Marker, Sequence, SequenceStatus};
 use audio::watchdog;
 use message::Message;
@@ -191,15 +191,16 @@ fn go_to_song(sequence: State<'_, Sequence>, id: EntryId) -> Result<SongId, Mess
 }
 
 /// Goes to a marker of the current song. While it is playing, `at` is the frame where the jump
-/// happens; without it, the jump waits for the end of the bar.
+/// happens; without it, the jump waits for `moment`.
 #[tauri::command(async)]
 fn go_to_marker(
     sequence: State<'_, Sequence>,
     song: SongId,
     marker: usize,
     at: Option<u64>,
+    moment: RescueMoment,
 ) -> Result<(), Message> {
-    Ok(sequence.go_to_marker(song, marker, at)?)
+    Ok(sequence.go_to_marker(song, marker, at, moment)?)
 }
 
 /// Changes volume, mute, solo and output of a track. May be called on every fader movement.
@@ -260,28 +261,39 @@ fn cancel_jump(engine: State<'_, Engine>) -> Result<(), Message> {
     Ok(engine.cancel_jump()?)
 }
 
-/// At the end of the current bar, moves forward or back (negative) by this many bars.
+/// Moves forward or back (negative) by this many bars, at the end of the current one or on the next
+/// beat.
 ///
 /// Returns the master clock when the order arrived, to measure how long the correction takes.
 #[tauri::command]
-fn jump_bars(engine: State<'_, Engine>, song: SongId, bars: i32) -> Result<u64, Message> {
+fn jump_bars(
+    engine: State<'_, Engine>,
+    song: SongId,
+    bars: i32,
+    moment: RescueMoment,
+) -> Result<u64, Message> {
     let arrived = engine.device_frames();
-    engine.jump_bars(song, bars)?;
+    engine.jump_bars(song, bars, moment)?;
     Ok(arrived)
 }
 
 /// At the end of the current bar, goes to the start of the bar containing `frame`.
 #[tauri::command]
 fn jump_to_bar_of(engine: State<'_, Engine>, song: SongId, frame: u64) -> Result<(), Message> {
-    Ok(engine.jump_to_bar_of(song, frame)?)
+    Ok(engine.jump_to_bar_of(song, frame, RescueMoment::Bar)?)
 }
 
 /// Repeats the last bars, including the current one, until `release_repeat`. Returns the same as
 /// `jump_bars`.
 #[tauri::command]
-fn hold_bars(engine: State<'_, Engine>, song: SongId, bars: u32) -> Result<u64, Message> {
+fn hold_bars(
+    engine: State<'_, Engine>,
+    song: SongId,
+    bars: u32,
+    moment: RescueMoment,
+) -> Result<u64, Message> {
     let arrived = engine.device_frames();
-    engine.hold_bars(song, bars)?;
+    engine.hold_bars(song, bars, moment)?;
     Ok(arrived)
 }
 

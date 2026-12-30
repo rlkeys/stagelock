@@ -57,7 +57,13 @@ const transport: TransportStatus = {
   jumpScheduled: false,
   correctedFrames: null,
 };
-const jump: PendingRescue = { kind: "back", bars: 1, song: 1, arrived: 48_000 };
+const jump: PendingRescue = {
+  kind: "back",
+  bars: 1,
+  moment: "bar",
+  song: 1,
+  arrived: 48_000,
+};
 
 test("measures a correction from the order to the speakers", () => {
   const time = (change: Partial<TransportStatus>, pending = jump) =>
@@ -69,7 +75,10 @@ test("measures a correction from the order to the speakers", () => {
   expect(time({ correctedFrames: 72_000 })).toBe(510);
   // Another turn of the held section, before the jump.
   expect(time({ correctedFrames: 72_000, jumpScheduled: true })).toBeNull();
-  expect(time({ correctedFrames: 72_000 }, { ...jump, kind: "hold" })).toBe(510);
+  const hold: PendingRescue = { ...jump, kind: "hold" };
+  expect(time({ correctedFrames: 72_000, jumpScheduled: true }, hold)).toBe(510);
+  const onBeat: PendingRescue = { ...hold, moment: "beat" };
+  expect(time({ correctedFrames: 72_000, jumpScheduled: true }, onBeat)).toBeNull();
   expect(time({ correctedFrames: 72_000, song: 2 })).toBe("lost");
   expect(time({ state: "paused" })).toBe("lost");
 });

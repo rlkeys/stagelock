@@ -15,7 +15,7 @@ pub mod timeline;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 
 use rtrb::{Consumer, Producer, RingBuffer};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::click::ClickTrack;
 use super::click::sound::ClickSounds;
@@ -28,7 +28,7 @@ use master::{Master, OutputVolumes};
 use mixer::{Deck, MAX_GAIN, MixControls, OutputRoute, TrackSettings};
 use output::{OpenOutput, OutputError};
 pub use render::Renderer;
-use render::{Command, Queues, Retired, Upcoming};
+use render::{Command, Jump, Queues, Retired, Upcoming};
 use timeline::{Action, AtEnd, Repeat, Timeline, TimelineError};
 
 use crate::message::{Explain, Message};
@@ -199,6 +199,16 @@ pub struct LifeToneStatus {
     pub fault: Option<LifeToneFault>,
     /// Whether it is being sent to the interface.
     pub sounding: bool,
+}
+
+/// When a correction takes effect while the song is playing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RescueMoment {
+    /// At the end of the current bar, whatever the moment of the press.
+    Bar,
+    /// On the next beat, which becomes beat 1. If it is too close, on the one after it.
+    Beat,
 }
 
 /// Engine state for the watchdog.
@@ -900,24 +910,81 @@ impl Engine {
             return Err(EngineError::OutOfSong);
         }
         check_notice(now, song, at, output.sample_rate)?;
-        output.send(Command::ScheduleJump { song, at, to })
+        let hold = None;
+        let jump = Jump { at, to, hold };
+        output.send(Command::ScheduleJump { song, jump })
     }
 
-    /// At the end of the current bar, moves `bars` bars forward (or back, if negative).
+    /// Moves `bars` bars forward (or back, if negative).
     ///
-    /// Going back 1 repeats the bar being played; going forward 1 skips the next one.
-    pub fn jump_bars(&self, song: SongId, bars: i32) -> Result<(), EngineError> {
-        self.jump_at_bar(song, |grid, next| {
-            let target = next.saturating_add_signed(bars as isize);
-            grid.bar_start(target).ok_or(EngineError::OutOfSong)
+    /// At the end of the bar, going back 1 repeats the bar being played and going forward 1 skips
+    /// the next one. On the beat, they count from the beat of the jump: to the last beat 1 before it,
+    /// or to the first one after it.
+    pub fn jump_bars(
+        &self,
+        song: SongId,
+        bars: i32,
+        moment: RescueMoment,
+    ) -> Result<(), EngineError> {
+        if moment == RescueMoment::Bar {
+            return self.jump_at_bar(song, |grid, next| {
+                let target = next.saturating_add_signed(bars as isize);
+                grid.bar_start(target).ok_or(EngineError::OutOfSong)
+            });
+        }
+        let count = bars.unsigned_abs().max(1) as usize;
+        self.jump_on_beat(song, |grid, beat, _| {
+            let downbeat = if bars < 0 {
+                grid.bar_before(beat, count)
+            } else {
+                grid.bar_after(beat, count)
+            };
+            Ok((downbeat.ok_or(EngineError::OutOfSong)?, None))
         })
     }
 
-    /// At the end of the current bar, goes to the start of the bar containing `frame`.
-    pub fn jump_to_bar_of(&self, song: SongId, frame: u64) -> Result<(), EngineError> {
-        self.jump_at_bar(song, |grid, _| {
-            grid.bar_of(frame).ok_or(EngineError::OutOfSong)
-        })
+    /// Goes to the start of the bar containing `frame`.
+    pub fn jump_to_bar_of(
+        &self,
+        song: SongId,
+        frame: u64,
+        moment: RescueMoment,
+    ) -> Result<(), EngineError> {
+        let bar = |grid: &BeatGrid| grid.bar_of(frame).ok_or(EngineError::OutOfSong);
+        if moment == RescueMoment::Bar {
+            return self.jump_at_bar(song, |grid, _| bar(grid));
+        }
+        self.jump_on_beat(song, |grid, _, _| Ok((bar(grid)?, None)))
+    }
+
+    /// Schedules a jump for the next beat. `target` receives that beat and the repeating section
+    /// containing the position, and gives the destination and the section to hold from there on.
+    fn jump_on_beat(
+        &self,
+        song: SongId,
+        target: impl FnOnce(
+            &BeatGrid,
+            u64,
+            Option<(u64, u64)>,
+        ) -> Result<(u64, Option<Repeat>), EngineError>,
+    ) -> Result<(), EngineError> {
+        let (mut control, now) = self.synced();
+        let (output, item) = control.output_for(song)?;
+        let click = item.setup.click.as_ref().ok_or(EngineError::NoTempoMap)?;
+        let frames = item.setup.song.frames() as u64;
+        let repeating = self.0.clock.repeating().filter(|_| now.song == Some(song));
+        let earliest = notice_limit(now, song, output.sample_rate);
+        let at = next_beat(&click.grid, earliest, repeating).ok_or(EngineError::TooLate)?;
+        let (to, hold) = target(&click.grid, at, repeating)?;
+        if to >= frames {
+            return Err(EngineError::OutOfSong);
+        }
+        if let Some(hold) = &hold {
+            timeline::check_repeat(hold, frames, output.sample_rate)?;
+        }
+        let hold = hold.map(|section| (section.start, section.end));
+        let jump = Jump { at, to, hold };
+        output.send(Command::ScheduleJump { song, jump })
     }
 
     /// Schedules a jump for the end of the current bar. `target` receives the bar that would start
@@ -935,11 +1002,37 @@ impl Engine {
         if to >= item.setup.song.frames() as u64 {
             return Err(EngineError::OutOfSong);
         }
-        output.send(Command::ScheduleJump { song, at, to })
+        let hold = None;
+        let jump = Jump { at, to, hold };
+        output.send(Command::ScheduleJump { song, jump })
     }
 
     /// Repeats the last `bars` bars, including the current one, until `release_repeat`.
-    pub fn hold_bars(&self, song: SongId, bars: u32) -> Result<(), EngineError> {
+    ///
+    /// On the beat, the current bar starts again there.
+    pub fn hold_bars(
+        &self,
+        song: SongId,
+        bars: u32,
+        moment: RescueMoment,
+    ) -> Result<(), EngineError> {
+        if moment != RescueMoment::Bar {
+            return self.jump_on_beat(song, |grid, beat, repeating| {
+                let bar = |bar| grid.bar_start(bar).ok_or(EngineError::OutOfSong);
+                // The end of a loop is also its start, which is the section being held.
+                let beat = match repeating {
+                    Some((start, end)) if beat == end => start,
+                    _ => beat,
+                };
+                let current = grid.bar_at(beat).ok_or(EngineError::OutOfSong)?;
+                let section = Repeat {
+                    start: bar((current + 1).saturating_sub(bars.max(1) as usize))?,
+                    end: bar(current + 1)?,
+                    passes: None,
+                };
+                Ok((bar(current)?, Some(section)))
+            });
+        }
         let (mut control, now) = self.synced();
         let (output, item) = control.output_for(song)?;
         let click = item.setup.click.as_ref().ok_or(EngineError::NoTempoMap)?;
@@ -1058,6 +1151,21 @@ impl Engine {
     }
 }
 
+/// First beat after `earliest`. Past the end of a repeating section, it is one of the section's own
+/// beats, on the next pass.
+fn next_beat(grid: &BeatGrid, earliest: u64, repeating: Option<(u64, u64)>) -> Option<u64> {
+    let after = |frame| grid.beats_from(frame + 1).next();
+    let Some((start, end)) = repeating else {
+        return after(earliest);
+    };
+    let place = if earliest < end {
+        earliest
+    } else {
+        start + (earliest - end) % (end - start)
+    };
+    after(place).filter(|&beat| beat <= end).or(Some(end))
+}
+
 /// Frame after which there is still time to schedule something.
 fn notice_limit(now: Transport, song: SongId, sample_rate: u32) -> u64 {
     let position = if now.song == Some(song) {
@@ -1101,8 +1209,10 @@ fn check_gain(index: usize, track: &TrackSettings) -> Result<(), EngineError> {
 
 #[cfg(test)]
 mod tests {
+    use super::RescueMoment::{Bar, Beat};
     use super::mixer::OutputRoute::{self, Mono, Pair};
     use super::*;
+    use crate::audio::click::tempo::{TempoChange, TempoMap};
     use crate::audio::click::tests::test_click;
     use crate::audio::loader::Stem;
     use crate::test_alloc::live_bytes;
@@ -1597,15 +1707,20 @@ mod tests {
         // Position of the request, the request, the end of the bar where it acts, and the position
         // 1 frame after it.
         let cases: [(usize, Rescue, usize, u64); 8] = [
-            (100_000, |e, s| e.jump_bars(s, -2), 144_000, 48_001),
-            (100_000, |e, s| e.jump_bars(s, -9), 144_000, 1),
-            (100_000, |e, s| e.jump_bars(s, 1), 144_000, 192_001),
-            (100_000, |e, s| e.hold_bars(s, 1), 144_000, 96_001),
-            (100_000, |e, s| e.hold_bars(s, 2), 144_000, 48_001),
-            (100_000, |e, s| e.jump_to_bar_of(s, 47_000), 144_000, 48_001),
+            (100_000, |e, s| e.jump_bars(s, -2, Bar), 144_000, 48_001),
+            (100_000, |e, s| e.jump_bars(s, -9, Bar), 144_000, 1),
+            (100_000, |e, s| e.jump_bars(s, 1, Bar), 144_000, 192_001),
+            (100_000, |e, s| e.hold_bars(s, 1, Bar), 144_000, 96_001),
+            (100_000, |e, s| e.hold_bars(s, 2, Bar), 144_000, 48_001),
+            (
+                100_000,
+                |e, s| e.jump_to_bar_of(s, 47_000, Bar),
+                144_000,
+                48_001,
+            ),
             // Less than 100 ms before the end of the bar, the next one is used.
-            (140_000, |e, s| e.jump_bars(s, -1), 192_000, 144_001),
-            (140_000, |e, s| e.hold_bars(s, 1), 192_000, 144_001),
+            (140_000, |e, s| e.jump_bars(s, -1, Bar), 192_000, 144_001),
+            (140_000, |e, s| e.hold_bars(s, 1, Bar), 192_000, 144_001),
         ];
         for (index, (at, rescue, end, expected)) in cases.into_iter().enumerate() {
             let engine = Engine::default();
@@ -1643,9 +1758,9 @@ mod tests {
                 renderer.process(&mut vec![0.0; frames * 2], 2);
             };
             run(1000);
-            engine.hold_bars(song, 1).expect("hold");
+            engine.hold_bars(song, 1, Bar).expect("hold");
             run(47_000 - left);
-            engine.jump_bars(song, 1).expect("skip ahead");
+            engine.jump_bars(song, 1, Bar).expect("skip ahead");
             run(left + 1);
             if !in_time {
                 // The loop crossfade had already started.
@@ -1656,6 +1771,202 @@ mod tests {
             assert_eq!(status.position_frames, 96_001);
             assert!(!status.jump_scheduled && !status.repeating);
         }
+    }
+
+    /// The engine playing a song with a click.
+    struct Stage {
+        engine: Engine,
+        renderer: Renderer,
+        song: SongId,
+    }
+
+    impl Stage {
+        fn new(setup: impl FnOnce(&Engine) -> Arc<SongSetup>) -> Self {
+            let engine = Engine::default();
+            let (renderer, commands) = engine.prepare(48_000);
+            engine.connect(commands, 48_000, stats(2));
+            let song = engine.cue(&setup(&engine)).expect("cue");
+            engine.play().expect("play");
+            Self {
+                engine,
+                renderer,
+                song,
+            }
+        }
+
+        /// Returns the output of the click.
+        fn run(&mut self, frames: usize) -> Vec<f32> {
+            let mut out = vec![0.0; frames * 2];
+            assert_no_alloc(|| {
+                self.renderer.take_commands();
+                self.renderer.process(&mut out, 2);
+            });
+            out.chunks(2).map(|frame| frame[1]).collect()
+        }
+
+        fn position(&self) -> u64 {
+            self.engine.status().position_frames
+        }
+    }
+
+    /// A silent song with the click of this map on output 2.
+    fn mapped_setup(engine: &Engine, frames: u64, changes: &[TempoChange]) -> Arc<SongSetup> {
+        let map = TempoMap {
+            first_beat: 0,
+            changes: changes.to_vec(),
+        };
+        let silent = Arc::new(Song {
+            sample_rate: 48_000,
+            stems: vec![Stem {
+                name: String::new(),
+                channels: vec![vec![0.0; frames as usize]],
+                unknown_delay: false,
+            }],
+            rejected_files: Vec::new(),
+        });
+        let click = ClickSetup {
+            grid: BeatGrid::new(&map, 0, frames, 48_000).expect("map"),
+            sounds: test_click(48_000, 100, Mono(1)).sounds,
+            settings: track(Mono(1)),
+        };
+        let tracks = [track(Mono(0))];
+        engine
+            .setup(silent, &tracks, &[], AtEnd::Stop, Some(click), 0)
+            .expect("setup")
+    }
+
+    fn tempo(bar: u32, bpm: f64, beats: u32, unit: u32) -> TempoChange {
+        TempoChange {
+            bar,
+            beat: 0,
+            bpm,
+            beats,
+            unit,
+            gradual: false,
+        }
+    }
+
+    type Rescue = fn(&Engine, SongId, RescueMoment) -> Result<(), EngineError>;
+
+    #[test]
+    fn a_correction_on_the_next_beat_always_lands_on_a_strong_one() {
+        const BACK: Rescue = |e, s, m| e.jump_bars(s, -1, m);
+        const AHEAD: Rescue = |e, s, m| e.jump_bars(s, 1, m);
+        // Beats of 12,000 frames, in bars of 48,000. Position of the request, the request, the
+        // frame where it acts and where it lands.
+        let cases: [(usize, Rescue, usize, u64); 10] = [
+            // Anywhere in beat 1: jumps on beat 2.
+            (96_500, BACK, 108_000, 96_000),
+            (102_000, BACK, 108_000, 96_000),
+            // Less than 100 ms before beat 4: jumps on the next bar, and not to beat 2.
+            (130_000, BACK, 144_000, 96_000),
+            (95_000, BACK, 108_000, 96_000),
+            (125_000, AHEAD, 132_000, 144_000),
+            // On the downbeat of the tracks, it is a whole bar.
+            (85_000, BACK, 96_000, 48_000),
+            (85_000, AHEAD, 96_000, 144_000),
+            // Two bars.
+            (97_000, |e, s, m| e.jump_bars(s, -2, m), 108_000, 48_000),
+            // A place chosen in the song.
+            (97_000, |e, s, m| e.jump_to_bar_of(s, 1000, m), 108_000, 0),
+            // The first bar has nothing before it.
+            (1000, |e, s, m| e.jump_bars(s, -9, m), 12_000, 0),
+        ];
+        for (index, (position, rescue, at, to)) in cases.into_iter().enumerate() {
+            let mut stage = Stage::new(clicking_setup);
+            stage.run(position);
+            rescue(&stage.engine, stage.song, Beat).expect("request");
+            stage.run(at - position);
+            assert_eq!(stage.position(), to, "case {index}");
+            // The strong beat plays in full.
+            assert_eq!(stage.run(1), [1.0], "case {index}");
+        }
+    }
+
+    #[test]
+    fn a_hold_on_the_beat_starts_the_bar_again_and_repeats_it() {
+        let mut stage = Stage::new(clicking_setup);
+        stage.run(100_000);
+        stage.engine.hold_bars(stage.song, 1, Beat).expect("hold");
+        stage.run(8000);
+        assert_eq!(stage.position(), 96_000);
+        stage.run(48_000);
+        assert_eq!(stage.position(), 96_000);
+        // Holding again on the last beat of the loop changes nothing.
+        stage.run(40_000);
+        stage.engine.hold_bars(stage.song, 1, Beat).expect("hold");
+        stage.run(8000 + 48_000);
+        assert_eq!(stage.position(), 96_000);
+        assert!(stage.engine.status().repeating);
+        assert!(!stage.engine.status().jump_scheduled);
+
+        // On the last beat of the bar, the next one is already on time: it plays without a jump
+        // and only then goes back, here by two bars.
+        let mut stage = Stage::new(clicking_setup);
+        stage.run(88_000);
+        stage.engine.hold_bars(stage.song, 2, Beat).expect("hold");
+        stage.run(55_000);
+        assert_eq!(stage.position(), 143_000);
+        stage.run(1000);
+        assert_eq!(stage.position(), 48_000);
+    }
+
+    #[test]
+    fn a_correction_on_the_beat_leaves_a_loop() {
+        // Frames left in the loop at the request, and until the jump: at its end or, without
+        // enough notice, on beat 2 of the next pass.
+        for (left, wait) in [(8000, 8000), (1000, 13_000)] {
+            let mut stage = Stage::new(clicking_setup);
+            stage.run(50_000);
+            stage.engine.hold_bars(stage.song, 1, Bar).expect("hold");
+            stage.run(46_000 + 48_000 - left);
+            stage.engine.jump_bars(stage.song, -1, Beat).expect("back");
+            stage.run(wait);
+            assert_eq!(stage.position(), 48_000, "{left} left");
+            stage.run(60_000);
+            assert_eq!(stage.position(), 108_000, "{left} left");
+        }
+        // In a loop of two bars, the beat of the next pass is behind the position.
+        let mut stage = Stage::new(clicking_setup);
+        stage.run(100_000);
+        stage.engine.hold_bars(stage.song, 2, Bar).expect("hold");
+        stage.run(40_000);
+        stage.engine.jump_bars(stage.song, 1, Beat).expect("ahead");
+        stage.run(4000 + 12_000);
+        assert_eq!(stage.position(), 96_000);
+        stage.run(60_000);
+        assert_eq!(stage.position(), 156_000);
+    }
+
+    #[test]
+    fn corrections_on_the_beat_follow_the_tempo_map() {
+        // 3 bars of 4/4 at 120 (24,000 per beat) and then 6/8.
+        let changes = [tempo(0, 120.0, 4, 4), tempo(3, 120.0, 6, 8)];
+        let mut stage = Stage::new(|e| mapped_setup(e, 480_000, &changes));
+        stage.run(228_000);
+        stage.engine.jump_bars(stage.song, 1, Beat).expect("ahead");
+        stage.run(12_000);
+        assert_eq!(stage.position(), 288_000);
+
+        // 400 BPM: 7200 frames per beat. The one at 43,200 is too close.
+        let mut stage = Stage::new(|e| mapped_setup(e, 480_000, &[tempo(0, 400.0, 4, 4)]));
+        stage.run(39_000);
+        stage.engine.jump_bars(stage.song, -1, Beat).expect("back");
+        stage.run(50_400 - 39_000);
+        assert_eq!(stage.position(), 28_800);
+    }
+
+    #[test]
+    fn corrections_on_the_beat_that_make_no_sense_are_refused() {
+        let mut stage = Stage::new(clicking_setup);
+        let song = stage.song;
+        // In the last bar there is none ahead, and after the last beat nowhere to jump.
+        stage.run(200_000);
+        let ahead = stage.engine.jump_bars(song, 1, Beat);
+        assert_eq!(ahead, Err(EngineError::OutOfSong));
+        stage.run(38_000);
+        let late = stage.engine.jump_bars(song, -1, Beat);
+        assert_eq!(late, Err(EngineError::TooLate));
     }
 
     #[test]
@@ -1682,8 +1993,14 @@ mod tests {
         let plain = engine
             .cue_song(song(48_000), &[track(Pair(0))])
             .expect("cue");
-        assert_eq!(engine.jump_bars(plain, 1), Err(EngineError::NoTempoMap));
-        assert_eq!(engine.hold_bars(plain, 1), Err(EngineError::NoTempoMap));
+        assert_eq!(
+            engine.jump_bars(plain, 1, Bar),
+            Err(EngineError::NoTempoMap)
+        );
+        assert_eq!(
+            engine.hold_bars(plain, 1, Bar),
+            Err(EngineError::NoTempoMap)
+        );
         assert_eq!(
             engine.set_click(plain, track(Mono(0))),
             Err(EngineError::NoClick)
@@ -1693,10 +2010,10 @@ mod tests {
         engine.play().expect("play");
         renderer.take_commands();
         renderer.process(&mut vec![0.0; 100_000 * 2], 2);
-        assert_eq!(engine.jump_bars(song, 2), Err(EngineError::OutOfSong));
+        assert_eq!(engine.jump_bars(song, 2, Bar), Err(EngineError::OutOfSong));
         // In the last bar, too close to the end of the song, there is no bar line left to jump at.
         renderer.process(&mut vec![0.0; 138_000 * 2], 2);
-        assert_eq!(engine.jump_bars(song, -1), Err(EngineError::TooLate));
+        assert_eq!(engine.jump_bars(song, -1, Bar), Err(EngineError::TooLate));
     }
 
     #[test]

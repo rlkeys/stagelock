@@ -37,13 +37,21 @@ pub enum Command {
         start: u64,
         end: u64,
     },
-    /// On reaching `at`, continues from `to` without losing the beat. Replaces the previous jump.
+    /// Replaces the previous jump.
     ScheduleJump {
         song: SongId,
-        at: u64,
-        to: u64,
+        jump: Jump,
     },
     CancelJump,
+}
+
+/// On reaching `at`, continues from `to` without losing the beat.
+#[derive(Clone, Copy)]
+pub struct Jump {
+    pub at: u64,
+    pub to: u64,
+    /// Section to repeat from the landing on, until released.
+    pub hold: Option<(u64, u64)>,
 }
 
 /// Upcoming songs, in order.
@@ -96,9 +104,20 @@ struct LiveRepeat {
     released: bool,
 }
 
+impl LiveRepeat {
+    fn new((start, end): (u64, u64)) -> Self {
+        Self {
+            start,
+            end,
+            released: false,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TransitionKind {
-    Scheduled,
+    /// With the section to hold after it, if any.
+    Scheduled(Option<(u64, u64)>),
     Live,
     Timeline,
 }
@@ -109,12 +128,22 @@ struct Detours {
     /// Of the timeline section containing the position.
     repeat: RepeatProgress,
     live: Option<LiveRepeat>,
-    /// Frame of the scheduled jump and its destination.
-    scheduled: Option<(u64, u64)>,
+    scheduled: Option<Jump>,
     /// Jump in progress. Decided when the crossfade begins, so it does not change halfway through.
     transition: Option<(Crossfade, TransitionKind)>,
     /// Frame of the stop and length of the fade that ends there.
     stop: Option<(u64, u64)>,
+}
+
+impl Detours {
+    /// Section to hold after a jump that has not landed yet.
+    fn pending_hold(&mut self) -> Option<&mut Option<(u64, u64)>> {
+        let hold = match &mut self.transition {
+            Some((_, TransitionKind::Scheduled(hold))) => hold,
+            _ => &mut self.scheduled.as_mut()?.hold,
+        };
+        hold.is_some().then_some(hold)
+    }
 }
 
 /// The renderer's ends of the queues shared with the `Engine`.
@@ -268,14 +297,10 @@ impl Renderer {
                 self.release_repeat();
             }
             Command::Hold { song, start, end } if self.is_current(song) => {
-                self.orders().live = Some(LiveRepeat {
-                    start,
-                    end,
-                    released: false,
-                });
+                self.orders().live = Some(LiveRepeat::new((start, end)));
             }
-            Command::ScheduleJump { song, at, to } if self.is_current(song) => {
-                self.orders().scheduled = Some((at, to));
+            Command::ScheduleJump { song, jump } if self.is_current(song) => {
+                self.orders().scheduled = Some(jump);
             }
             Command::CancelJump => self.orders().scheduled = None,
             Command::Seek { .. } | Command::Hold { .. } | Command::ScheduleJump { .. } => {}
@@ -298,8 +323,13 @@ impl Renderer {
     }
 
     /// Releases the section containing the position, the operator's before the timeline's. Outside
-    /// both, gives up on the one the operator created further ahead.
+    /// both, gives up on the one the operator created further ahead. If a jump is about to start a
+    /// hold, only the hold is given up.
     fn release_repeat(&mut self) {
+        if let Some(hold) = self.orders().pending_hold() {
+            *hold = None;
+            return;
+        }
         let position = self.position;
         let in_timeline =
             self.jump.is_none() && !self.detours.repeat.released && self.current_repeat().is_some();
@@ -373,16 +403,21 @@ impl Renderer {
         } else {
             &self.detours
         };
-        let jumping = transition.is_some_and(|(_, kind)| kind == TransitionKind::Scheduled);
+        let jumping = transition.and_then(|(_, kind)| match kind {
+            TransitionKind::Scheduled(hold) => Some(hold),
+            _ => None,
+        });
+        let pending_hold = jumping.or(scheduled.map(|jump| jump.hold)).flatten();
         Activity {
             wait: if self.state == TransportState::Waiting {
                 self.wait
             } else {
                 0
             },
-            repeating: live.is_some_and(|live| !live.released)
+            repeating: pending_hold.is_some()
+                || live.is_some_and(|live| !live.released)
                 || self.current_repeat().is_some_and(|r| self.will_repeat(&r)),
-            jump_scheduled: scheduled.is_some() || jumping,
+            jump_scheduled: scheduled.is_some() || jumping.is_some(),
         }
     }
 
@@ -539,7 +574,7 @@ impl Renderer {
         ];
         let ends = [
             self.next_stop(),
-            scheduled.map(|(at, _)| at),
+            scheduled.map(|jump| jump.at),
             live.map(|live| live.end),
             repeat.map(|repeat| repeat.end),
         ];
@@ -596,7 +631,9 @@ impl Renderer {
                 self.clock.set_corrected(now);
             }
             match kind {
-                TransitionKind::Scheduled => self.detours.live = None,
+                TransitionKind::Scheduled(hold) => {
+                    self.detours.live = hold.map(LiveRepeat::new);
+                }
                 TransitionKind::Live => {}
                 TransitionKind::Timeline => {
                     let passes = &mut self.detours.repeat.passes;
@@ -616,7 +653,11 @@ impl Renderer {
     fn choose_transition(&mut self) -> Option<(Crossfade, TransitionKind)> {
         let position = self.position;
         let fade = u64::from(self.fade_frames);
-        self.detours.scheduled.take_if(|(at, _)| *at <= position);
+        // In a repeating section, one that is behind waits for the next pass.
+        let repeating = self.repeating();
+        self.detours.scheduled.take_if(|jump| {
+            jump.at <= position && repeating.is_none_or(|(start, _)| jump.at <= start)
+        });
         let stop = self.detours.stop.map_or(0, |(at, _)| at);
         // Shorter than usual if the order arrived, or a jump landed, close to the end.
         let begin = |at: u64, to: u64| {
@@ -625,15 +666,17 @@ impl Renderer {
         };
 
         let scheduled = self.detours.scheduled;
-        if let Some(crossfade) = scheduled.and_then(|(at, to)| begin(at, to)) {
+        if let Some(jump) = scheduled
+            && let Some(crossfade) = begin(jump.at, jump.to)
+        {
             self.detours.scheduled = None;
-            return Some((crossfade, TransitionKind::Scheduled));
+            return Some((crossfade, TransitionKind::Scheduled(jump.hold)));
         }
         // A higher-priority jump right after the end of the section must not be blocked by it.
         let overtaken = |end: u64, other: Option<u64>| {
             other.is_some_and(|at| at.checked_sub(end).is_some_and(|after| after < fade))
         };
-        let scheduled = scheduled.map(|(at, _)| at);
+        let scheduled = scheduled.map(|jump| jump.at);
         let live = self
             .detours
             .live
@@ -1542,7 +1585,9 @@ mod tests {
 
     fn schedule(at: u64, to: u64) -> Command {
         let song = SongId::FIRST;
-        Command::ScheduleJump { song, at, to }
+        let hold = None;
+        let jump = Jump { at, to, hold };
+        Command::ScheduleJump { song, jump }
     }
 
     /// Position after `total` frames, the same with any block size, without volume jumps.
@@ -1604,6 +1649,53 @@ mod tests {
         assert_eq!(position_after(&[], 14_500, released), 8500);
         let left = || vec![(3000, hold(2000, 8000)), (9000, schedule(5000, 12_000))];
         assert_eq!(position_after(&[], 8000 + 3000 + 500, left), 12_500);
+    }
+
+    #[test]
+    fn a_jump_can_land_in_a_section_that_is_then_held() {
+        let jump = |at, to| Command::ScheduleJump {
+            song: SongId::FIRST,
+            jump: Jump {
+                at,
+                to,
+                hold: Some((2000, 8000)),
+            },
+        };
+        // 5000 frames to the jump, 5000 to the end of the section and then full passes.
+        let held = position_after(&[], 10_000 + 6000 * 2 + 500, || {
+            vec![(100, jump(5000, 3000))]
+        });
+        assert_eq!(held, 2500);
+        // It takes the place of a section already on hold.
+        let replaced = position_after(&[], 5000 + 5000 + 500, || {
+            vec![(100, hold(0, 6000)), (200, jump(5000, 3000))]
+        });
+        assert_eq!(replaced, 2500);
+        // Released before it lands, even during the crossfade: it jumps and moves on.
+        for at in [1000, 4900] {
+            let released = position_after(&[], 5000 + 5000 + 500, || {
+                vec![(100, jump(5000, 3000)), (at, Command::ReleaseRepeat)]
+            });
+            assert_eq!(released, 8500, "released at {at}");
+        }
+    }
+
+    #[test]
+    fn a_jump_behind_the_position_waits_for_the_next_pass_of_a_loop() {
+        // The section ends at 8000; the jump is 1000 frames into the next pass.
+        let looping = position_after(&[], 8000 + 1000 + 500, || {
+            vec![(100, hold(2000, 8000)), (7000, schedule(3000, 12_000))]
+        });
+        assert_eq!(looping, 12_500);
+        // Without a next pass, it is discarded.
+        let released = position_after(&[], 9000, || {
+            vec![
+                (100, hold(2000, 8000)),
+                (7000, schedule(3000, 12_000)),
+                (7100, Command::ReleaseRepeat),
+            ]
+        });
+        assert_eq!(released, 9000);
     }
 
     #[test]
@@ -1692,8 +1784,11 @@ mod tests {
         });
         rig.send(Command::ScheduleJump {
             song,
-            at: 500,
-            to: 0,
+            jump: Jump {
+                at: 500,
+                to: 0,
+                hold: None,
+            },
         });
         let outdated = Upcoming::new(7, song, Vec::new(), true);
         rig.send(Command::Queue(Box::new(outdated)));
@@ -1817,8 +1912,11 @@ mod tests {
             // In the second song, jumps from the end of the first bar back to its start.
             let jump = Command::ScheduleJump {
                 song,
-                at: 48_000,
-                to: 0,
+                jump: Jump {
+                    at: 48_000,
+                    to: 0,
+                    hold: None,
+                },
             };
             play_in_blocks(&mut rig, block, 240_000, vec![(150_000, jump)])
         };

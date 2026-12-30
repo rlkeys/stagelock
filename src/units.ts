@@ -1,4 +1,4 @@
-import type { BufferSizeRange, OutputRoute, TransportStatus } from "./engine.ts";
+import type { BufferSizeRange, OutputRoute, RescueMoment, TransportStatus } from "./engine.ts";
 
 /** At this level and below, the fader is silent. */
 export const MIN_DB = -60;
@@ -56,6 +56,7 @@ export function bufferSizes({ min, max, preferred, step }: BufferSizeRange): num
 export interface PendingRescue {
   kind: "hold" | "back" | "ahead";
   bars: number;
+  moment: RescueMoment;
   song: number;
   /** Master clock when the order arrived. */
   arrived: number;
@@ -74,8 +75,10 @@ export function rescueTime(
   if (song !== pending.song || state !== "playing" || !sampleRate) {
     return "lost";
   }
-  // While a jump waits, what took effect was another turn of a section being held.
-  const waiting = pending.kind !== "hold" && jumpScheduled;
+  // While a jump waits, what took effect was another turn of a section being held. A hold only
+  // jumps on the beat.
+  const jumps = pending.kind !== "hold" || pending.moment !== "bar";
+  const waiting = jumps && jumpScheduled;
   if (waiting || correctedFrames === null || correctedFrames <= pending.arrived) {
     return null;
   }

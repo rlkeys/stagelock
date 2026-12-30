@@ -19,13 +19,18 @@ How StageLock is built and the decisions that are not obvious from the code. The
   - `awake.rs`: keeps the screen on while the output is open.
 
 ## Sequence and timeline
-- **While a song is playing, jumps, markers and corrections always wait for the bar.** Only Stop and Pause are immediate.
+- **While a song is playing, jumps, markers and corrections wait for the bar or, if the operator chooses, for the next beat.** Only Stop and Pause are immediate.
 - A song that is not ready is never skipped, and nothing starts by itself after a stop caused by it.
 - Tracks are bound to outputs by **file name**, never by index: a missing file would send the guide to the audience.
 - The callback advances through the queue by itself. The `Engine` only finds out later (`Control::sync`), so commands about a song carry its `SongId`.
 - The click is a `Deck` track computed only from the song position (`audio/click`), with no state of its own. The map becomes a table of beats outside the callback.
 - BPM is always quarter notes per minute. A tempo change may be on any beat; a time signature change, only at the start of a bar. In gradual changes, the BPM varies equally every second, as in REAPER (`gradual_changes_match_reaper`).
 - With a tempo map, `hold_bars`, `jump_bars` and `go_to_marker` without `at` act at the end of the current bar and land on a downbeat.
+- On the next beat (`RescueMoment::Beat`), the operator presses on the last beat of the stage or right after it. The next beat of the tracks becomes beat 1, so the downbeat moves:
+  - Without enough notice, the jump is on the beat after, still to a beat 1: landing on beat 2 to keep the count sounded as if the song had not gone back.
+  - Going back 1 means the last beat 1 before the jump, and skipping ahead 1, the first one after it. At the end of the bar, skipping ahead 1 skips a whole bar, which could not fix a stage that is less than a bar ahead. On a downbeat of the tracks, both move a whole bar.
+  - Holding goes to the start of the current bar and repeats from there.
+  - In a repeating section, a jump that falls after its end happens in the next pass.
 - The master (`engine/master.rs`) is the volume of each physical output, after the mix and before the clipping limit. It only attenuates, and the life tone does not go through it. The volumes belong to the output number and survive a change of song or interface.
 - Lock order: sequence, then engine. Never the reverse.
 

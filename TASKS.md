@@ -4,7 +4,7 @@
 > - **Hold:** the vocals have not come in yet; repeat the current bars until released.
 > - **Go back:** the stage is behind the tracks; go back some bars or to a marker.
 > - **Skip ahead:** the stage is ahead of the tracks or skipped a part; go to the marker where it is.
-> - **While a song is playing, jumps and corrections always wait for the bar**, joined without pops and with the click on time. There is no option to act immediately. Only Stop and Pause are immediate.
+> - **While a song is playing, jumps and corrections wait for the end of the bar or, if the operator chooses, for the next beat**, joined without pops and with the click on time. There is no option to act immediately. Only Stop and Pause are immediate.
 > - Ideas to assess when working on it: a single "Rescue" button that holds the current bars while the operator decides; tapping the verse or marker on the screen to take the band there; a voice in the guide warning the band; detecting through the microphone that the vocals did not come in, only as a warning.
 
 ## Phase 1: Multichannel Audio Engine and Master Clock
@@ -93,16 +93,25 @@
   - CPU: the screen used far more than the audio. It now follows the show 15 times per second instead of 30.
   - The DUO-CAPTURE EX passed the 35 min acceptance at 224 frames.
 
-- [ ] **1.8 Live Rescue on the Next Beat:** (Requested on 2026-12-30.)
+- [x] **1.8 Live Rescue on the Next Beat:** (Requested and approved by ear on 2026-12-30. The 30 min soak is still pending: it runs at the end of 1.8b.)
   - Waiting for the bar cannot fix a performance that is off by less than a bar: the vocals come in on beat 2 instead of 1, for example.
   - Let the operator choose when the existing corrections act: at the end of the **bar** (default) or on the **next beat**. The amounts are still whole bars: no buttons to move by beats, which would confuse whoever is counting.
-  - On the next beat, the operator counts along with the stage and presses on its beat 1, whatever the beat of the tracks. The song falls into place with the stage, so the downbeat moves.
-  - The operator chooses how to press, in the settings and not during the show, to find out which is easier:
-    - **On beat 1** (default): the press means "beat 1 is now". It counts for the nearest beat, so a little early or late gives the same result. The tracks join on the following beat, already on beat 2.
-    - **Before beat 1:** as in Ableton Live, the press comes between two beats and the tracks join on the next one, on beat 1.
-  - If there is not enough notice for that beat, join on the one after, already on the beat where the stage will be. Take the output latency into account: the operator presses by what is heard.
+  - On the next beat, the operator counts along with the stage and presses on its last beat or right after it, as in Ableton Live. The tracks join on beat 1, together with the stage, so the downbeat moves.
+  - Pressing on beat 1 itself, with the join on beat 2, was tried and removed: the 1 of the correction was never heard, so it was not clear where the song went. (Decided on 2026-12-30.)
+  - The song always comes in on beat 1. A press without enough notice for the next beat (100 ms, plus the output latency) counts for the one after it: whoever presses almost on a beat usually means that one. Joining on beat 2 to keep the count was tried, and it sounded as if the song had not gone back. (Changed after the listening test on 2026-12-30.)
   - The joins stay without pops and with the click on time. Test tempo and time signature changes, presses slightly early or late, and fast tempos.
   - Update the rule at the top of this file and in `docs/architecture.md`, which today only allow jumps at the bar.
+
+- [ ] **1.8b Outputs Chosen When Adding a Song:** (Requested on 2026-12-30.)
+  - After choosing the folder, a panel lists the tracks right away, each with its output. For a new song, all of them come with outputs 1-2 selected: a test takes one click, and nobody adds a song without seeing where the guide goes.
+  - The song loads while the operator chooses, so the panel adds no waiting. This needs a command that lists the tracks of a folder without decoding them.
+  - **OK** adds the song to the sequence with those outputs. If the engine has no song, it is also placed there, ready to play; otherwise the current one is not touched. **Cancel** adds nothing and frees what was loaded.
+  - **Forgotten track:** after putting the file in the folder, "Update tracks" opens the same panel with the current outputs kept. The new track is highlighted and has no output: it must never start to sound by itself. Not available for the song in the engine, whose files would have to be read again (already refused today).
+  - The panel must not cover or block Stop, Pause and Live Rescue: a song may be added while another one plays.
+  - If the interface has a single output, use it. If the life tone uses 1 or 2, or no interface is open, leave the outputs empty. A track without an output keeps the song from being ready, as today.
+  - The output field of the click also comes with 1-2, but the click still only turns on when applied.
+  - Update the comments and texts that say no output is suggested.
+  - Before closing it, run the 30 min soak on the DUO-CAPTURE EX, which also covers the changes of 1.8 to the audio callback. Do not use the new version in a show before it passes.
 
 > **Life tone:** not yet validated with a real switcher, for lack of equipment. Before relying on it in a show, calibrate the level (suggestion: -12 dBFS) and, with it on, force-kill the process: some drivers may repeat the last buffer instead of going silent.
 
@@ -135,9 +144,15 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - Each song has its own timeline, with action markers (stop, repeat section) and an editable tempo envelope, snapped to the bar grid.
   - Buttons and shortcuts to jump straight to a marker (chorus, ending). While the song is playing, always at the end of the current bar (depends on the map from 1.5).
   - Volume of each song, with room to go above 0 dB, to level songs recorded at different volumes while preparing the show. The output faders still stop at 0 dB: above it, loud stems would distort, and a bump on stage must not make anything louder than what was prepared. (Decided on 2026-12-30.)
+  - Output names: show the ones given by the driver next to the number, as other programs do. ASIO has them (`ASIOGetChannelInfo`), but `asio-sys` does not expose them: read them in the helper process that queries the drivers. WASAPI has no name for each output. (Requested on 2026-12-30.)
+  - Outputs of a new song: tracks with the same file name as in the previous song come with the same output in the panel of 1.8b, before falling back to 1-2.
   - Audio interface: on Windows, the buffer is set only in the driver, so the screen just shows the one in use and has no field for it. On ASIO the app could only ask for more than the driver panel allows, and on WASAPI Windows decides. Keep the field on macOS. (Decided on 2026-12-30.)
     - Add a button to open the driver panel, blocked while the output is open. Run it in a helper process, like the ASIO queries: the SDK already has `ASIOControlPanel`, but `asio-sys` does not expose it. Try it with the Roland panel and ASIO4ALL.
   - Live Rescue: final buttons, shortcuts and pedal. Assess the ideas at the top of this file and how to undo a wrong correction.
+  - Idea to mature: silence while holding. A held bar sounds like a stuck recording, so Hold could mute the tracks until released. (Requested on 2026-12-30.)
+    - Choose per track what is muted: the operator may have the guide and the metronome as tracks, without the built-in click, and muting the metronome would leave the band without a reference.
+    - Choose how the sound comes back on release: with a fade or at once.
+    - Before deciding, compare with how other products do it and pick the defaults that suit the stage best.
   - Uncommitted idea: an action that jumps to a marker automatically.
   - The size of the show must not be limited by RAM: only the current song and the upcoming ones that fit stay in memory.
   - Check of the whole show when opening the setlist: missing, corrupted or unsupported files, and songs that do not fit in memory, reported before going on stage.

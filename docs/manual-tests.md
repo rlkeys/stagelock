@@ -34,6 +34,15 @@ Run `pnpm tauri dev --no-watch`. Without `--no-watch`, saving any file of the ba
 3. Try Go back and Skip ahead with 1, 2 and 4 bars, and Cancel jump before the bar ends.
 4. Write down the times shown. At most, they should be about one bar, plus 100 ms of notice and the output latency.
 
+### Live Rescue on the next beat
+
+With the click on and a song whose bars you can count:
+
+1. Choose "On the next beat". Count out loud with your 1 falling on beat 2 of the click. Press Go back 1 on your last beat or right after it: the strong click comes in on your 1.
+2. Repeat with your 1 on the last beat of the bar, and press Skip ahead 1.
+3. With a guide that counts the bars, press Go back 1 many times, at any moment: the guide must always say "1" on the next beat, or on the one after if the press was almost on it. There must be no pops.
+4. Press Hold on your last beat: the bar starts again on your 1 and repeats until Release.
+
 ### Life tone
 
 1. With a free output, turn the tone on at -12 dBFS. Play, pause, stop and turn the master of the other outputs down: the tone must not change.

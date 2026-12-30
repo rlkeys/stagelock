@@ -256,19 +256,44 @@ impl BeatGrid {
         self.bars.get(bar).copied()
     }
 
+    /// Bar containing `position`.
+    pub fn bar_at(&self, position: u64) -> Option<usize> {
+        let count = self.bars.partition_point(|&start| start <= position);
+        count.checked_sub(1)
+    }
+
+    /// Start of the `count`-th bar that starts before `position`, or of the first one if there are
+    /// not that many. `None` if there is none.
+    pub fn bar_before(&self, position: u64, count: usize) -> Option<u64> {
+        let earlier = self.bars.partition_point(|&start| start < position);
+        self.bar_start(earlier.checked_sub(1)?.min(earlier.saturating_sub(count)))
+    }
+
+    /// Start of the `count`-th bar that starts after `position`.
+    pub fn bar_after(&self, position: u64, count: usize) -> Option<u64> {
+        let first = self.bars.partition_point(|&start| start <= position);
+        self.bar_start(first.checked_add(count.checked_sub(1)?)?)
+    }
+
+    /// Beats from `position` on, including one at that very frame.
+    pub fn beats_from(&self, position: u64) -> impl Iterator<Item = u64> {
+        let first = self.beats.partition_point(|beat| beat.frame < position);
+        self.beats.iter().skip(first).map(|beat| beat.frame)
+    }
+
+    pub fn nearest_beat(&self, position: u64) -> Option<u64> {
+        let (before, _) = self.beats_at(position);
+        let after = self.beats_from(position).next();
+        match (before.map(|beat| beat.frame), after) {
+            (Some(before), Some(after)) if after - position < position - before => Some(after),
+            (before, after) => before.or(after),
+        }
+    }
+
     /// Start of the bar a marker refers to. A marker placed by hand slightly before the downbeat
     /// belongs to the bar that starts there.
     pub fn bar_of(&self, marker: u64) -> Option<u64> {
-        let index = self.beats.partition_point(|beat| beat.frame <= marker);
-        let after = self.beats.get(index);
-        let before = index.checked_sub(1).and_then(|index| self.beats.get(index));
-        let nearest = match (before, after) {
-            (Some(before), Some(after)) if after.frame - marker < marker - before.frame => after,
-            (Some(before), _) => before,
-            (None, after) => after?,
-        };
-        let bar = self.bars.partition_point(|&start| start <= nearest.frame);
-        self.bar_start(bar.checked_sub(1)?)
+        self.bar_start(self.bar_at(self.nearest_beat(marker)?)?)
     }
 }
 
@@ -467,5 +492,33 @@ mod tests {
         ] {
             assert_eq!(grid.bar_of(marker), Some(bar), "marker at {marker}");
         }
+        assert_eq!(grid.bar_at(999), None);
+        assert_eq!(grid.bar_at(97_000), Some(1));
+        // A bar that starts at the position itself is neither before nor after it.
+        assert_eq!(grid.bar_before(1000, 1), None);
+        assert_eq!(grid.bar_before(97_000, 1), Some(1000));
+        assert_eq!(grid.bar_before(97_001, 1), Some(97_000));
+        assert_eq!(grid.bar_before(193_000, 9), Some(1000));
+        assert_eq!(grid.bar_after(1000, 1), Some(97_000));
+        assert_eq!(grid.bar_after(999, 2), Some(97_000));
+        assert_eq!(grid.bar_after(97_000, 2), None);
+    }
+
+    #[test]
+    fn finds_beats_around_a_position() {
+        // Beats every 24,000 frames, from 1000 to 193,000.
+        let grid = grid(&map(1000, &[change(0, 120.0, 4, 4)]), 200_000, 48_000);
+        for (position, nearest) in [
+            (0, 1000),
+            (12_999, 1000),
+            (13_001, 25_000),
+            (25_000, 25_000),
+            (199_999, 193_000),
+        ] {
+            assert_eq!(grid.nearest_beat(position), Some(nearest), "at {position}");
+        }
+        assert_eq!(grid.beats_from(25_000).next(), Some(25_000));
+        assert_eq!(grid.beats_from(25_001).next(), Some(49_000));
+        assert_eq!(grid.beats_from(193_001).next(), None);
     }
 }

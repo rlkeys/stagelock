@@ -16,7 +16,7 @@ use super::engine::clock::{SongId, TransportState};
 use super::engine::life_tone::LifeToneSettings;
 use super::engine::mixer::TrackSettings;
 use super::engine::timeline::{Action, AtEnd, convert_frame};
-use super::engine::{ClickSetup, Engine, EngineError, SongSetup};
+use super::engine::{ClickSetup, Engine, EngineError, RescueMoment, SongSetup};
 use super::loader::priority::LowPriority;
 use super::loader::{LoadError, RejectedFile, Song, SongSummary, load_folder, memory};
 use crate::message::{Explain, Message};
@@ -767,13 +767,14 @@ impl Sequence {
     }
 
     /// Goes to a marker of the current song. Immediately if it is stopped; if playing, only on
-    /// reaching frame `at`, so the band does not lose the beat. Without `at`, waits for the end of
-    /// the bar and enters at the start of the marker's bar.
+    /// reaching frame `at`, so the band does not lose the beat. Without `at`, waits for `moment` and
+    /// enters in the marker's bar.
     pub fn go_to_marker(
         &self,
         song: SongId,
         marker: usize,
         at: Option<u64>,
+        moment: RescueMoment,
     ) -> Result<(), SequenceError> {
         let (state, engine) = (self.state(), &self.0.engine);
         let id = self.entry_of(song)?;
@@ -785,7 +786,7 @@ impl Sequence {
         if engine.status().state == TransportState::Playing {
             let result = match at {
                 Some(at) => engine.schedule_jump(song, at, to),
-                None => engine.jump_to_bar_of(song, to),
+                None => engine.jump_to_bar_of(song, to, moment),
             };
             result.map_err(|error| match error {
                 EngineError::NoTempoMap => SequenceError::NeedsMoment,
@@ -1473,10 +1474,12 @@ mod tests {
         assert_eq!(show.engine.status().position_frames, 1000);
 
         let song = show.engine.status().song.expect("song");
-        show.sequence.go_to_marker(song, 0, None).expect("marker");
+        show.sequence
+            .go_to_marker(song, 0, None, RescueMoment::Bar)
+            .expect("marker");
         show.device.run(1);
         assert_eq!(show.engine.status().position_frames, 4000);
-        let missing = show.sequence.go_to_marker(song, 1, None);
+        let missing = show.sequence.go_to_marker(song, 1, None, RescueMoment::Bar);
         assert_eq!(missing, Err(SequenceError::NoMarker));
     }
 
@@ -1494,10 +1497,10 @@ mod tests {
         show.load_all();
         show.start(id);
         let song = show.engine.status().song.expect("song");
-        let refused = show.sequence.go_to_marker(song, 0, None);
+        let refused = show.sequence.go_to_marker(song, 0, None, RescueMoment::Bar);
         assert_eq!(refused, Err(SequenceError::NeedsMoment));
         show.sequence
-            .go_to_marker(song, 0, Some(6000))
+            .go_to_marker(song, 0, Some(6000), RescueMoment::Bar)
             .expect("schedule");
         show.device.run(5900);
         assert_eq!(show.engine.status().position_frames, 6000 + 2000);
@@ -1775,7 +1778,9 @@ mod tests {
         show.load_all();
         show.start(id);
         let song = show.engine.status().song.expect("song");
-        show.sequence.go_to_marker(song, 0, None).expect("schedule");
+        show.sequence
+            .go_to_marker(song, 0, None, RescueMoment::Bar)
+            .expect("schedule");
         show.device.run(7099);
         assert_eq!(show.engine.status().position_frames, 7199);
         show.device.run(11);

@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { engine } from "../engine.ts";
+import { engine, type RescueMoment } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { usePolled } from "../polling.ts";
+import { usePreference } from "../preferences.ts";
 import { live, mixer, output, useTransport } from "../status.ts";
-import { Button, Field, NumberInput, Panel, useActions } from "../ui.tsx";
+import { Button, Field, NumberInput, Panel, PressButton, useActions } from "../ui.tsx";
 import { type PendingRescue, rescueTime } from "../units.ts";
 
 const KEPT = 8;
+/** In the order of the buttons. */
+const KINDS = ["back", "hold", "ahead"] as const;
+const MOMENTS = ["bar", "beat"] as const;
 
 interface Measured {
   id: number;
@@ -24,6 +28,7 @@ export function RescuePanel() {
   const jumping = useTransport("jumpScheduled") ?? false;
   const hasMap = usePolled(mixer, ({ click }) => click !== null) ?? false;
   const reported = usePolled(output, ({ health }) => health?.latencyMs ?? null);
+  const [moment, setMoment] = usePreference("rescueMoment", MOMENTS);
   const [bars, setBars] = useState("1");
   const [pending, setPending] = useState<PendingRescue | null>(null);
   const [measured, setMeasured] = useState<Measured[]>([]);
@@ -53,12 +58,12 @@ export function RescuePanel() {
 
   const order = (
     kind: PendingRescue["kind"],
-    send: (song: number, bars: number) => Promise<number>,
+    send: (song: number, bars: number, moment: RescueMoment) => Promise<number>,
   ) =>
     run(async () => {
       if (song !== null) {
-        const arrived = await send(song, count);
-        setPending({ kind, bars: count, song, arrived });
+        const arrived = await send(song, count, moment);
+        setPending({ kind, bars: count, moment, song, arrived });
       }
     });
   const cancel = (action: () => Promise<unknown>) => {
@@ -68,25 +73,52 @@ export function RescuePanel() {
 
   return (
     <Panel title={t("rescue.title")}>
+      <fieldset className="flex flex-wrap items-center gap-3">
+        <legend className="mb-1 text-neutral-300 text-sm">{t("rescue.timing")}</legend>
+        {MOMENTS.map((option) => (
+          <Button
+            key={option}
+            active={moment === option}
+            aria-pressed={moment === option}
+            onClick={() => setMoment(option)}
+          >
+            {t(`rescue.timing.${option}`)}
+          </Button>
+        ))}
+      </fieldset>
+      <p>{t(`rescue.hint.${moment}`)}</p>
+      <ul className="text-neutral-300 text-sm">
+        {KINDS.map((kind) => (
+          <li key={kind}>
+            <strong>
+              {t(`rescue.${kind}`)}
+              {kind !== "hold" && " 1"}:
+            </strong>{" "}
+            {t(`rescue.where.${moment}.${kind}`)}
+          </li>
+        ))}
+      </ul>
       <div className="flex flex-wrap items-end gap-3">
         <Field label={t("rescue.bars")}>
           <NumberInput min={1} value={bars} onChange={({ target }) => setBars(target.value)} />
         </Field>
-        <Button
+        <PressButton
           className="text-xl"
           disabled={!ready}
-          onClick={() => order("back", (song, bars) => engine.jumpBars(song, -bars))}
+          onPress={() =>
+            order("back", (song, bars, moment) => engine.jumpBars(song, -bars, moment))
+          }
         >
           {t("rescue.back")}
-        </Button>
-        <Button
+        </PressButton>
+        <PressButton
           className="text-xl"
           active={repeating}
           disabled={!ready}
-          onClick={() => order("hold", engine.holdBars)}
+          onPress={() => order("hold", engine.holdBars)}
         >
           {t("rescue.hold")}
-        </Button>
+        </PressButton>
         <Button
           className="text-xl"
           disabled={!repeating}
@@ -94,13 +126,13 @@ export function RescuePanel() {
         >
           {t("rescue.release")}
         </Button>
-        <Button
+        <PressButton
           className="text-xl"
           disabled={!ready}
-          onClick={() => order("ahead", engine.jumpBars)}
+          onPress={() => order("ahead", engine.jumpBars)}
         >
           {t("rescue.ahead")}
-        </Button>
+        </PressButton>
         <Button disabled={!jumping} onClick={() => cancel(engine.cancelJump)}>
           {t("rescue.cancel")}
         </Button>

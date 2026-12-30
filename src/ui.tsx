@@ -38,6 +38,41 @@ export function Button({
   );
 }
 
+/**
+ * Acts when pressed, not when released: for what the operator does in time with the music. `click`
+ * is left for assistive technology, which has no press.
+ */
+export function PressButton({
+  onPress,
+  ...props
+}: Omit<ComponentProps<typeof Button>, "onClick"> & { onPress: () => void }) {
+  return (
+    <Button
+      {...props}
+      onPointerDown={({ button }) => {
+        if (button === 0 && !props.disabled) {
+          onPress();
+        }
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          // Otherwise a click would follow.
+          event.preventDefault();
+          if (!event.repeat) {
+            onPress();
+          }
+        }
+      }}
+      onClick={({ detail, nativeEvent }) => {
+        const pointer = nativeEvent instanceof PointerEvent && nativeEvent.pointerType !== "";
+        if (detail === 0 && !pointer) {
+          onPress();
+        }
+      }}
+    />
+  );
+}
+
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     // biome-ignore lint/a11y/noLabelWithoutControl: the control comes in `children`

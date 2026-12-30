@@ -615,21 +615,21 @@ class Show {
   async #act({ transport, sequence }) {
     const { song, songFrames } = transport;
     const place = (from, to) => Math.floor(songFrames * (from + Math.random() * (to - from)));
-    const action = this.actions % 7;
+    const action = this.actions % 10;
     this.actions += 1;
     switch (action) {
       case 0:
         await this.#attempt("jump_to_bar_of", { song, frame: place(0, 0.8) });
         break;
       case 1:
-        return this.#attempt("hold_bars", { song, bars: 2 });
+        return this.#attempt("hold_bars", { song, bars: 2, moment: "bar" });
       case 2:
         await this.#attempt("pause");
         await this.#attempt("seek", { song, frame: place(0, 0.8) });
         await this.#attempt("play");
         break;
       case 3:
-        await this.#attempt("jump_bars", { song, bars: -4 });
+        await this.#attempt("jump_bars", { song, bars: -4, moment: "bar" });
         break;
       case 4:
         await this.#attempt("stop");
@@ -637,7 +637,15 @@ class Show {
         await this.#attempt("play");
         break;
       case 5:
-        await this.#attempt("jump_bars", { song, bars: 4 });
+        await this.#attempt("jump_bars", { song, bars: 4, moment: "bar" });
+        break;
+      case 6:
+        await this.#attempt("jump_bars", { song, bars: -1, moment: "beat" });
+        break;
+      case 7:
+        return this.#attempt("hold_bars", { song, bars: 1, moment: "beat" });
+      case 8:
+        await this.#attempt("jump_bars", { song, bars: 1, moment: "beat" });
         break;
       default: {
         // Close to the end, to change songs more often.
