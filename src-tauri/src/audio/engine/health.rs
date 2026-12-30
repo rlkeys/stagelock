@@ -205,6 +205,7 @@ pub struct CallbackTimer {
 impl CallbackTimer {
     /// For WASAPI: Windows may skip a callback and ask for twice as much in the next one, without
     /// any glitch while its queue lasts. The first callback finds it empty and reveals its size.
+    #[cfg(any(windows, test))]
     pub fn with_queue() -> Self {
         Self {
             previous: None,
