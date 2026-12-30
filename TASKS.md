@@ -134,6 +134,7 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - Save and open the sequence as a file: order, folders, track outputs and volumes, actions, markers and what happens at the end of each song. Closing the app must not lose the show.
   - Each song has its own timeline, with action markers (stop, repeat section) and an editable tempo envelope, snapped to the bar grid.
   - Buttons and shortcuts to jump straight to a marker (chorus, ending). While the song is playing, always at the end of the current bar (depends on the map from 1.5).
+  - Volume of each song, with room to go above 0 dB, to level songs recorded at different volumes while preparing the show. The output faders still stop at 0 dB: above it, loud stems would distort, and a bump on stage must not make anything louder than what was prepared. (Decided on 2026-12-30.)
   - Audio interface: on Windows, the buffer is set only in the driver, so the screen just shows the one in use and has no field for it. On ASIO the app could only ask for more than the driver panel allows, and on WASAPI Windows decides. Keep the field on macOS. (Decided on 2026-12-30.)
     - Add a button to open the driver panel, blocked while the output is open. Run it in a helper process, like the ASIO queries: the SDK already has `ASIOControlPanel`, but `asio-sys` does not expose it. Try it with the Roland panel and ASIO4ALL.
   - Live Rescue: final buttons, shortcuts and pedal. Assess the ideas at the top of this file and how to undo a wrong correction.
