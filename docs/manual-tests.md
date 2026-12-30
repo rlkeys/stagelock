@@ -90,3 +90,16 @@ node scripts/acceptance.mjs --device "asio:<driver>" --disconnect
 | 2026-12-30 | 0.1.0 with the fix of task 1.7b | Roland DUO-CAPTURE EX, WASAPI | 48 kHz, 480 frames | 20 min, then 15 min under load | Passed: 19 song changes, no late callbacks or xruns, worst load 6.4%, stable memory. Reported latency: 60 to 69 ms |
 | 2026-12-30 | 0.1.0 with the fix of task 1.7b | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 112 frames | 20 min, then 15 min under load | **Failed:** 2 late callbacks, both under load; no xruns reported, life tone kept, worst load 24.8%, stable memory. No failures in the 20 min without load |
 | 2026-12-30 | 0.1.0 with the fix of task 1.7b | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 112 frames | 30 min soak of the engine | Passed: 2810 songs loaded, no late callbacks or xruns, worst load 24.3%, longest stall 3.3 ms |
+| 2026-12-30 | 0.1.0 with the changes of task 1.7c | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 224 frames | 20 min, then 15 min under load | Passed: 19 song changes, no late callbacks or xruns, worst load 8.9%, stable memory. Reported latency: 9.7 ms |
+
+### Compared with REAPER
+
+Measured on 2026-12-30 while playing the same 12 stereo stems for 20 s, without other load, on an Intel i5-10210U with the DUO-CAPTURE EX on ASIO, at 48 kHz and 112 frames. One run of each. The CPU is a percentage of one core and includes all the processes of the program, with its screen.
+
+| Program | CPU | Private memory |
+| --- | --- | --- |
+| StageLock, screen updated 30 times per second | 30.7%, of which 4.0% in the main process | 1294 MB |
+| StageLock, screen updated 15 times per second | 19.2%, of which 3.1% in the main process | not measured |
+| REAPER 7.86, no plugins | 21.5% | 110 MB |
+
+StageLock keeps the current and the next song whole in memory, so the show does not depend on the disk. REAPER reads and resamples the files as it plays.

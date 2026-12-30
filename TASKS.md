@@ -87,6 +87,12 @@
   - Ask for a queue of about 40 ms instead of 22: only 2 ms were left when a callback was skipped.
   - Repeat the 35 min acceptance on WASAPI and the 30 min soak on ASIO.
 
+- [x] **1.7c Lighter Than the Alternatives:** (Requested and tested on 2026-12-30; results in `docs/manual-tests.md`.)
+  - Find out what limits small buffers and what uses the CPU, and compare with REAPER playing the same 12 stems.
+  - Small buffers: raising the ASIO thread to the "Pro Audio" priority made no measurable difference in the time between callbacks, with the CPU, the disk and the memory busy, so it was left out. The 2 late callbacks at 112 frames did not happen again in 10 minutes of these measurements, and their cause is unknown.
+  - CPU: the screen used far more than the audio. It now follows the show 15 times per second instead of 30.
+  - The DUO-CAPTURE EX passed the 35 min acceptance at 224 frames.
+
 - [ ] **1.8 Live Rescue on the Next Beat:** (Requested on 2026-12-30.)
   - Waiting for the bar cannot fix a performance that is off by less than a bar: the vocals come in on beat 2 instead of 1, for example.
   - Let the operator choose when the existing corrections act: at the end of the **bar** (default) or on the **next beat**. The amounts are still whole bars: no buttons to move by beats, which would confuse whoever is counting.
@@ -100,7 +106,7 @@
 
 > **Life tone:** not yet validated with a real switcher, for lack of equipment. Before relying on it in a show, calibrate the level (suggestion: -12 dBFS) and, with it on, force-kill the process: some drivers may repeat the last buffer instead of going silent.
 
-> **Smaller buffers:** the DUO-CAPTURE EX goes down to 112 frames when its panel is set to the smallest buffer. At 112 it had 2 late callbacks in 15 minutes with the computer under load, so do not use it in a show; 320 passed the 2 h test. The sizes in between, such as 224, have not been tested.
+> **Smaller buffers:** the DUO-CAPTURE EX goes down to 112 frames when its panel is set to the smallest buffer. At 112 it had 2 late callbacks in 15 minutes with the computer under load, so do not use it in a show; 224 passed the 35 min test and 320 the 2 h one.
 
 > **macOS:** keeping the screen on while the output is open only works on Windows (`audio/awake.rs`). Implement and test it when a Mac is available.
 
@@ -128,6 +134,8 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - Save and open the sequence as a file: order, folders, track outputs and volumes, actions, markers and what happens at the end of each song. Closing the app must not lose the show.
   - Each song has its own timeline, with action markers (stop, repeat section) and an editable tempo envelope, snapped to the bar grid.
   - Buttons and shortcuts to jump straight to a marker (chorus, ending). While the song is playing, always at the end of the current bar (depends on the map from 1.5).
+  - Audio interface: on Windows, the buffer is set only in the driver, so the screen just shows the one in use and has no field for it. On ASIO the app could only ask for more than the driver panel allows, and on WASAPI Windows decides. Keep the field on macOS. (Decided on 2026-12-30.)
+    - Add a button to open the driver panel, blocked while the output is open. Run it in a helper process, like the ASIO queries: the SDK already has `ASIOControlPanel`, but `asio-sys` does not expose it. Try it with the Roland panel and ASIO4ALL.
   - Live Rescue: final buttons, shortcuts and pedal. Assess the ideas at the top of this file and how to undo a wrong correction.
   - Uncommitted idea: an action that jumps to a marker automatically.
   - The size of the show must not be limited by RAM: only the current song and the upcoming ones that fit stay in memory.
