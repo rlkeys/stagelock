@@ -75,6 +75,8 @@ How StageLock is built and the decisions that are not obvious from the code. The
   - The waveform leaves out the silent tracks, the guide and the clicks, found by file name, and its height is relative to the loudest part of the song.
   - The callback only tells that a jump is waiting. Where it lands comes from the last order sent (`Control::last_jump`), so nothing was added to the callback.
 - Dialogs cover the song, but never the controls: Stop, Pause and Live Rescue must always be at hand. Esc first cancels a waiting jump, and only then closes what is open.
+- The warnings are between the name of the song and its markers: the markers and the timeline are the same thing at two scales, so nothing goes between them. The urgent ones, about the engine, the interface and the life tone, are repeated in whatever is open over them (`CoveredAlerts`).
+- The interface dialog opens by itself only at the start, when no interface was ever chosen or the last one does not open. If it is lost later, there is just a warning while the app reconnects: a dialog would cover the song in the middle of the show.
 - The meter of each track comes from its waveform, at the position being played and with the volumes applied: the engine only measures what leaves each output. The ones of the outputs are real.
 - Changing the tempo in the settings of a song only replaces its first change: the others stay.
 - The interface dialog has no buffer: it is asked for the default of the driver, which is set in its panel.

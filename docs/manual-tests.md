@@ -17,7 +17,7 @@ The menu is the "⋯" button, the settings of a song are in the button with two 
 3. Follow BPM, time signature, bar and beat on a song you know, including one with a tempo change.
 4. With a song playing, drag another one up and down the list, swap two (click one, Ctrl+click the other) and undo: the sound does not change, and the next song is the one on the screen.
 5. With a song playing, play another one with its Play button: the first fades out quickly and the new one starts from the beginning. Repeat with one that is not loaded yet: a warning appears and the current one goes on.
-6. Unplug the interface: the warning appears at once, with the reason.
+6. Unplug the interface: the warning appears at once, above the markers, with the reason, and no dialog opens by itself. Open the settings of a song: the warning is there too. Plug it back in: the warning goes away.
 7. Follow the timeline of a song with a tempo: the waveform passes smoothly under the fixed line, the loud beats cross it when they are heard, and the lines of the bars match them. In a song with a tempo change, it is drawn below the waveform.
 8. Skip ahead 4 bars: the bar where it will land is outlined, or its number appears at the edge. Hold: the held bars are outlined, and the waveform goes back to their start at each turn.
 9. Mute and unmute a track: the waveform leaves it out. The guide and the recorded clicks never appear.
@@ -40,7 +40,7 @@ The menu is the "⋯" button, the settings of a song are in the button with two 
 ### Remembered interface
 
 1. Open an ASIO interface, close the app and start it again: the same interface is selected and opens by itself, at the same sample rate, in silence. The songs load and nothing plays.
-2. Close the app, turn the interface off and start the app: the interface is still selected, the output is closed with the reason, and no other one is opened. Turn it on, choose the interface in the warning and press Open: it opens.
+2. Close the app, turn the interface off and start the app: the interface dialog opens by itself, with the interface still selected and the reason, and no other one is opened. Press Not now: a warning takes its place, and its button opens the dialog again. Turn the interface on and press Open: it opens.
 3. Close the app, change the buffer in the driver panel and start the app: it opens with the new buffer.
 4. Save a show that uses outputs above 2, open an interface with only 2, close the app and start it again: the second interface opens, and the tracks without an output are listed.
 5. With the first app open and playing, start a second one: the sound of the first does not change, and the second one does not open the interface by itself.

@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useContext, useState } from "react";
 import { type EntryStatus, engine } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { isLocale, LOCALES } from "../i18n/translate.ts";
@@ -16,6 +16,7 @@ import {
 import { Button, NumberInput, Select, Slider, useActions } from "../ui.tsx";
 import { formatBytes } from "../units.ts";
 import { MAX_BRIGHTNESS, MIN_BRIGHTNESS } from "./brightness.ts";
+import { CoveredAlerts } from "./Dialog.tsx";
 import { MOMENTS, type Rescue } from "./rescue.ts";
 
 type Change = "new" | "open";
@@ -42,6 +43,7 @@ export function Menu({
   onClose: () => void;
 }) {
   const { t, locale, setLocale } = useI18n();
+  const alerts = useContext(CoveredAlerts);
   const name = usePolled(output, ({ state, info }) =>
     state === "open" ? (info?.name ?? null) : null,
   );
@@ -52,6 +54,7 @@ export function Menu({
         aria-label={t("menu.title")}
         className="fixed top-3 left-80 z-30 flex max-h-[calc(100vh-24px)] w-92 flex-col gap-3 overflow-y-auto rounded-2xl bg-panel px-4.5 py-4 shadow-[0_0_0_1px_var(--color-off),0_16px_40px_#000b] compact:left-61"
       >
+        {alerts}
         <ShowFile onChanged={onChanged} />
         <Line label={t("output.device")}>
           <Button className="max-w-52 truncate" title={name ?? undefined} onClick={onInterface}>

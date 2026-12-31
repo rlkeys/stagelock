@@ -1,6 +1,9 @@
-import type { ReactNode } from "react";
+import { createContext, type ReactNode, useContext } from "react";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { Icon } from "./icons.tsx";
+
+/** Urgent alerts, repeated on whatever covers the ones of the screen. */
+export const CoveredAlerts = createContext<ReactNode>(null);
 
 /** Over the song, but never over the controls of the show: they must always be at hand. */
 export function Dialog({
@@ -19,6 +22,7 @@ export function Dialog({
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  const alerts = useContext(CoveredAlerts);
   return (
     <div className="absolute inset-0 z-10 grid grid-rows-[minmax(0,1fr)] place-items-center bg-ink/75 p-3">
       <section
@@ -40,6 +44,7 @@ export function Dialog({
             <Icon name="close" />
           </button>
         </header>
+        <div className="shrink-0 px-5.5 pb-2 has-[>ul:empty]:hidden">{alerts}</div>
         <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-5.5 pt-1 pb-4 [scrollbar-color:var(--color-off)_transparent] [scrollbar-width:thin]">
           {children}
         </div>

@@ -1,15 +1,16 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type EntryStatus, engine } from "../engine.ts";
 import { useFirstSong } from "../firstSong.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { usePolled } from "../polling.ts";
 import { usePreference } from "../preferences.ts";
-import { live, mixer, sequence, show, useTransport } from "../status.ts";
+import { live, mixer, output, sequence, show, useTransport } from "../status.ts";
 import { useActions } from "../ui.tsx";
 import { showName } from "../units.ts";
-import { Alerts } from "./Alerts.tsx";
+import { Alerts, UrgentAlerts } from "./Alerts.tsx";
 import { useBrightness } from "./brightness.ts";
 import { Controls } from "./Controls.tsx";
+import { CoveredAlerts } from "./Dialog.tsx";
 import { InterfaceDialog } from "./InterfaceDialog.tsx";
 import { Icon } from "./icons.tsx";
 import { MeasurementsDialog } from "./MeasurementsDialog.tsx";
@@ -78,6 +79,19 @@ export function Stage() {
       );
     }
   }, [asked]);
+
+  // Nor when the one of the last session does not open. Only at the start: later on, the dialog
+  // would cover the song in the middle of the show.
+  const outputState = usePolled(output, ({ state }) => state);
+  const outputFailed = usePolled(output, ({ lastError }) => lastError !== null);
+  const starting = useRef(true);
+  useEffect(() => {
+    if (open || outputState === "open") {
+      starting.current = false;
+    } else if (starting.current && outputState === "closed" && outputFailed) {
+      setOpen({ kind: "interface" });
+    }
+  }, [open, outputState, outputFailed]);
 
   useEffect(() => {
     // A mouse click must not leave the focus on a button, where Enter would press it again, nor
@@ -152,114 +166,125 @@ export function Stage() {
     setOpen(isNew ? { kind: "song", id } : null);
   };
 
+  const covered = (
+    <UrgentAlerts
+      // The menu has its own button, and the outputs being chosen would be lost.
+      onInterface={open?.kind === "outputs" || open?.kind === "menu" ? undefined : chooseInterface}
+      hasOutput={open?.kind !== "interface"}
+    />
+  );
   return (
-    <div className="grid h-screen select-none grid-cols-[310px_minmax(0,1fr)] overflow-hidden bg-desk text-[13px] text-text tabular-nums leading-[1.35] compact:grid-cols-[236px_minmax(0,1fr)]">
-      <section aria-label={t("songs.title")} className="flex min-h-0 flex-col bg-ink">
-        <header className="flex h-13.5 shrink-0 items-center gap-2 pr-3 pl-4.5">
-          <h1 className="min-w-0 truncate font-semibold text-sm" title={path ?? undefined}>
-            {path ? showName(path) : t("show.untitled")}
-          </h1>
-          {unsaved && (
-            <span
-              role="img"
-              className="size-1.5 shrink-0 rounded-full bg-soft"
-              aria-label={t("stage.unsaved")}
-              title={t("stage.unsaved")}
-            />
+    <CoveredAlerts value={covered}>
+      <div className="grid h-screen select-none grid-cols-[310px_minmax(0,1fr)] overflow-hidden bg-desk text-[13px] text-text tabular-nums leading-[1.35] compact:grid-cols-[236px_minmax(0,1fr)]">
+        <section aria-label={t("songs.title")} className="flex min-h-0 flex-col bg-ink">
+          <header className="flex h-13.5 shrink-0 items-center gap-2 pr-3 pl-4.5">
+            <h1 className="min-w-0 truncate font-semibold text-sm" title={path ?? undefined}>
+              {path ? showName(path) : t("show.untitled")}
+            </h1>
+            {unsaved && (
+              <span
+                role="img"
+                className="size-1.5 shrink-0 rounded-full bg-soft"
+                aria-label={t("stage.unsaved")}
+                title={t("stage.unsaved")}
+              />
+            )}
+            <span className="ml-auto flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                className={HEADER_BUTTON}
+                title={t(sampleRate ? "songs.addHint" : "songs.needsOutput")}
+                aria-label={t("songs.add")}
+                disabled={choosing}
+                onClick={add}
+              >
+                <Icon name="add" />
+              </button>
+              <button
+                type="button"
+                className={HEADER_BUTTON}
+                title={t("menu.title")}
+                aria-label={t("menu.title")}
+                aria-expanded={open?.kind === "menu"}
+                disabled={choosing}
+                onClick={() => setOpen({ kind: "menu" })}
+              >
+                <Icon name="menu" size={16} />
+              </button>
+            </span>
+          </header>
+          {all && entries.length === 0 && <p className="px-4.5 text-soft">{t("stage.empty")}</p>}
+          <Setlist
+            setlist={setlist}
+            current={entry?.id ?? null}
+            onSetup={choosing ? null : (id) => setOpen({ kind: "song", id })}
+          />
+        </section>
+        <main className="relative flex min-h-0 min-w-0 flex-col px-6 pt-4.5 pb-5 compact:px-4 compact:pt-3 compact:pb-3.5">
+          <NowPlaying entry={entry} next={entries[index + 1]} rescue={rescue} />
+          <div className="mt-3 max-h-2/5 shrink-0 overflow-y-auto has-[>ul:empty]:hidden">
+            <Alerts entries={entries} onInterface={chooseInterface} />
+          </div>
+          <SongLine entry={entry} rescue={rescue} />
+          {entry ? (
+            <Timeline entry={entry} waveform={waveform} rescue={rescue} />
+          ) : (
+            <div className="flex-1" />
           )}
-          <span className="ml-auto flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              className={HEADER_BUTTON}
-              title={t(sampleRate ? "songs.addHint" : "songs.needsOutput")}
-              aria-label={t("songs.add")}
-              disabled={choosing}
-              onClick={add}
-            >
-              <Icon name="add" />
-            </button>
-            <button
-              type="button"
-              className={HEADER_BUTTON}
-              title={t("menu.title")}
-              aria-label={t("menu.title")}
-              aria-expanded={open?.kind === "menu"}
-              disabled={choosing}
-              onClick={() => setOpen({ kind: "menu" })}
-            >
-              <Icon name="menu" size={16} />
-            </button>
-          </span>
-        </header>
-        {all && entries.length === 0 && <p className="px-4.5 text-soft">{t("stage.empty")}</p>}
-        <Setlist
-          setlist={setlist}
-          current={entry?.id ?? null}
-          onSetup={choosing ? null : (id) => setOpen({ kind: "song", id })}
-        />
-      </section>
-      <main className="relative flex min-h-0 min-w-0 flex-col px-6 pt-4.5 pb-5 compact:px-4 compact:pt-3 compact:pb-3.5">
-        <NowPlaying entry={entry} next={entries[index + 1]} rescue={rescue} />
-        <SongLine entry={entry} rescue={rescue} />
-        <div className="max-h-2/5 shrink-0 overflow-y-auto">
-          <Alerts entries={entries} onInterface={chooseInterface} />
-        </div>
-        {entry ? (
-          <Timeline entry={entry} waveform={waveform} rescue={rescue} />
-        ) : (
-          <div className="flex-1" />
+          {mixing && <Mixer entry={mixed} playing={mixed === entry ? { waveform } : null} />}
+          <Controls
+            rescue={rescue}
+            mixing={mixing}
+            onMixer={() => setMixerChoice(mixing ? "closed" : "open")}
+            onEscape={close}
+          />
+          <div className="absolute inset-x-0 top-0 bottom-23 empty:hidden compact:bottom-17">
+            {open?.kind === "song" && (
+              <SongDialog
+                key={open.id}
+                entries={entries}
+                id={open.id}
+                isCurrent={open.id === last}
+                onUpdateTracks={updateTracks}
+                onRemove={() => {
+                  close();
+                  void setlist.remove(open.id);
+                }}
+                onClose={close}
+              />
+            )}
+            {open?.kind === "outputs" && (
+              <OutputsDialog
+                key={open.draft.id}
+                draft={open.draft}
+                entry={all?.find(({ id }) => id === open.draft.id)}
+                onAccepted={() => accept(open.draft)}
+                onCancel={close}
+              />
+            )}
+            {open?.kind === "interface" && <InterfaceDialog onClose={close} />}
+            {open?.kind === "measurements" && (
+              <MeasurementsDialog rescue={rescue} onClose={close} />
+            )}
+          </div>
+        </main>
+        {open?.kind === "menu" && (
+          <Menu
+            entries={entries}
+            rescue={rescue}
+            brightness={brightness}
+            onBrightness={setBrightness}
+            onInterface={chooseInterface}
+            onMeasurements={() => setOpen({ kind: "measurements" })}
+            onChanged={() => {
+              setlist.forget();
+              void run(cueFirst);
+            }}
+            onClose={close}
+          />
         )}
-        {mixing && <Mixer entry={mixed} playing={mixed === entry ? { waveform } : null} />}
-        <Controls
-          rescue={rescue}
-          mixing={mixing}
-          onMixer={() => setMixerChoice(mixing ? "closed" : "open")}
-          onEscape={close}
-        />
-        <div className="absolute inset-x-0 top-0 bottom-23 empty:hidden compact:bottom-17">
-          {open?.kind === "song" && (
-            <SongDialog
-              key={open.id}
-              entries={entries}
-              id={open.id}
-              isCurrent={open.id === last}
-              onUpdateTracks={updateTracks}
-              onRemove={() => {
-                close();
-                void setlist.remove(open.id);
-              }}
-              onClose={close}
-            />
-          )}
-          {open?.kind === "outputs" && (
-            <OutputsDialog
-              key={open.draft.id}
-              draft={open.draft}
-              entry={all?.find(({ id }) => id === open.draft.id)}
-              onAccepted={() => accept(open.draft)}
-              onCancel={close}
-            />
-          )}
-          {open?.kind === "interface" && <InterfaceDialog onClose={close} />}
-          {open?.kind === "measurements" && <MeasurementsDialog rescue={rescue} onClose={close} />}
-        </div>
-      </main>
-      {open?.kind === "menu" && (
-        <Menu
-          entries={entries}
-          rescue={rescue}
-          brightness={brightness}
-          onBrightness={setBrightness}
-          onInterface={chooseInterface}
-          onMeasurements={() => setOpen({ kind: "measurements" })}
-          onChanged={() => {
-            setlist.forget();
-            void run(cueFirst);
-          }}
-          onClose={close}
-        />
-      )}
-    </div>
+      </div>
+    </CoveredAlerts>
   );
 }
 

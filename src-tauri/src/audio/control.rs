@@ -613,7 +613,10 @@ impl<D: Devices> Worker<D> {
                 tracing::info!("audio output closed");
             }
         }
-        lock(&self.monitor.status).state = OutputState::Closed;
+        let mut status = lock(&self.monitor.status);
+        status.state = OutputState::Closed;
+        // Closed on purpose: an old failure is not the reason.
+        status.last_error = None;
         Ok(())
     }
 
