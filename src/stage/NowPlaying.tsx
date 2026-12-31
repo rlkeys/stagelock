@@ -44,12 +44,12 @@ export function NowPlaying({
   const { t } = useI18n();
   return (
     <header className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-x-9 compact:gap-x-5">
-      <h1 className="truncate font-display font-semibold text-[34px] leading-[1.15] compact:text-[26px]">
+      <h1 className="-my-1 truncate font-display font-semibold text-[34px] leading-[1.4] compact:text-[26px]">
         {entry ? folderName(entry.folder) : t("stage.noSong")}
       </h1>
       {entry && <Tempo entry={entry} />}
       {entry && <Remaining />}
-      <p aria-live="polite" className="truncate text-[15px] text-soft">
+      <p aria-live="polite" className="truncate text-name text-soft">
         <Next entry={entry} next={next} rescue={rescue} />
       </p>
     </header>
@@ -116,7 +116,7 @@ function Tempo({ entry }: { entry: EntryStatus }) {
   const now = tempoAt(tempo, grid, seconds ?? 0);
   const place = placeAt(grid, seconds ?? 0);
   return (
-    <p className="row-span-2 flex items-baseline gap-4 whitespace-nowrap pb-1 font-display font-light text-[26px] leading-none compact:gap-3 compact:text-xl">
+    <p className="row-span-2 flex items-baseline gap-4 whitespace-nowrap pb-1 font-display text-[24px] leading-none compact:gap-3 compact:text-xl">
       {now && (
         <>
           <span>
@@ -146,7 +146,7 @@ function Remaining() {
   return (
     <p
       title={t("stage.remaining")}
-      className="row-span-2 font-display font-light text-[50px] leading-none compact:text-[38px]"
+      className="row-span-2 font-display text-[48px] leading-none compact:text-[38px]"
     >
       {text}
     </p>

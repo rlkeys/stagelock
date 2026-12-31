@@ -1,14 +1,6 @@
 import { expect, test } from "vitest";
 import type { SongBeats, TempoMap } from "../engine.ts";
-import {
-  advance,
-  landingBar,
-  markerTone,
-  pixelsPerSecond,
-  STEP,
-  strokes,
-  tempoLane,
-} from "./tape.ts";
+import { advance, envelope, landingBar, markerTone, pixelsPerSecond, tempoLane } from "./tape.ts";
 import { levelAt } from "./waveform.ts";
 
 const settings = { gain: 1, muted: false, solo: false, output: { mono: 0 } };
@@ -40,13 +32,22 @@ test("draws only what the audience hears", () => {
     tracks: [track("Drums.wav", [100, 50]), track("Guia.wav", [255, 255]), track("Bass.wav", [0])],
   };
   const named = (name: string, change = {}) => ({ name, settings: { ...settings, ...change } });
-  // One stroke per peak.
-  expect(strokes(waveform, [named("drums.wav"), named("Bass.wav")], STEP)).toEqual([1, 0.5]);
-  expect(strokes(waveform, [named("Drums.wav", { muted: true })], STEP)).toEqual([0]);
-  expect(strokes(waveform, [named("Drums.wav"), named("Bass.wav", { solo: true })], STEP)).toEqual([
-    0,
-  ]);
-  expect(strokes({ peaksPerSecond: 50, tracks: [] }, [], 60)).toEqual([]);
+  const peaks = (tracks: ReturnType<typeof named>[]) => envelope(waveform, tracks).peaks;
+  expect(peaks([named("drums.wav"), named("Bass.wav")])).toEqual([1, 0.5 ** 0.7]);
+  expect(peaks([named("Drums.wav", { muted: true })])).toEqual([0]);
+  expect(peaks([named("Drums.wav"), named("Bass.wav", { solo: true })])).toEqual([0]);
+  expect(envelope({ peaksPerSecond: 50, tracks: [] }, []).peaks).toEqual([]);
+});
+
+test("the body of the sound stays inside its peaks", () => {
+  const tracks = [
+    { name: "Drums.wav", peaks: [0, 0, 0, 0, 200, 0, 0, 0, 0, 100, 100, 100, 100, 100, 100, 100] },
+  ];
+  const { peaks, body } = envelope({ peaksPerSecond: 50, tracks }, []);
+  expect(body.every((height, index) => height <= (peaks[index] ?? 0))).toBe(true);
+  // A short hit sounds quieter than its peak tells, more than a steady sound does.
+  expect((body[4] ?? 1) / (peaks[4] ?? 1)).toBeLessThan(0.5);
+  expect((body[12] ?? 0) / (peaks[12] ?? 1)).toBeCloseTo(Math.SQRT1_2 ** 0.7);
 });
 
 test("shows the tempo only when it changes", () => {

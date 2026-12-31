@@ -32,7 +32,7 @@ export function Popover({
     <section
       {...POPOVER_BUTTON}
       aria-label={label}
-      className={`z-30 flex max-h-[calc(100vh-60px)] flex-col overflow-y-auto rounded-2xl bg-panel shadow-[0_0_0_1px_var(--color-off),0_16px_40px_#000b] ${className}`}
+      className={`z-30 flex max-h-[calc(100vh-60px)] flex-col overflow-y-auto rounded-panel bg-panel shadow-[0_0_0_1px_var(--color-off),0_16px_40px_#000b] ${className}`}
     >
       {children}
     </section>

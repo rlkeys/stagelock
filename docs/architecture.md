@@ -72,7 +72,7 @@ How StageLock is built and the decisions that are not obvious from the code. The
 - The level meters are cleared when read (`live_status`), so no peak is lost between two reads. They must have a single reader.
 - While the song plays, moving the position bar waits for the bar too (`jump_to_bar_of`). `seek` acts at once and is only for a stopped or paused song.
 - The timeline of the song (`stage/tape.ts`) is drawn in a canvas 30 times per second, only while something moves. At 60, the whole app used about twice the CPU. Between two reads of the status it runs by itself and is corrected little by little, and it takes the output latency into account. A jump shows up at once.
-  - The waveform leaves out the silent tracks, the guide and the clicks, found by file name, and its height is relative to the loudest part of the song.
+  - The waveform leaves out the silent tracks, the guide and the clicks, found by file name, and its height is relative to the loudest part of the song. Quiet sounds are drawn a little taller than they are (`CURVE`), or a few loud hits would flatten the rest. The stronger shape inside the peaks is an estimate of how loud it sounds, worked out from them.
   - The callback only tells that a jump is waiting. Where it lands comes from the last order sent (`Control::last_jump`), so nothing was added to the callback.
 - Until the app draws its screen, `index.html` shows the logo on the background of the app (`backgroundColor` in `tauri.conf.json`): the WebView would be white.
 - Dialogs are in the middle of the window and cover the setlist and the song, but never the controls: Stop, Pause and Live Rescue must always be at hand. Esc first cancels a waiting jump, and only then closes what is open.
@@ -81,6 +81,7 @@ How StageLock is built and the decisions that are not obvious from the code. The
 - Pressing outside a small panel (`Popover`) closes it, and that press still counts: Stop never needs two.
 - The interface dialog opens by itself only at the start, when no interface was ever chosen or the last one does not open. If it is lost later, there is just a warning while the app reconnects: a dialog would cover the song in the middle of the show.
 - The meter of each track comes from its waveform, at the position being played and with the volumes applied: the engine only measures what leaves each output. The ones of the outputs are real.
+- The scale between a fader and its meter is for both, so they must stay aligned (`CAP`, in `Mixer.tsx`). When the window is short, the mixer and the waveform shrink: the controls must never leave the screen.
 - Changing the tempo in the settings of a song only replaces its first change: the others stay.
 - The interface dialog also lists what cannot be used now, with the reason only when it is chosen. It must be found again before it can be used.
 - The interface dialog has no buffer: it is asked for the default of the driver, which is set in its panel.

@@ -58,7 +58,7 @@ export function TitleBar({
 }
 
 const ITEM =
-  "flex h-6.5 min-w-0 items-center gap-1.75 rounded-[7px] px-2.5 enabled:hover:bg-key-up disabled:text-off";
+  "flex h-6.5 min-w-0 items-center gap-1.75 rounded-control px-2.5 enabled:hover:bg-key-up disabled:text-off";
 
 type Light = "good" | "bad" | "off";
 

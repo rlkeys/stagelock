@@ -2,10 +2,8 @@ import type { EntrySettings, SongBeats, SongWaveform, TempoMap } from "../engine
 import { isClickTrack, isGuideTrack } from "../units.ts";
 import { placeAt } from "./timing.ts";
 
-/** Pixels from the start of a waveform stroke to the next one. */
-export const STEP = 7;
 /** Below these heights, the waveform and the tempo scroll instead of shrinking. */
-const WAVE = 150;
+const WAVE = 92;
 const LANE = 56;
 const RULER = 26;
 /** Where the fixed line is, as a part of the width: there is more to see ahead. */
@@ -18,7 +16,11 @@ const TEXT = "#cfd2da";
 const SOFT = "#8b91a1";
 const AMBER = "#d8973a";
 const MINT = "#47a898";
-const COMING = "#4c5264";
+const COMING = "#5f667a";
+/** Seconds around a peak that make the body of the sound. */
+const BODY_SECONDS = 0.06;
+/** Below 1, quiet sounds are taller, closer to how they are heard: a few hits would flatten them. */
+const CURVE = 0.7;
 const NEUTRAL = "#a9adb9";
 
 /** By the first word of the name, without accents. The others are neutral. */
@@ -71,15 +73,23 @@ export function pixelsPerSecond(grid: SongBeats | null): number {
   return Math.min(Math.max(42 / beat, 40), 110);
 }
 
+/** Heights from 0 to 1, one per peak of the waveform. */
+export interface Envelope {
+  perSecond: number;
+  /** The loudest instants. */
+  peaks: number[];
+  /** About how loud it sounds, worked out from the peaks. */
+  body: number[];
+}
+
 /**
- * Height of each stroke, from 0 to 1, relative to the loudest one: a quiet song is as readable as
- * the others. Leaves out what the audience does not hear: silent tracks, the guide and clicks.
+ * Relative to the loudest peak: a quiet song is as readable as the others. Leaves out what the
+ * audience does not hear: silent tracks, the guide and clicks.
  */
-export function strokes(
+export function envelope(
   { peaksPerSecond, tracks }: SongWaveform,
   settings: EntrySettings["tracks"],
-  scale: number,
-): number[] {
+): Envelope {
   const solo = settings.some(({ settings }) => settings.solo);
   const audible = tracks.filter(({ name }) => {
     const track = settings.find((track) => track.name.toLowerCase() === name.toLowerCase());
@@ -87,19 +97,23 @@ export function strokes(
     return !silent && !isClickTrack(name) && !isGuideTrack(name);
   });
   const length = Math.max(0, ...audible.map(({ peaks }) => peaks.length));
-  const perStroke = (STEP / scale) * peaksPerSecond;
-  const heights = Array.from({ length: Math.ceil(length / perStroke) }, (_, stroke) => {
-    const start = Math.floor(stroke * perStroke);
-    const end = Math.max(start + 1, Math.floor((stroke + 1) * perStroke));
-    // Tracks are independent sounds: together, their powers add up.
-    const power = audible.reduce(
-      (sum, { peaks }) => sum + Math.max(0, ...peaks.slice(start, end)) ** 2,
-      0,
-    );
-    return Math.sqrt(power);
-  });
-  const top = heights.reduce((top, height) => Math.max(top, height), 0);
-  return heights.map((height) => (top > 0 ? height / top : 0));
+  // Tracks are independent sounds: together, their powers add up.
+  const powers = Array.from({ length }, (_, index) =>
+    audible.reduce((sum, { peaks }) => sum + (peaks[index] ?? 0) ** 2, 0),
+  );
+  const top = powers.reduce((top, power) => Math.max(top, power), 0) || 1;
+  const height = (power: number) => Math.sqrt(power / top) ** CURVE;
+  const around = Math.round(BODY_SECONDS * peaksPerSecond);
+  return {
+    perSecond: peaksPerSecond,
+    peaks: powers.map(height),
+    body: powers.map((power, index) => {
+      const near = powers.slice(Math.max(0, index - around), index + around + 1);
+      const mean = near.reduce((sum, power) => sum + power, 0) / near.length;
+      // A wave sounds quieter than its peaks, as a sine does by 3 dB.
+      return height(Math.min(power, mean / 2));
+    }),
+  };
 }
 
 export interface TempoLane {
@@ -143,7 +157,7 @@ export interface Tape {
   /** Pixels per second. */
   scale: number;
   grid: SongBeats | null;
-  strokes: number[];
+  envelope: Envelope;
   markers: { name: string; seconds: number }[];
   lane: TempoLane | null;
   text: {
@@ -222,7 +236,7 @@ export function drawTape(g: CanvasRenderingContext2D, tape: Tape, view: View): F
       g.fillRect(x(seconds), 0, 1, body);
     });
   }
-  drawStrokes(g, tape, { from, to, now, x, middle: wave / 2 + 10, reach: wave / 2 - 20 });
+  drawWave(g, tape, { from, to, now, x, width, middle: wave / 2 + 10, reach: wave / 2 - 16 });
   if (tape.lane) {
     drawLane(g, tape, tape.lane, { x, top: wave, width, font });
   }
@@ -238,7 +252,7 @@ export function drawTape(g: CanvasRenderingContext2D, tape: Tape, view: View): F
     g.fillStyle = markerTone(name);
     g.fillRect(start, 0, 3, wave);
     g.beginPath();
-    g.roundRect(start, 0, label, 24, [0, 0, 7, 0]);
+    g.roundRect(start, 0, label, 24, [0, 0, 6, 0]);
     g.fill();
     g.fillStyle = INK;
     g.fillText(name, start + 10, 17);
@@ -251,7 +265,7 @@ export function drawTape(g: CanvasRenderingContext2D, tape: Tape, view: View): F
     g.strokeStyle = color;
     g.lineWidth = 3;
     g.beginPath();
-    g.roundRect(x(start) + 1.5, 1.5, x(end) - x(start) - 3, wave - 3, 8);
+    g.roundRect(x(start) + 1.5, 1.5, x(end) - x(start) - 3, wave - 3, 6);
     g.stroke();
   };
   if (view.section) {
@@ -291,7 +305,7 @@ export function drawTape(g: CanvasRenderingContext2D, tape: Tape, view: View): F
     const edge = x(landing.end) < 20 ? 0 : width - box;
     g.fillStyle = TEXT;
     g.beginPath();
-    g.roundRect(edge, 2, box, 20, 5);
+    g.roundRect(edge, 2, box, 20, 6);
     g.fill();
     g.fillStyle = INK;
     g.fillText(text, edge + 6, 16);
@@ -343,34 +357,54 @@ export function landingBar(
   return { bar, start: time(bar), end: time(bar + 1) };
 }
 
-function drawStrokes(
+/** The peaks and, inside them and stronger, the body of the sound. */
+function drawWave(
   g: CanvasRenderingContext2D,
-  { strokes, scale }: Tape,
+  { envelope: { perSecond, peaks, body }, length }: Tape,
   area: {
     from: number;
     to: number;
     now: number;
     x: (seconds: number) => number;
+    width: number;
     middle: number;
     reach: number;
   },
 ) {
-  const first = Math.floor((area.from * scale) / STEP);
-  const last = Math.min(strokes.length, Math.ceil((area.to * scale) / STEP));
-  const [played, coming] = [new Path2D(), new Path2D()];
-  for (let stroke = first; stroke < last; stroke++) {
-    const x = area.x(((stroke + 0.5) * STEP) / scale);
-    const height = Math.max(0.5, (strokes[stroke] ?? 0) * area.reach);
-    const path = x < area.now ? played : coming;
-    path.moveTo(x, area.middle - height);
-    path.lineTo(x, area.middle + height);
+  const first = Math.max(0, Math.floor(area.from * perSecond) - 1);
+  const last = Math.min(peaks.length, Math.ceil(area.to * perSecond) + 2);
+  const shape = (heights: number[]) => {
+    const path = new Path2D();
+    const side = (index: number, up: number) =>
+      path.lineTo(
+        area.x((index + 0.5) / perSecond),
+        area.middle - up * Math.max(0.5, (heights[index] ?? 0) * area.reach),
+      );
+    for (let index = first; index < last; index++) {
+      side(index, 1);
+    }
+    for (let index = last - 1; index >= first; index--) {
+      side(index, -1);
+    }
+    return path;
+  };
+  const [outer, inner] = [shape(peaks), shape(body)];
+  const start = Math.max(0, area.x(0));
+  const end = Math.min(area.width, area.x(length));
+  for (const [color, left, right] of [
+    [AMBER, start, area.now],
+    [COMING, area.now, end],
+  ] as const) {
+    g.save();
+    g.beginPath();
+    g.rect(left, area.middle - area.reach, Math.max(0, right - left), 2 * area.reach);
+    g.clip();
+    g.fillStyle = `${color}80`;
+    g.fill(outer);
+    g.fillStyle = color;
+    g.fill(inner);
+    g.restore();
   }
-  g.lineWidth = 3;
-  g.lineCap = "round";
-  g.strokeStyle = AMBER;
-  g.stroke(played);
-  g.strokeStyle = COMING;
-  g.stroke(coming);
 }
 
 /** Only the changes: the current tempo is already at the top of the screen. */

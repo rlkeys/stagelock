@@ -207,7 +207,7 @@ export function Stage() {
                 </h2>
                 <button
                   type="button"
-                  className="grid size-7 place-items-center rounded-lg enabled:hover:bg-key-up disabled:text-off compact:size-6"
+                  className="grid size-7 place-items-center rounded-control enabled:hover:bg-key-up disabled:text-off compact:size-6"
                   title={`${t("songs.add")}\n${t(sampleRate ? "songs.addHint" : "songs.needsOutput")}`}
                   aria-label={t("songs.add")}
                   disabled={choosing}
@@ -221,7 +221,7 @@ export function Stage() {
                   <p>{t("stage.empty")}</p>
                   <p className="text-soft">
                     {beforeAdd}
-                    <span className="mx-1 inline-grid size-5.5 place-items-center rounded-md bg-key align-middle text-text">
+                    <span className="mx-1 inline-grid size-5.5 place-items-center rounded-control bg-key align-middle text-text">
                       <Icon name="add" size={12} />
                     </span>
                     {afterAdd}

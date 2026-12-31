@@ -11,9 +11,9 @@ import type { Rescue } from "./rescue.ts";
 const MAX_BARS = 32;
 
 /** What is used together. */
-const GROUP = "flex shrink-0 items-center rounded-full bg-panel p-1.5 compact:p-1";
+const GROUP = "flex shrink-0 items-center rounded-panel bg-panel p-1.5 compact:p-1";
 const STEP =
-  "grid size-7 place-items-center rounded-full enabled:hover:bg-key-up disabled:text-off compact:size-6";
+  "grid size-7 place-items-center rounded-control enabled:hover:bg-key-up disabled:text-off compact:size-6";
 
 /** Always in the same place, at the bottom of the screen. */
 export function Controls({
@@ -86,7 +86,7 @@ export function Controls({
       <div className={`${GROUP} gap-1.5`}>
         <button
           type="button"
-          className={`grid h-12 w-20 shrink-0 place-items-center rounded-full disabled:bg-key disabled:text-off compact:h-10 compact:w-16 ${running ? "bg-mint/25 text-mint hover:bg-mint/35" : "bg-mint text-ink"}`}
+          className={`grid h-12 w-20 shrink-0 place-items-center rounded-control disabled:bg-key disabled:text-off compact:h-10 compact:w-16 ${running ? "bg-mint/25 text-mint hover:bg-mint/35" : "bg-mint text-ink"}`}
           title={`${t(running ? "transport.pause" : "transport.play")} (${t("stage.key.play")})`}
           aria-label={t(running ? "transport.pause" : "transport.play")}
           {...pressProps(toggle, song === null)}
@@ -95,7 +95,7 @@ export function Controls({
         </button>
         <button
           type="button"
-          className="grid size-12 shrink-0 place-items-center rounded-full bg-key hover:bg-key-up disabled:text-off compact:size-10"
+          className="grid size-12 shrink-0 place-items-center rounded-control bg-key hover:bg-key-up disabled:text-off compact:size-10"
           title={t("transport.stop")}
           aria-label={t("transport.stop")}
           {...pressProps(() => change(engine.stop), song === null)}
@@ -140,9 +140,9 @@ export function Controls({
             disabled={bars <= 1}
             onClick={() => setBars(bars - 1)}
           >
-            <Icon name="minimize" size={12} />
+            <Icon name="less" size={12} />
           </button>
-          <output className="w-6 text-center font-semibold text-sm">{bars}</output>
+          <output className="w-6 text-center font-semibold text-name">{bars}</output>
           <button
             type="button"
             className={STEP}
@@ -194,7 +194,7 @@ function RescueButton({
     <button
       type="button"
       title={hint}
-      className={`flex h-12 w-29 items-center justify-center gap-2 rounded-full font-semibold text-sm compact:h-10 compact:w-22 compact:text-[13px] ${colors}`}
+      className={`flex h-12 w-29 items-center justify-center gap-2 rounded-control font-semibold text-name compact:h-10 compact:w-22 compact:text-[13px] ${colors}`}
       {...pressProps(onPress, disabled)}
     >
       {children}

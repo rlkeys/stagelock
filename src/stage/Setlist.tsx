@@ -17,7 +17,7 @@ const EDGE = 30;
 const SCROLL_STEP = 8;
 
 const TOOL =
-  "grid size-6.5 place-items-center rounded-full enabled:hover:bg-key-up disabled:text-off";
+  "grid size-6.5 place-items-center rounded-control enabled:hover:bg-key-up disabled:text-off";
 
 interface Drag {
   id: number;
@@ -271,7 +271,7 @@ function Song({
   return (
     <li
       aria-current={isCurrent || undefined}
-      className={`group relative grid h-9.5 select-none grid-cols-[30px_minmax(0,1fr)_auto] items-center gap-1.5 rounded-[10px] pr-2.5 pl-1 compact:h-8.5 ${background} ${moving && !isDragged ? "transition-transform duration-100" : ""}`}
+      className={`group relative grid h-9.5 select-none grid-cols-[30px_minmax(0,1fr)_auto] items-center gap-1.5 rounded-control pr-2.5 pl-1 compact:h-8.5 ${background} ${moving && !isDragged ? "transition-transform duration-100" : ""}`}
       style={offset ? { transform: `translateY(${offset}px)` } : undefined}
       onDoubleClick={({ target }) => {
         if (!isCurrent && !(target instanceof Element && target.closest("[data-tool]"))) {
@@ -286,13 +286,13 @@ function Song({
       <button
         type="button"
         aria-pressed={isSelected}
-        className={`h-full min-w-0 truncate text-left text-sm ${isCurrent ? "font-semibold text-amber" : ""} ${faded}`}
+        className={`h-full min-w-0 truncate text-left text-name ${isCurrent ? "font-semibold text-amber" : ""} ${faded}`}
         title={entry.folder}
         onClick={({ ctrlKey, metaKey }) => onSelect(ctrlKey || metaKey)}
       >
         {name}
         {joins && typeof atEnd === "object" && (
-          <span className="ml-1.5 font-normal text-[11px] text-soft">
+          <span className="ml-1.5 font-normal text-xs text-soft">
             {t("stage.gap", { seconds: format(atEnd.continueAfter / (sampleRate || 48_000)) })}
           </span>
         )}

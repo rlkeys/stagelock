@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ComponentProps, type ReactNode, useState } from "react";
 import {
   type EntryStatus,
   engine,
@@ -37,11 +37,11 @@ export function Mixer({
   return (
     <section
       aria-label={t("mixer.title")}
-      className="-mx-2 mb-4.5 flex h-76 shrink-0 flex-col gap-2 rounded-[14px] bg-panel px-4.5 py-3 compact:-mx-1.5 compact:mb-3 compact:h-62 compact:px-3.5 compact:py-2"
+      className="mb-4 flex h-76 min-h-50 flex-col gap-2 rounded-panel bg-panel px-5 py-4 compact:mb-3 compact:h-62 compact:px-3.5 compact:py-2"
     >
       {entry && !playing && (
         <header className="flex shrink-0 items-baseline gap-3">
-          <h2 className="truncate font-semibold text-sm">{folderName(entry.folder)}</h2>
+          <h2 className="truncate font-semibold text-name">{folderName(entry.folder)}</h2>
           <p className="truncate text-amber">{t("tracks.notCurrent")}</p>
         </header>
       )}
@@ -66,7 +66,7 @@ export function Mixer({
               );
             })}
         </div>
-        <div className={`${STRIPS} max-w-1/2 shrink-0 border-key border-l pl-3.5`}>
+        <div className={`${STRIPS} max-w-1/2 shrink-0 border-off border-l pl-6 compact:pl-4`}>
           {click && <Click confirmed={click} />}
           {pairs.map(({ first, gains }) => (
             <Master key={`${first}:${gains.length}`} first={first} confirmed={gains} />
@@ -78,7 +78,7 @@ export function Mixer({
 }
 
 const STRIPS =
-  "flex gap-1 overflow-x-auto overflow-y-hidden [scrollbar-color:var(--color-off)_transparent] [scrollbar-width:thin]";
+  "flex gap-6 overflow-x-auto compact:gap-4 overflow-y-hidden [scrollbar-color:var(--color-off)_transparent] [scrollbar-width:thin]";
 
 /** Name, output, fader and buttons, one above the other. */
 function Strip({
@@ -103,7 +103,7 @@ function Strip({
 }) {
   return (
     <div
-      className={`grid w-19.5 shrink-0 grid-rows-[18px_24px_minmax(40px,1fr)_17px_24px] justify-items-center gap-1.5 pb-0.5 compact:w-17 ${off ? "[--fill:#5d6373]" : ""}`}
+      className={`grid w-16 shrink-0 grid-rows-[18px_28px_minmax(40px,1fr)_16px_24px] gap-2.5 compact:gap-1.5 ${off ? "[--cap:#5d6373]" : ""}`}
     >
       <span
         className={`w-full truncate text-center font-semibold ${off ? "opacity-50" : ""} ${alert ? "text-alert" : ""}`}
@@ -111,10 +111,10 @@ function Strip({
       >
         {name}
       </span>
-      <span>{route}</span>
-      <div className="flex min-h-0 gap-1.5">{fader}</div>
-      <span className="text-soft text-xs">{volume}</span>
-      <span className="flex gap-1.5">{buttons}</span>
+      <span className="text-center">{route}</span>
+      <div className="flex min-h-0 justify-between">{fader}</div>
+      <span className="text-center text-soft text-xs">{volume}</span>
+      <span className="flex gap-1">{buttons}</span>
     </div>
   );
 }
@@ -138,7 +138,7 @@ function Toggle({
       aria-label={label}
       title={label}
       aria-pressed={on}
-      className={`grid size-6 place-items-center rounded-full font-semibold text-[11px] ${on ? `${color} text-ink` : "bg-key hover:bg-key-up"}`}
+      className={`grid h-6 flex-1 place-items-center rounded-control font-semibold text-xs ${on ? `${color} text-ink` : "bg-key hover:bg-key-up"}`}
       onClick={onPress}
     >
       {children}
@@ -146,9 +146,53 @@ function Toggle({
   );
 }
 
-/** `level` is from 0 to 1. */
-function Meter({ label, level }: { label: string; level: number }) {
+/** Half of the cap of a fader: its middle never reaches the ends. The scale and the meters follow. */
+const CAP = 7;
+const MARKS = Array.from({ length: (MAX_DB - MIN_DB) / 6 + 1 }, (_, step) => MAX_DB - 6 * step);
+/** From here on, it is close to clipping. */
+const HOT_DB = -3;
+
+/** From the bottom, as a part of the height. */
+const heightOf = (db: number, maxDb: number) => (db - MIN_DB) / (maxDb - MIN_DB);
+
+/** Where a level is, from the bottom of a fader. */
+const placeOf = (db: number, maxDb: number) =>
+  `calc(${CAP}px + (100% - ${2 * CAP}px) * ${heightOf(db, maxDb)})`;
+
+/** Between the fader and the meter, since it is for both. */
+function Scale({ maxDb }: { maxDb: number }) {
+  return (
+    <span aria-hidden className="relative w-4 text-[9px] text-soft leading-none compact:text-[8px]">
+      {MARKS.filter((db) => db <= maxDb).map((db) => (
+        <span
+          key={db}
+          className={`absolute right-0 translate-y-1/2 ${db === 0 ? "text-text" : ""}`}
+          style={{ bottom: placeOf(db, maxDb) }}
+        >
+          {db > 0 ? `+${db}` : db}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** With a line at 0 dB, behind the cap. */
+function Fader(props: Omit<ComponentProps<typeof VolumeFader>, "className">) {
+  return (
+    <span className="relative">
+      <span
+        className="absolute inset-x-0.5 h-px bg-off"
+        style={{ bottom: placeOf(0, props.maxDb) }}
+      />
+      <VolumeFader className="upright relative" {...props} />
+    </span>
+  );
+}
+
+/** `level` is from 0 to 1, on the same scale as a fader up to `maxDb`. */
+function Meter({ label, level, maxDb }: { label: string; level: number; maxDb: number }) {
   const db = gainToDb(level);
+  const hot = `${100 * heightOf(HOT_DB, maxDb)}%`;
   return (
     // biome-ignore lint/a11y/useSemanticElements: <meter> cannot be animated with a transform
     <span
@@ -157,11 +201,16 @@ function Meter({ label, level }: { label: string; level: number }) {
       aria-valuemin={MIN_DB}
       aria-valuemax={0}
       aria-valuenow={Math.min(0, Math.round(db))}
-      className="h-full w-0.75 overflow-hidden rounded-xs bg-key"
+      className="w-1.25"
+      style={{
+        marginBlock: CAP,
+        background: `linear-gradient(0deg, var(--color-mint) ${hot}, var(--color-amber) ${hot})`,
+      }}
     >
+      {/* What the sound does not reach. */}
       <span
-        className={`block h-full origin-bottom transition-transform duration-75 ${db > -3 ? "bg-amber" : "bg-mint"}`}
-        style={{ transform: `scaleY(${Math.min(1, 1 - db / MIN_DB)})` }}
+        className="block h-full origin-top bg-ink transition-transform duration-75"
+        style={{ transform: `scaleY(${1 - Math.min(1, heightOf(db, maxDb))})` }}
       />
     </span>
   );
@@ -206,7 +255,7 @@ function Track({
       route={
         <RouteSelect
           short
-          className={`w-13.5 text-xs ${exists ? "" : "text-alert"}`}
+          className={`w-full text-xs ${exists ? "" : "text-alert"}`}
           label={t("tracks.outputOf", { name })}
           title={exists ? undefined : t("tracks.unavailable")}
           route={output}
@@ -216,13 +265,13 @@ function Track({
       }
       fader={
         <>
-          <VolumeFader
-            className="upright"
+          <Fader
             label={t("tracks.volumeOf", { name })}
             gain={gain}
             maxDb={MAX_DB}
             onChange={(gain) => set({ gain })}
           />
+          <Scale maxDb={MAX_DB} />
           <TrackMeter name={name} waveform={waveform} gain={sounds ? gain * songGain : 0} />
         </>
       }
@@ -267,7 +316,7 @@ function TrackMeter({
       ? levelAt(waveform, name, positionFrames / sampleRate) * gain
       : 0,
   );
-  return <Meter label={t("mixer.levelOf", { name })} level={level ?? 0} />;
+  return <Meter label={t("mixer.levelOf", { name })} level={level ?? 0} maxDb={MAX_DB} />;
 }
 
 /** A track that was not there when the outputs were chosen: it must not start to sound by itself. */
@@ -288,7 +337,7 @@ function Unrouted({ id, name }: { id: number; name: string }) {
       route={
         <RouteSelect
           short
-          className="w-13.5 text-alert text-xs"
+          className="w-full text-alert text-xs"
           label={t("tracks.outputOf", { name })}
           route={null}
           channels={channels}
@@ -323,7 +372,7 @@ function Click({ confirmed }: { confirmed: ShowClick }) {
       route={
         <RouteSelect
           short
-          className={`w-13.5 text-xs ${problem ? "text-alert" : ""}`}
+          className={`w-full text-xs ${problem ? "text-alert" : ""}`}
           label={t("tracks.outputOf", { name })}
           title={problem}
           route={output}
@@ -332,13 +381,16 @@ function Click({ confirmed }: { confirmed: ShowClick }) {
         />
       }
       fader={
-        <VolumeFader
-          className="upright"
-          label={t("tracks.volumeOf", { name })}
-          gain={gain}
-          maxDb={MAX_DB}
-          onChange={(gain) => set({ gain })}
-        />
+        <>
+          <Fader
+            label={t("tracks.volumeOf", { name })}
+            gain={gain}
+            maxDb={MAX_DB}
+            onChange={(gain) => set({ gain })}
+          />
+          <Scale maxDb={MAX_DB} />
+          <span className="w-1.25" />
+        </>
       }
       volume={useVolumeText()(gain)}
       buttons={
@@ -410,8 +462,7 @@ function Master({ first, confirmed }: { first: number; confirmed: number[] }) {
         fader={
           <>
             {!isTone && (
-              <VolumeFader
-                className="upright"
+              <Fader
                 label={t("outputs.volumeOf", { output: numbers })}
                 gain={gain}
                 maxDb={0}
@@ -420,7 +471,8 @@ function Master({ first, confirmed }: { first: number; confirmed: number[] }) {
                 }
               />
             )}
-            <span className="flex gap-0.5">
+            <Scale maxDb={0} />
+            <span className="flex gap-px">
               {outputs.map((output) => (
                 <OutputMeter key={output} output={output} />
               ))}
@@ -450,5 +502,7 @@ function Master({ first, confirmed }: { first: number; confirmed: number[] }) {
 function OutputMeter({ output }: { output: number }) {
   const { t } = useI18n();
   const level = usePolled(live, ({ levels }) => levels[output] ?? 0);
-  return <Meter label={t("outputs.levelOf", { output: output + 1 })} level={level ?? 0} />;
+  return (
+    <Meter label={t("outputs.levelOf", { output: output + 1 })} level={level ?? 0} maxDb={0} />
+  );
 }

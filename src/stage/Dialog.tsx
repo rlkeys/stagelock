@@ -28,15 +28,15 @@ export function Dialog({
       <section
         role="dialog"
         aria-label={title}
-        className="flex max-h-full w-118 max-w-full flex-col rounded-2xl bg-panel shadow-[0_0_0_1px_var(--color-off),0_20px_50px_#000b]"
+        className="flex max-h-full w-118 max-w-full flex-col rounded-panel bg-panel shadow-[0_0_0_1px_var(--color-off),0_20px_50px_#000b]"
       >
         <header className="flex shrink-0 items-center gap-2 px-5.5 pt-4 pb-2">
-          <h2 className="mr-auto truncate font-semibold text-lg" title={hint}>
+          <h2 className="mr-auto truncate font-semibold text-xl" title={hint}>
             {title}
           </h2>
           <button
             type="button"
-            className="grid size-6.5 shrink-0 place-items-center rounded-full hover:bg-key-up"
+            className="grid size-6.5 shrink-0 place-items-center rounded-control hover:bg-key-up"
             title={t("dismiss")}
             aria-label={t("dismiss")}
             onClick={onClose}

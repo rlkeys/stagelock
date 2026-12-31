@@ -89,7 +89,7 @@ export function ShowHeader({
   return (
     <header className="relative flex shrink-0 items-start gap-2 pt-3 pr-3 pb-2 pl-4.5 compact:pt-2 compact:pb-1">
       <h1
-        className="my-1 line-clamp-2 min-w-0 font-semibold text-[15px] leading-5 wrap-anywhere"
+        className="my-1 line-clamp-2 min-w-0 font-semibold text-name leading-5 wrap-anywhere"
         title={path ?? undefined}
       >
         {path ? showName(path) : t("show.untitled")}
@@ -105,7 +105,7 @@ export function ShowHeader({
       <button
         type="button"
         {...POPOVER_BUTTON}
-        className={`ml-auto grid size-7 shrink-0 place-items-center rounded-lg enabled:hover:bg-key-up disabled:text-off ${panel === "options" ? "bg-key-up" : ""}`}
+        className={`ml-auto grid size-7 shrink-0 place-items-center rounded-control enabled:hover:bg-key-up disabled:text-off ${panel === "options" ? "bg-key-up" : ""}`}
         title={t("show.options")}
         aria-label={t("show.options")}
         aria-expanded={panel === "options"}
@@ -176,7 +176,7 @@ function Item({
   return (
     <button
       type="button"
-      className="flex h-8 shrink-0 items-center gap-3 rounded-lg px-3 text-left enabled:hover:bg-key disabled:text-off"
+      className="flex h-8 shrink-0 items-center gap-3 rounded-control px-3 text-left enabled:hover:bg-key disabled:text-off"
       disabled={disabled}
       onClick={onPress}
     >

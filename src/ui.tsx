@@ -23,7 +23,7 @@ export function Button({
   return (
     <button
       type="button"
-      className={`h-7 shrink-0 whitespace-nowrap rounded-full px-3.5 ${colors} ${className}`}
+      className={`h-7 shrink-0 whitespace-nowrap rounded-control px-3 ${colors} ${className}`}
       {...props}
     />
   );
@@ -62,7 +62,7 @@ export function pressProps(
   };
 }
 
-const CONTROL = "h-7 min-w-0 rounded-[7px] bg-key px-2 disabled:text-soft/60";
+const CONTROL = "h-7 min-w-0 rounded-control bg-key px-2 disabled:text-soft/60";
 
 /** Lets go of the focus after a choice, so that the shortcuts of the show work again. */
 export function Select({ className = "", onChange, ...props }: ComponentProps<"select">) {
@@ -258,7 +258,7 @@ export function ActionsProvider({ children }: { children: ReactNode }) {
       {failure && (
         <div
           role="alert"
-          className="fixed inset-x-0 bottom-24 z-40 mx-auto flex w-fit max-w-[min(44rem,calc(100%-2rem))] items-center gap-4 rounded-xl bg-key-up py-2.5 pr-3 pl-5 text-alert text-sm shadow-black/60 shadow-xl"
+          className="fixed inset-x-0 bottom-24 z-40 mx-auto flex w-fit max-w-[min(44rem,calc(100%-2rem))] items-center gap-4 rounded-panel bg-key-up py-2.5 pr-3 pl-5 text-alert text-name shadow-black/60 shadow-xl"
         >
           <p className="whitespace-pre-line">{explain(failure.cause)}</p>
           <Button className="text-text" onClick={() => setFailure(null)}>

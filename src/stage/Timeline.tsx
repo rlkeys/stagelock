@@ -7,10 +7,10 @@ import type { Rescue } from "./rescue.ts";
 import {
   advance,
   drawTape,
+  envelope,
   type Flag,
   type Motion,
   pixelsPerSecond,
-  strokes,
   type Tape,
   tapeHeight,
   tempoLane,
@@ -48,7 +48,7 @@ export function Timeline({
       length: entry.seconds ?? 0,
       scale,
       grid,
-      strokes: waveform ? strokes(waveform, tracks, scale) : [],
+      envelope: waveform ? envelope(waveform, tracks) : { perSecond: 1, peaks: [], body: [] },
       markers: markers.map(({ name, at }) => ({ name, seconds: at / sampleRate })),
       lane: tempo && grid ? tempoLane(tempo, grid) : null,
       text: {
