@@ -34,7 +34,7 @@ type Open =
   | { kind: "outputs"; draft: Draft };
 
 /** Room for the mixer without squeezing the timeline. */
-const TALL = window.matchMedia("(height >= 732px)");
+const TALL = window.matchMedia("(height >= 700px)");
 const watchHeight = (listener: () => void) => {
   TALL.addEventListener("change", listener);
   return () => TALL.removeEventListener("change", listener);
@@ -198,7 +198,7 @@ export function Stage() {
               }}
             />
             <section aria-labelledby="songs" className="flex min-h-0 flex-1 flex-col">
-              <header className="mx-3 mb-1 flex shrink-0 items-center justify-between border-key border-t pt-1.5 pl-1.5">
+              <header className="mb-1.5 flex h-8 shrink-0 items-center justify-between bg-bar pr-3 pl-4.5">
                 <h2 id="songs" className="font-semibold">
                   {t("songs.title")}
                   {entries.length > 0 && (
@@ -207,7 +207,7 @@ export function Stage() {
                 </h2>
                 <button
                   type="button"
-                  className="grid size-7 place-items-center rounded-control enabled:hover:bg-key-up disabled:text-off compact:size-6"
+                  className="grid size-7 place-items-center rounded-control enabled:hover:bg-key-up disabled:text-off"
                   title={`${t("songs.add")}\n${t(sampleRate ? "songs.addHint" : "songs.needsOutput")}`}
                   aria-label={t("songs.add")}
                   disabled={choosing}
@@ -222,7 +222,7 @@ export function Stage() {
                   <p className="text-soft">
                     {beforeAdd}
                     <span className="mx-1 inline-grid size-5.5 place-items-center rounded-control bg-key align-middle text-text">
-                      <Icon name="add" size={12} />
+                      <Icon name="add" size={14} />
                     </span>
                     {afterAdd}
                   </p>
@@ -235,17 +235,15 @@ export function Stage() {
               />
             </section>
           </div>
-          <main className="relative flex min-h-0 min-w-0 flex-col px-6 pt-4.5 pb-5 compact:px-4 compact:pt-3 compact:pb-3.5">
+          <main className="relative flex min-h-0 min-w-0 flex-col">
             <NowPlaying entry={entry} next={entries[index + 1]} rescue={rescue} />
-            <div className="mt-3 max-h-2/5 shrink-0 overflow-y-auto has-[>ul:empty]:hidden">
-              <Alerts entries={entries} onInterface={chooseInterface} />
+            <div className="flex min-h-0 flex-1 flex-col px-6 compact:px-4">
+              <div className="mt-2 max-h-2/5 shrink-0 overflow-y-auto has-[>ul:empty]:hidden">
+                <Alerts entries={entries} onInterface={chooseInterface} />
+              </div>
+              <SongLine entry={entry} rescue={rescue} />
+              {entry && <Timeline entry={entry} waveform={waveform} rescue={rescue} />}
             </div>
-            <SongLine entry={entry} rescue={rescue} />
-            {entry ? (
-              <Timeline entry={entry} waveform={waveform} rescue={rescue} />
-            ) : (
-              <div className="flex-1" />
-            )}
             {mixing && <Mixer entry={mixed} playing={mixed === entry ? { waveform } : null} />}
             <Controls
               rescue={rescue}
@@ -259,8 +257,8 @@ export function Stage() {
           open?.kind === "outputs" ||
           open?.kind === "interface" ||
           open?.kind === "measurements") && (
-          <div className="fixed inset-x-0 top-8.5 bottom-23 z-10 compact:bottom-17">
-            <div className="absolute top-full left-0 h-23 w-(--side) bg-ink/75" />
+          <div className="fixed inset-x-0 top-8.5 bottom-16 z-10 compact:bottom-13">
+            <div className="absolute top-full left-0 h-16 w-(--side) bg-ink/75" />
             {open?.kind === "song" && (
               <SongDialog
                 key={open.id}

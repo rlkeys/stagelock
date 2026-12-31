@@ -20,7 +20,7 @@ import { clock } from "./timing.ts";
 /** About 30 drawings per second. At 60, they used more than three times the CPU. */
 const FRAME_MS = 25;
 
-/** The song passing under a fixed line. Pressing the name of a marker goes to it. */
+/** The song passing under the line of the present. Pressing the name of a marker goes to it. */
 export function Timeline({
   entry,
   waveform,
@@ -155,7 +155,7 @@ export function Timeline({
   return (
     <div
       ref={box}
-      className="relative mt-3 mb-4 min-h-30 flex-1 overflow-y-auto overflow-x-hidden [scrollbar-width:none] compact:mt-2 compact:mb-2"
+      className="relative -mx-3 mt-3 mb-4 min-h-30 flex-1 overflow-y-auto overflow-x-hidden [scrollbar-width:none] compact:mt-2 compact:mb-2"
     >
       <div ref={room}>
         {/* Every marker is also a button above the line of the whole song. */}

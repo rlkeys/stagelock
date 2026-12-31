@@ -305,7 +305,7 @@ function Song({
             aria-label={reasons.join("\n")}
             title={reasons.join("\n")}
           >
-            <Icon name={severityOf(entry) === "problem" ? "error" : "missing"} size={15} />
+            <Icon name={severityOf(entry) === "problem" ? "error" : "missing"} />
           </span>
         )}
         <span className={`text-soft ${faded} ${swap.length}`}>
@@ -333,7 +333,7 @@ function Song({
             disabled={!onSetup}
             onClick={onSetup ?? undefined}
           >
-            <Icon name="setup" size={15} />
+            <Icon name="setup" />
           </button>
         </span>
       </span>

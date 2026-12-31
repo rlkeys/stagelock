@@ -50,7 +50,7 @@ export function TitleBar({
         disabled={disabled}
         onClick={() => onPanel("settings")}
       >
-        <Icon name="settings" size={16} />
+        <Icon name="settings" size={18} />
       </button>
       {!IS_MAC && <WindowButtons />}
     </header>
@@ -167,7 +167,7 @@ function WindowButtons() {
           aria-label={t(name)}
           onClick={() => run(act)}
         >
-          <Icon name={icon} size={12} />
+          <Icon name={icon} size={14} />
         </button>
       ))}
     </span>

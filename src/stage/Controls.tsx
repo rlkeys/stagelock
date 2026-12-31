@@ -10,8 +10,7 @@ import type { Rescue } from "./rescue.ts";
 
 const MAX_BARS = 32;
 
-/** What is used together. */
-const GROUP = "flex shrink-0 items-center rounded-panel bg-panel p-1.5 compact:p-1";
+const DIVIDER = "h-6 w-px shrink-0 bg-off";
 const STEP =
   "grid size-7 place-items-center rounded-control enabled:hover:bg-key-up disabled:text-off compact:size-6";
 
@@ -82,28 +81,29 @@ export function Controls({
   }, []);
 
   return (
-    <div className="flex items-center gap-4 compact:gap-2.5">
-      <div className={`${GROUP} gap-1.5`}>
+    <div className="flex h-16 shrink-0 items-center gap-4 border-ink border-t bg-bar px-6 compact:h-13 compact:gap-2.5 compact:px-4">
+      <div className="flex shrink-0 gap-1.5">
         <button
           type="button"
-          className={`grid h-12 w-20 shrink-0 place-items-center rounded-control disabled:bg-key disabled:text-off compact:h-10 compact:w-16 ${running ? "bg-mint/25 text-mint hover:bg-mint/35" : "bg-mint text-ink"}`}
+          className={`grid h-10 w-18 shrink-0 place-items-center rounded-control disabled:bg-key disabled:text-off compact:h-9 compact:w-14 ${running ? "bg-mint/25 text-mint hover:bg-mint/35" : "bg-mint text-ink"}`}
           title={`${t(running ? "transport.pause" : "transport.play")} (${t("stage.key.play")})`}
           aria-label={t(running ? "transport.pause" : "transport.play")}
           {...pressProps(toggle, song === null)}
         >
-          <Icon name={running ? "pause" : "play"} size={18} />
+          <Icon name={running ? "pause" : "play"} size={20} />
         </button>
         <button
           type="button"
-          className="grid size-12 shrink-0 place-items-center rounded-control bg-key hover:bg-key-up disabled:text-off compact:size-10"
+          className="grid h-10 w-12 shrink-0 place-items-center rounded-control bg-key hover:bg-key-up disabled:text-off compact:h-9 compact:w-10"
           title={t("transport.stop")}
           aria-label={t("transport.stop")}
           {...pressProps(() => change(engine.stop), song === null)}
         >
-          <Icon name="stop" size={17} />
+          <Icon name="stop" />
         </button>
       </div>
-      <fieldset className={`${GROUP} gap-1`} aria-label={t("rescue.title")}>
+      <span className={DIVIDER} />
+      <fieldset className="flex shrink-0 items-center gap-1.5" aria-label={t("rescue.title")}>
         <RescueButton
           hint={hintOf("rescue.back", "stage.key.back")}
           look={order?.kind === "back" ? "waiting" : null}
@@ -131,7 +131,7 @@ export function Controls({
           {t("rescue.ahead")}
           <Icon name="ahead" />
         </RescueButton>
-        <span className="mx-1 h-6 w-px bg-off compact:mx-0.5" />
+        <span className={`${DIVIDER} mx-2.5 compact:mx-1`} />
         <span className="flex items-center pr-3 compact:pr-2" title={t("rescue.barsHint")}>
           <button
             type="button"
@@ -140,7 +140,7 @@ export function Controls({
             disabled={bars <= 1}
             onClick={() => setBars(bars - 1)}
           >
-            <Icon name="less" size={12} />
+            <Icon name="less" size={14} />
           </button>
           <output className="w-6 text-center font-semibold text-name">{bars}</output>
           <button
@@ -150,7 +150,7 @@ export function Controls({
             disabled={bars >= MAX_BARS}
             onClick={() => setBars(bars + 1)}
           >
-            <Icon name="add" size={12} />
+            <Icon name="add" size={14} />
           </button>
           {/* Both words take the same room, so nothing moves. */}
           <span className="ml-1.5 grid text-soft">
@@ -162,7 +162,7 @@ export function Controls({
         </span>
       </fieldset>
       <Button
-        className={`ml-auto ${mixing ? "bg-key-up" : ""}`}
+        className={`ml-auto h-10 px-4 compact:h-9 ${mixing ? "bg-key-up" : ""}`}
         aria-pressed={mixing}
         onClick={onMixer}
       >
@@ -194,7 +194,7 @@ function RescueButton({
     <button
       type="button"
       title={hint}
-      className={`flex h-12 w-29 items-center justify-center gap-2 rounded-control font-semibold text-name compact:h-10 compact:w-22 compact:text-[13px] ${colors}`}
+      className={`flex h-10 w-28 items-center justify-center gap-2 rounded-control font-semibold compact:h-9 compact:w-22 ${colors}`}
       {...pressProps(onPress, disabled)}
     >
       {children}

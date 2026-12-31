@@ -53,6 +53,8 @@ export const pt: Record<keyof typeof en, string> = {
   "stage.setupOf": "Configurar {name}",
   "stage.undo.remove": "Desfazer: remover {name}",
   "mixer.title": "Mixer",
+  "mixer.song": "Música",
+  "mixer.show": "Show",
   "mixer.levelOf": "Nível de {name}",
   "setup.done": "Pronto",
   "setup.remove": "Remover do show",

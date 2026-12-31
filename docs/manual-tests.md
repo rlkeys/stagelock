@@ -18,7 +18,7 @@ The bar at the top has the interface, the life tone and the settings (the gear).
 4. With a song playing, drag another one up and down the list, swap two (click one, Ctrl+click the other) and undo: the sound does not change, and the next song is the one on the screen.
 5. With a song playing, play another one with its Play button: the first fades out quickly and the new one starts from the beginning. Repeat with one that is not loaded yet: a warning appears and the current one goes on.
 6. Unplug the interface: the warning appears at once, above the markers, with the reason, and no dialog opens by itself. Open the settings of a song: the warning is there too. Plug it back in: the warning goes away.
-7. Follow the timeline of a song with a tempo: the waveform passes smoothly under the fixed line, the loud beats cross it when they are heard, and the lines of the bars match them. In a song with a tempo change, it is drawn below the waveform.
+7. Follow the timeline of a song with a tempo: at the start the line moves until near the middle, then the waveform passes smoothly under it, and at the end the line moves again; the loud beats cross it when they are heard, and the lines of the bars match them. In a song with a tempo change, it is drawn below the waveform.
 8. Skip ahead 4 bars: the bar where it will land is outlined, or its number appears at the edge. Hold: the held bars are outlined, and the waveform goes back to their start at each turn.
 9. Mute and unmute a track: the waveform leaves it out. The guide and the recorded clicks never appear.
 

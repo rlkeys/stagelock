@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { type EntryStatus, engine, type SongBeats } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { usePolled } from "../polling.ts";
@@ -43,13 +43,12 @@ export function NowPlaying({
 }) {
   const { t } = useI18n();
   return (
-    <header className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-x-9 compact:gap-x-5">
-      <h1 className="-my-1 truncate font-display font-semibold text-[34px] leading-[1.4] compact:text-[26px]">
+    <header className="grid h-16 shrink-0 grid-cols-[minmax(0,1fr)_auto] content-center items-center gap-x-4 border-ink border-b bg-panel px-6 compact:h-13 compact:gap-x-3 compact:px-4">
+      <h1 className="truncate font-display font-semibold text-xl leading-7">
         {entry ? folderName(entry.folder) : t("stage.noSong")}
       </h1>
       {entry && <Tempo entry={entry} />}
-      {entry && <Remaining />}
-      <p aria-live="polite" className="truncate text-name text-soft">
+      <p aria-live="polite" className="truncate text-soft">
         <Next entry={entry} next={next} rescue={rescue} />
       </p>
     </header>
@@ -116,25 +115,58 @@ function Tempo({ entry }: { entry: EntryStatus }) {
   const now = tempoAt(tempo, grid, seconds ?? 0);
   const place = placeAt(grid, seconds ?? 0);
   return (
-    <p className="row-span-2 flex items-baseline gap-4 whitespace-nowrap pb-1 font-display text-[24px] leading-none compact:gap-3 compact:text-xl">
+    <div className="row-span-2 flex gap-1.5 whitespace-nowrap text-name leading-none">
       {now && (
         <>
-          <span>
+          <Box>
             {number(Math.round(now.bpm))}
-            <small className="ml-1.5 font-normal font-sans text-[13px] text-soft">BPM</small>
-          </span>
-          <span>
+            <small className="font-normal font-sans text-soft text-xs">BPM</small>
+          </Box>
+          <Box>
             {now.beats}/{now.unit}
-          </span>
+          </Box>
         </>
       )}
-      <span title={t("stage.beat")} className="min-w-[3ch] text-right">
-        {place ? `${place.bar + 1}.${place.beat + 1}` : "–"}
-      </span>
-    </p>
+      <Box title={t("stage.beat")}>
+        <span className="min-w-[2ch] text-right">{place ? place.bar + 1 : "–"}</span>
+        <Beats count={now?.beats ?? 0} current={place?.beat ?? null} />
+      </Box>
+    </div>
   );
 }
 
+function Box({ title, children }: { title?: string; children: ReactNode }) {
+  return (
+    <span
+      title={title}
+      className="flex h-7.5 items-center gap-1.5 rounded-control bg-ink px-2.5 compact:h-7"
+    >
+      {children}
+    </span>
+  );
+}
+
+/** One dot for each beat of the bar, with the current one lit. */
+function Beats({ count, current }: { count: number; current: number | null }) {
+  const size = count > 6 ? "size-1" : "size-1.5";
+  return (
+    <span
+      role="img"
+      aria-label={current === null ? "–" : `${current + 1}/${count}`}
+      className="flex gap-1"
+    >
+      {Array.from({ length: count }, (_, beat) => (
+        <span
+          // biome-ignore lint/suspicious/noArrayIndexKey: a beat is its position
+          key={beat}
+          className={`rounded-full ${size} ${beat === current ? "bg-amber" : "bg-off"}`}
+        />
+      ))}
+    </span>
+  );
+}
+
+/** At the end of the line of the song, as in any player: there, it explains itself. */
 function Remaining() {
   const { t } = useI18n();
   const text = usePolled(live, ({ transport }) => {
@@ -144,12 +176,9 @@ function Remaining() {
       : "";
   });
   return (
-    <p
-      title={t("stage.remaining")}
-      className="row-span-2 font-display text-[48px] leading-none compact:text-[38px]"
-    >
+    <span title={t("stage.remaining")} className="min-w-[5ch] text-right text-name leading-5">
       {text}
-    </p>
+    </span>
   );
 }
 
@@ -173,37 +202,40 @@ export function SongLine({ entry, rescue }: { entry: EntryStatus | undefined; re
 
   const part = (frame: number) => `${(100 * frame) / Math.max(total, 1)}%`;
   return (
-    <div className="mt-5 compact:mt-3">
-      {entry && <Markers entry={entry} rescue={rescue} />}
-      <div
-        className="relative h-5"
-        title={t(rescue.available ? "transport.seekHint" : "transport.seekNeedsMap")}
-      >
-        <div className="absolute inset-x-0 top-2 h-1 rounded-full bg-key">
-          <div className="h-full rounded-full bg-amber" style={{ width: part(position) }} />
-        </div>
-        {target !== null && (
-          <span
-            className="absolute top-0.5 h-4 w-0.5 rounded-full bg-text"
-            style={{ left: part(target) }}
+    <div className="mt-3 flex shrink-0 items-end gap-3 compact:mt-2">
+      <div className="min-w-0 flex-1">
+        {entry && <Markers entry={entry} rescue={rescue} />}
+        <div
+          className="relative h-5"
+          title={t(rescue.available ? "transport.seekHint" : "transport.seekNeedsMap")}
+        >
+          <div className="absolute inset-x-0 top-2 h-1 rounded-full bg-key">
+            <div className="h-full rounded-full bg-amber" style={{ width: part(position) }} />
+          </div>
+          {target !== null && (
+            <span
+              className="absolute top-0.5 h-4 w-0.5 rounded-full bg-text"
+              style={{ left: part(target) }}
+            />
+          )}
+          <input
+            type="range"
+            className="absolute inset-0 w-full cursor-pointer opacity-0 disabled:cursor-default"
+            aria-label={t("transport.seek")}
+            aria-valuetext={clock((target ?? position) / rate)}
+            min={0}
+            max={Math.max(total, 1)}
+            step={Math.round(rate / 10)}
+            value={target ?? position}
+            disabled={!allowed}
+            onChange={(event) => setTarget(event.target.valueAsNumber)}
+            onPointerUp={commit}
+            onKeyUp={commit}
+            onBlur={commit}
           />
-        )}
-        <input
-          type="range"
-          className="absolute inset-0 w-full cursor-pointer opacity-0 disabled:cursor-default"
-          aria-label={t("transport.seek")}
-          aria-valuetext={clock((target ?? position) / rate)}
-          min={0}
-          max={Math.max(total, 1)}
-          step={Math.round(rate / 10)}
-          value={target ?? position}
-          disabled={!allowed}
-          onChange={(event) => setTarget(event.target.valueAsNumber)}
-          onPointerUp={commit}
-          onKeyUp={commit}
-          onBlur={commit}
-        />
+        </div>
       </div>
+      {entry && <Remaining />}
     </div>
   );
 }

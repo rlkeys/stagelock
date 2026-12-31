@@ -11,11 +11,11 @@ import { useI18n } from "../i18n/I18nProvider.tsx";
 import { useDraft, usePolled } from "../polling.ts";
 import { lifeTone, live, mixer, sequence, useChannels } from "../status.ts";
 import { RouteSelect, useActions, useVolumeText, VolumeFader } from "../ui.tsx";
-import { folderName, gainToDb, MAX_DB, MIN_DB, routeExists } from "../units.ts";
+import { folderName, gainToDb, MAX_DB, MAX_SONG_DB, MIN_DB, routeExists } from "../units.ts";
 import { Icon } from "./icons.tsx";
 import { levelAt } from "./waveform.ts";
 
-/** Tracks of a song and, always in the same place, the click and the volume of each output. */
+/** A song over its tracks and, always in the same place, the click and the volume of each output. */
 export function Mixer({
   entry,
   playing,
@@ -37,18 +37,21 @@ export function Mixer({
   return (
     <section
       aria-label={t("mixer.title")}
-      className="mb-4 flex h-76 min-h-50 flex-col gap-2 rounded-panel bg-panel px-5 py-4 compact:mb-3 compact:h-62 compact:px-3.5 compact:py-2"
+      className="flex h-84 min-h-56 justify-between gap-4 border-ink border-t bg-panel px-6 py-3.5 compact:h-72 compact:gap-3 compact:px-4 compact:py-2"
     >
-      {entry && !playing && (
-        <header className="flex shrink-0 items-baseline gap-3">
-          <h2 className="truncate font-semibold text-name">{folderName(entry.folder)}</h2>
-          <p className="truncate text-amber">{t("tracks.notCurrent")}</p>
-        </header>
-      )}
-      <div className="flex min-h-0 flex-1">
-        <div className={`${STRIPS} min-w-0 flex-1`}>
-          {entry &&
-            names.map((name) => {
+      {entry ? (
+        <Group
+          name={folderName(entry.folder)}
+          note={playing ? undefined : t("tracks.notCurrent")}
+          className="min-w-0"
+          line={playing ? "bg-amber" : "bg-soft"}
+        >
+          <div className="flex shrink-0 rounded-bl-panel bg-key/70 px-3 py-2.5 compact:px-2 compact:py-1.5">
+            <SongVolume key={entry.id} id={entry.id} confirmed={entry.settings.gain} />
+          </div>
+          {/* Every track is under the song. */}
+          <div className={STRIPS}>
+            {names.map((name) => {
               const key = `${entry.id}:${name}`;
               const settings = tracks.find((track) => track.name === name)?.settings;
               return settings ? (
@@ -65,20 +68,55 @@ export function Mixer({
                 <Unrouted key={key} id={entry.id} name={name} />
               );
             })}
-        </div>
-        <div className={`${STRIPS} max-w-1/2 shrink-0 border-off border-l pl-6 compact:pl-4`}>
+          </div>
+        </Group>
+      ) : (
+        <span />
+      )}
+      <Group name={t("mixer.show")} className="max-w-1/2 shrink-0" line="bg-off">
+        <div className={STRIPS}>
           {click && <Click confirmed={click} />}
           {pairs.map(({ first, gains }) => (
             <Master key={`${first}:${gains.length}`} first={first} confirmed={gains} />
           ))}
         </div>
-      </div>
+      </Group>
     </section>
   );
 }
 
 const STRIPS =
-  "flex gap-6 overflow-x-auto compact:gap-4 overflow-y-hidden [scrollbar-color:var(--color-off)_transparent] [scrollbar-width:thin]";
+  "flex min-w-0 gap-5 overflow-x-auto overflow-y-hidden px-4 py-2.5 compact:gap-3 compact:px-3 compact:py-1.5 [scrollbar-color:var(--color-off)_transparent] [scrollbar-width:thin]";
+
+/** Channels that belong together, under the name of what they belong to. */
+function Group({
+  name,
+  note,
+  line,
+  className,
+  children,
+}: {
+  name: string;
+  note?: string;
+  /** Color of the line on top. */
+  line: string;
+  className: string;
+  children: ReactNode;
+}) {
+  return (
+    <section
+      aria-label={name}
+      className={`flex flex-col overflow-hidden rounded-panel bg-bar ${className}`}
+    >
+      <span className={`h-0.5 shrink-0 ${line}`} />
+      <header className="flex h-7 shrink-0 items-center gap-3 bg-key px-3 compact:h-6">
+        <h2 className="truncate font-semibold">{name}</h2>
+        {note && <p className="truncate text-amber text-xs">{note}</p>}
+      </header>
+      <div className="flex min-h-0 flex-1">{children}</div>
+    </section>
+  );
+}
 
 /** Name, output, fader and buttons, one above the other. */
 function Strip({
@@ -103,7 +141,7 @@ function Strip({
 }) {
   return (
     <div
-      className={`grid w-16 shrink-0 grid-rows-[18px_28px_minmax(40px,1fr)_16px_24px] gap-2.5 compact:gap-1.5 ${off ? "[--cap:#5d6373]" : ""}`}
+      className={`grid w-19 shrink-0 grid-rows-[18px_28px_minmax(40px,1fr)_16px_24px] gap-2.5 compact:gap-1.5 ${off ? "[--cap:#5d6373]" : ""}`}
     >
       <span
         className={`w-full truncate text-center font-semibold ${off ? "opacity-50" : ""} ${alert ? "text-alert" : ""}`}
@@ -148,7 +186,10 @@ function Toggle({
 
 /** Half of the cap of a fader: its middle never reaches the ends. The scale and the meters follow. */
 const CAP = 7;
-const MARKS = Array.from({ length: (MAX_DB - MIN_DB) / 6 + 1 }, (_, step) => MAX_DB - 6 * step);
+const MARKS = Array.from(
+  { length: (MAX_SONG_DB - MIN_DB) / 6 + 1 },
+  (_, step) => MAX_SONG_DB - 6 * step,
+);
 /** From here on, it is close to clipping. */
 const HOT_DB = -3;
 
@@ -162,11 +203,14 @@ const placeOf = (db: number, maxDb: number) =>
 /** Between the fader and the meter, since it is for both. */
 function Scale({ maxDb }: { maxDb: number }) {
   return (
-    <span aria-hidden className="relative w-4 text-[9px] text-soft leading-none compact:text-[8px]">
+    <span
+      aria-hidden
+      className="scale relative w-4 text-[9px] text-soft leading-none compact:text-[8px]"
+    >
       {MARKS.filter((db) => db <= maxDb).map((db) => (
         <span
           key={db}
-          className={`absolute right-0 translate-y-1/2 ${db === 0 ? "text-text" : ""}`}
+          className={`absolute right-0 translate-y-1/2 ${db === 0 ? "text-text" : ""} ${db % 12 === 0 ? "" : "fine"}`}
           style={{ bottom: placeOf(db, maxDb) }}
         >
           {db > 0 ? `+${db}` : db}
@@ -348,6 +392,36 @@ function Unrouted({ id, name }: { id: number; name: string }) {
   );
 }
 
+/** Over all of its tracks. It does not change the click, which is the same in every song. */
+function SongVolume({ id, confirmed }: { id: number; confirmed: number }) {
+  const { t } = useI18n();
+  const { run } = useActions();
+  const [gain, change] = useDraft(
+    confirmed,
+    (gain) => engine.setSongGain(id, gain),
+    sequence.refresh,
+  );
+  return (
+    <Strip
+      name={t("mixer.song")}
+      hint={t("tracks.songHint")}
+      fader={
+        <>
+          <Fader
+            label={t("tracks.song")}
+            gain={gain}
+            maxDb={MAX_SONG_DB}
+            onChange={(gain) => run(() => change(gain))}
+          />
+          <Scale maxDb={MAX_SONG_DB} />
+          <span className="w-1.25" />
+        </>
+      }
+      volume={useVolumeText()(gain)}
+    />
+  );
+}
+
 /** One click for the whole show: the songs only give it their tempo. */
 function Click({ confirmed }: { confirmed: ShowClick }) {
   const { t } = useI18n();
@@ -490,7 +564,7 @@ function Master({ first, confirmed }: { first: number; confirmed: number[] }) {
               color="bg-soft"
               onPress={toggle}
             >
-              <Icon name="link" size={12} />
+              <Icon name="link" size={14} />
             </Toggle>
           )
         }

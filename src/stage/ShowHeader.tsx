@@ -87,9 +87,9 @@ export function ShowHeader({
   }, []);
 
   return (
-    <header className="relative flex shrink-0 items-start gap-2 pt-3 pr-3 pb-2 pl-4.5 compact:pt-2 compact:pb-1">
+    <header className="relative flex h-16 shrink-0 items-center gap-2 border-ink border-r border-b bg-panel pr-3 pl-4.5 compact:h-13">
       <h1
-        className="my-1 line-clamp-2 min-w-0 font-semibold text-name leading-5 wrap-anywhere"
+        className="line-clamp-2 min-w-0 font-semibold text-name leading-5 wrap-anywhere"
         title={path ?? undefined}
       >
         {path ? showName(path) : t("show.untitled")}
@@ -97,7 +97,7 @@ export function ShowHeader({
       {unsaved && (
         <span
           role="img"
-          className="mt-3 size-1.5 shrink-0 rounded-full bg-soft"
+          className="size-1.5 shrink-0 rounded-full bg-soft"
           aria-label={t("stage.unsaved")}
           title={t("stage.unsaved")}
         />
@@ -112,7 +112,7 @@ export function ShowHeader({
         disabled={disabled}
         onClick={() => onPanel(panel === "options" ? null : "options")}
       >
-        <Icon name="menu" size={16} />
+        <Icon name="menu" size={18} />
       </button>
       {panel === "options" && (
         <Popover
@@ -180,7 +180,7 @@ function Item({
       disabled={disabled}
       onClick={onPress}
     >
-      <Icon name={icon} size={15} />
+      <Icon name={icon} />
       {children}
       {shortcut && <kbd className="ml-auto font-sans text-soft text-xs">{shortcut}</kbd>}
     </button>

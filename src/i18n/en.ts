@@ -51,6 +51,8 @@ export const en = {
   "stage.setupOf": "Settings of {name}",
   "stage.undo.remove": "Undo: remove {name}",
   "mixer.title": "Mixer",
+  "mixer.song": "Song",
+  "mixer.show": "Show",
   "mixer.levelOf": "Level of {name}",
   "setup.done": "Done",
   "setup.remove": "Remove from the show",

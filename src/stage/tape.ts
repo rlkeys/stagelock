@@ -6,7 +6,9 @@ import { placeAt } from "./timing.ts";
 const WAVE = 92;
 const LANE = 56;
 const RULER = 26;
-/** Where the fixed line is, as a part of the width: there is more to see ahead. */
+/** On each side, only for the handle of the line of the present. */
+const EDGE = 12;
+/** Where the line of the present stays, as a part of the width: there is more to see ahead. */
 const NOW = 0.42;
 /** Further than this from the clock, the song has jumped. */
 const JUMP_SECONDS = 0.12;
@@ -190,24 +192,34 @@ export interface Flag {
   bottom: number;
 }
 
+/**
+ * Pixels of the song hidden before the left edge. At the start and at the end of the song nothing
+ * scrolls, and the line of the present moves instead: there is no empty space.
+ */
+export function hiddenPixels(seconds: number, scale: number, length: number, width: number) {
+  const end = Math.max(0, length * scale - width);
+  return Math.min(Math.max(0, seconds * scale - width * NOW), end);
+}
+
 export function tapeHeight(tape: Tape, available: number): number {
   return Math.max(available, RULER + WAVE + (tape.lane ? LANE : 0) + 2);
 }
 
 /** Draws what is visible and returns the names of the markers. */
 export function drawTape(g: CanvasRenderingContext2D, tape: Tape, view: View): Flag[] {
-  const { width, height, scroll, pixelRatio, font } = view;
+  const { height, scroll, pixelRatio, font } = view;
+  const width = view.width - 2 * EDGE;
   const { scale, grid, length } = tape;
-  g.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-  g.clearRect(0, 0, width, height);
+  g.setTransform(pixelRatio, 0, 0, pixelRatio, EDGE * pixelRatio, 0);
+  g.clearRect(-EDGE, 0, view.width, height);
 
   // Everything moves by whole pixels and together, so nothing shakes.
   const snap = (value: number) => Math.round(value * pixelRatio) / pixelRatio;
-  const now = snap(width * NOW);
-  const offset = snap(view.seconds * scale);
-  const x = (seconds: number) => now + snap(seconds * scale) - offset;
-  const from = Math.max(0, view.seconds - now / scale);
-  const to = Math.min(length, view.seconds + (width - now) / scale);
+  const hidden = snap(hiddenPixels(view.seconds, scale, length, width));
+  const x = (seconds: number) => snap(seconds * scale) - hidden;
+  const now = x(view.seconds);
+  const from = hidden / scale;
+  const to = Math.min(length, (hidden + width) / scale);
 
   const lane = tape.lane ? LANE : 0;
   const body = tapeHeight(tape, height) - RULER - 2;
@@ -257,7 +269,7 @@ export function drawTape(g: CanvasRenderingContext2D, tape: Tape, view: View): F
     g.fillStyle = INK;
     g.fillText(name, start + 10, 17);
     const top = RULER - scroll;
-    flags.push({ marker, left: start, right: start + label, top, bottom: top + 24 });
+    flags.push({ marker, left: start + EDGE, right: start + label + EDGE, top, bottom: top + 24 });
   });
   g.restore();
 
@@ -281,10 +293,10 @@ export function drawTape(g: CanvasRenderingContext2D, tape: Tape, view: View): F
   }
   g.restore();
 
-  // The ruler and the fixed line do not scroll vertically.
+  // The ruler and the line of the present do not scroll vertically.
   g.font = `12px ${font}`;
   g.fillStyle = SOFT;
-  let free = Number.NEGATIVE_INFINITY;
+  let free = -1;
   const label = (text: string, seconds: number) => {
     if (x(seconds) >= free) {
       g.fillText(text, x(seconds) + 1, 16);

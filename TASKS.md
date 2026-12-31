@@ -205,14 +205,14 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
     - Reorder by dragging, with Alt+Up/Down, or by selecting two songs and swapping them. Moving, swapping and removing can be undone. Nothing here affects the song playing.
     - Problems are icons, not messages: one for something missing, another for an error. The reason is in the tooltip and in the settings of the song.
     - Any song can be played in one or two presses. If another one is playing, it fades out quickly and the new one starts.
-  - **Song on stage:** name, next song, BPM, time signature, bar and beat, and remaining time. What a waiting jump will do is shown, and Esc cancels it.
-  - **Timeline of the song:** a continuous waveform that scrolls under a fixed line, with numbers and a stronger line at the start of each bar, and a thin line with the progress of the whole song.
+  - **Song on stage:** name, next song, BPM, time signature, bar and beat (one dot for each beat). The remaining time is at the end of the line of the song. What a waiting jump will do is shown, and Esc cancels it.
+  - **Timeline of the song:** a continuous waveform that scrolls under a fixed line (at the start and at the end of the song, the line moves instead), with numbers and a stronger line at the start of each bar, and a thin line with the progress of the whole song.
     - Markers are points, never sections: the operator only knows where each part starts. The same name has the same color, and pressing it jumps there.
     - Only the changes of tempo are drawn, attached to the waveform: the current one is already on top.
     - It has a minimum height, and scrolls vertically when the window is short.
   - **Live Rescue:** Go back, Hold and Skip ahead, with any number of bars, next to Play and Stop, always visible and always in the same place. The bar where the song will land and the held ones are outlined. When it acts (end of the bar or next beat) is in the settings.
   - **Song settings** (tempo, time signature, first beat, end, volume, click, tracks) in their own dialog, opened from the list, which never covers the show controls.
-  - **Mixer:** vertical faders with meters, mute, solo and output. The click and the masters stay fixed on the right, and the tracks scroll. It opens by default when the window is tall enough.
+  - **Mixer:** vertical faders with meters, mute, solo and output. The song is the parent of its tracks, in a group with its name, and the click and the masters are in another, fixed on the right. The tracks scroll. It opens by default when the window is tall enough.
   - **Choosing the interface:** the first time the app opens, a dialog asks for the interface and the sample rate. "Cancel" closes it, for those who only want to prepare the show, and leaves a discreet warning that opens it again. It also opens by itself when the saved interface does not open at the start. Later it only opens from the warning or from the bar at the top: if the interface is lost during the show, the warning tells the reason, without getting in the way on stage. (Decided on 2026-12-31.)
   - **Bar at the top,** in place of the title bar of the system, for what belongs to the app: interface and life tone, always in sight, and the settings (Live Rescue moment, brightness, language and measurements). The file of the show is in the "⋯" next to its name, over the setlist, with shortcuts (Ctrl+N, Ctrl+O, Ctrl+S). (Decided on 2026-12-31.)
   - Shortcuts: Space, Left, Right, Down (hold and release) and Esc. The pedal is in 2.6.

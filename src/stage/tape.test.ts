@@ -1,6 +1,14 @@
 import { expect, test } from "vitest";
 import type { SongBeats, TempoMap } from "../engine.ts";
-import { advance, envelope, landingBar, markerTone, pixelsPerSecond, tempoLane } from "./tape.ts";
+import {
+  advance,
+  envelope,
+  hiddenPixels,
+  landingBar,
+  markerTone,
+  pixelsPerSecond,
+  tempoLane,
+} from "./tape.ts";
 import { levelAt } from "./waveform.ts";
 
 const settings = { gain: 1, muted: false, solo: false, output: { mono: 0 } };
@@ -14,6 +22,18 @@ test("runs by itself between two reads and corrects itself little by little", ()
   expect(corrected).toBeLessThan(10.51);
   // A jump is shown at once.
   expect(advance(start, 1500, 4).seconds).toBe(4);
+});
+
+test("the song fills the width, and only scrolls away from its ends", () => {
+  // 100 s at 10 pixels per second, in 500 pixels.
+  const hidden = (seconds: number) => hiddenPixels(seconds, 10, 100, 500);
+  expect(hidden(0)).toBe(0);
+  expect(hidden(20)).toBe(0);
+  expect(hidden(50) - hidden(40)).toBe(100);
+  expect(hidden(90)).toBe(500);
+  expect(hidden(100)).toBe(500);
+  // It all fits.
+  expect(hiddenPixels(30, 10, 40, 500)).toBe(0);
 });
 
 test("a beat takes the same space, within limits", () => {

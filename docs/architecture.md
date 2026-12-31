@@ -71,7 +71,7 @@ How StageLock is built and the decisions that are not obvious from the code. The
 - Commands without `async` run on the window's thread. Only the short ones, such as the transport, stay there, which keeps their order; whatever uses the sequence may wait or free gigabytes.
 - The level meters are cleared when read (`live_status`), so no peak is lost between two reads. They must have a single reader.
 - While the song plays, moving the position bar waits for the bar too (`jump_to_bar_of`). `seek` acts at once and is only for a stopped or paused song.
-- The timeline of the song (`stage/tape.ts`) is drawn in a canvas 30 times per second, only while something moves. At 60, the whole app used about twice the CPU. Between two reads of the status it runs by itself and is corrected little by little, and it takes the output latency into account. A jump shows up at once.
+- The timeline of the song (`stage/tape.ts`) is drawn in a canvas 30 times per second, only while something moves. At 60, the whole app used about twice the CPU. Between two reads of the status it runs by itself and is corrected little by little, and it takes the output latency into account. A jump shows up at once. At the start and at the end of a song the waveform stands still and the line of the present moves instead, so there is never an empty space.
   - The waveform leaves out the silent tracks, the guide and the clicks, found by file name, and its height is relative to the loudest part of the song. Quiet sounds are drawn a little taller than they are (`CURVE`), or a few loud hits would flatten the rest. The stronger shape inside the peaks is an estimate of how loud it sounds, worked out from them.
   - The callback only tells that a jump is waiting. Where it lands comes from the last order sent (`Control::last_jump`), so nothing was added to the callback.
 - Until the app draws its screen, `index.html` shows the logo on the background of the app (`backgroundColor` in `tauri.conf.json`): the WebView would be white.
@@ -104,6 +104,7 @@ Minimum versions checked on 2026-12-27. `Cargo.lock` and `pnpm-lock.yaml` are al
 - **Real-time tests:** `assert_no_alloc` 1.1 (tests only, without the default feature, which disables it in release). The allocator is in `src/test_alloc.rs`.
 - **Network / Sync (Phase 4):** `rosc` 0.11 (OSC over UDP) and `midir` 0.11 (MIDI I/O), which may come earlier if the Live Rescue pedal (task 2.6) needs MIDI.
 - **Frontend / UI:** React 19, TypeScript 7, Vite 8, Tailwind CSS 4 (`@tailwindcss/vite`), Vitest 5, pnpm 12. High-contrast interface for the stage.
+- **Icons:** `lucide-react` 1 (ISC). Only the ones listed in `stage/icons.tsx` go into the app.
 - **JS lint / formatting:** Biome 2 (`typescript-eslint` does not support TypeScript 7 yet).
 
 Only add dependencies when the current task needs them.
