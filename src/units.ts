@@ -1,4 +1,10 @@
-import type { BufferSizeRange, OutputRoute, RescueMoment, TransportStatus } from "./engine.ts";
+import type {
+  BufferSizeRange,
+  EntryStatus,
+  OutputRoute,
+  RescueMoment,
+  TransportStatus,
+} from "./engine.ts";
 
 /** At this level and below, the fader is silent. */
 export const MIN_DB = -60;
@@ -100,6 +106,34 @@ export function rescueTime(
     return null;
   }
   return ((correctedFrames - pending.arrived) * 1000) / sampleRate + latencyMs;
+}
+
+/** `problem`: something will not sound, or the show will stop. */
+export function severityOf(entry: EntryStatus): "problem" | "warning" | null {
+  const { state, memory, settings } = entry;
+  const broken = state !== "ready" && ("failed" in state || "needsRouting" in state);
+  const files = [entry.rejectedFiles, entry.absentTracks, entry.unroutedTracks];
+  const alone = !memory?.fit || memory.fit === "yes";
+  const apart = Boolean(memory?.withNext && memory.withNext !== "yes");
+  if (
+    broken ||
+    entry.unreadable ||
+    files.some((names) => names.length > 0) ||
+    entry.missingOutputs.length > 0 ||
+    !alone ||
+    (apart && settings.atEnd !== "stop")
+  ) {
+    return "problem";
+  }
+  return apart || entry.unknownDelay.length > 0 ? "warning" : null;
+}
+
+/** In the units of the messages of the backend: 1 GB is a billion bytes. */
+export function formatBytes(bytes: number, number: (value: number) => string): string {
+  const megabytes = Math.ceil(bytes / 1_000_000);
+  return megabytes < 1000
+    ? `${number(megabytes)} MB`
+    : `${number(Math.round(megabytes / 100) / 10)} GB`;
 }
 
 export function folderName(folder: string): string {

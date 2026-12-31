@@ -78,6 +78,36 @@ impl Channel for Vec<f32> {
     }
 }
 
+/// Counts the samples of a channel without keeping them.
+#[derive(Debug, Default)]
+pub struct Measured {
+    frames: usize,
+    loud: bool,
+}
+
+impl Measured {
+    /// Has peaks above 0 dBFS.
+    pub fn is_loud(&self) -> bool {
+        self.loud
+    }
+}
+
+impl Channel for Measured {
+    fn reserved(_frames: usize) -> Result<Self, StemError> {
+        Ok(Self::default())
+    }
+
+    fn append(&mut self, samples: &[f32]) -> Result<(), StemError> {
+        self.frames += samples.len();
+        self.loud |= samples.iter().any(|sample| sample.abs() > 1.0);
+        Ok(())
+    }
+
+    fn frames(&self) -> usize {
+        self.frames
+    }
+}
+
 /// Audio of one channel of a track.
 #[derive(Debug)]
 pub enum Pcm {

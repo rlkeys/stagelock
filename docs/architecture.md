@@ -12,7 +12,7 @@ How StageLock is built and the decisions that are not obvious from the code. The
 - **`src-tauri/src/audio/`**:
   - `control.rs`: the `audio-control` thread, which owns the devices, opens the output and recovers it when it is lost.
   - `device.rs`, `asio_probe.rs`: listing of the interfaces.
-  - `loader/`: reads, decodes and resamples the stems into memory, and keeps them there.
+  - `loader/`: reads, decodes and resamples the stems into memory, and keeps them there. It also examines the files of songs that are not loaded.
   - `sequence.rs`: order of the show, settings of each song and preloading.
   - `click/`: tempo map and click sounds.
   - `engine/`: transport, clock, mixer, timeline and life tone. `engine/render.rs` is what runs in the audio callback.
@@ -26,6 +26,12 @@ How StageLock is built and the decisions that are not obvious from the code. The
 - A song has up to 32 tracks, mono or stereo. A folder with more is refused before any file is opened, never loaded in part.
 - Songs are stored in 24 bits (`loader/pcm.rs`), which takes 25% less memory than `f32` and loses nothing from files of up to 24 bits. The mix is in `f32`, and the callback converts each sample as it reads it. A channel with peaks above 0 dBFS stays in `f32`: 24 bits would clip it.
 - A song that is not ready is never skipped, and nothing starts by itself after a stop caused by it.
+- **The whole show is examined, not only what fits in memory** (`loader/check.rs`), even before an output is open:
+  - First the properties of the files of every song, right before loading each one. Then every file that was not loaded is decoded to the end and discarded, one at a time, since some damage only shows there. That second part waits while a song plays, to leave the disk alone.
+  - It runs on the loading thread, so it never competes with a load, and any change in the sequence interrupts it.
+  - A song that is in memory still plays if its files are gone: this is a warning, not a failure.
+  - Outputs and memory are not part of the examination: they are worked out at every status, so they follow the interface, the order and the other programs.
+- Whether a song fits is judged by its real size: what the songs can use is the free memory plus what the loaded ones take, minus 1 GB for the system. Two songs in a row must fit together. It is only a warning: the loader checks the memory again by itself.
 - Tracks are bound to outputs by **file name**, never by index: a missing file would send the guide to the audience.
 - The callback advances through the queue by itself. The `Engine` only finds out later (`Control::sync`), so commands about a song carry its `SongId`.
 - The click is a `Deck` track computed only from the song position (`audio/click`), with no state of its own. The map becomes a table of beats outside the callback.
@@ -43,6 +49,7 @@ How StageLock is built and the decisions that are not obvious from the code. The
 - The operator saves the show by hand: a mute in an emergency on stage must not change what was prepared. Even so, nothing is lost: a recovery copy, in the data folder of the app, gets every change within a second, also while a song plays, and the next start goes on from it.
 - The file has the songs and the click sounds. The interface, the master and the life tone belong to the computer and the venue, so they stay out.
 - Its extension is `.stage`. Until 2026-12-31 it was `.stagelock`: those files still open, and Save keeps their name.
+- If the file is gone, the show goes on from the recovery copy, with a warning, but Save asks where to put it: a file the operator deleted never comes back by itself.
 - It is JSON, with a format version. New fields are optional, and `tests/fixtures/show_v1.stagelock` must always open. The version only goes up when an older app would lose something by opening the file: it refuses to.
 - Each folder is stored twice: from the folder of the show, which comes first, and in full. It opens after moving everything together or only the show.
 - Every write goes to a temporary file that then takes the place of the old one, and saving keeps the previous version in a `.bak` file.

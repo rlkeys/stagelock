@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { CheckPanel } from "./bench/CheckPanel.tsx";
 import { ClickPanel } from "./bench/ClickPanel.tsx";
 import { InterfacePanel } from "./bench/InterfacePanel.tsx";
 import { LifeTonePanel } from "./bench/LifeTonePanel.tsx";
@@ -98,6 +99,7 @@ function Bench() {
           }}
         />
         <InterfacePanel />
+        <CheckPanel entries={entries} />
         <SongsPanel
           entries={entries}
           draft={draft}

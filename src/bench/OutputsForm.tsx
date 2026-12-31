@@ -4,6 +4,7 @@ import { useI18n } from "../i18n/I18nProvider.tsx";
 import { sequence, useChannels, useDefaultRoute } from "../status.ts";
 import { Button, RouteSelect, useActions } from "../ui.tsx";
 import { folderName } from "../units.ts";
+import { MemoryLine } from "./MemoryLine.tsx";
 import { StateLine } from "./StateLine.tsx";
 
 /** A song whose outputs are being chosen. */
@@ -116,6 +117,7 @@ export function OutputsForm({
       </ul>
       {!complete && <p className="text-amber-300">{t("outputsForm.incomplete")}</p>}
       {draft.isNew && entry && !isUnrouted(entry) && <StateLine state={entry.state} />}
+      {draft.isNew && entry && <MemoryLine memory={entry.memory} />}
       <div className="flex gap-3">
         <Button type="submit" disabled={busy || !complete}>
           {t(draft.isNew ? "outputsForm.add" : "outputsForm.update")}

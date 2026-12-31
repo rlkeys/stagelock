@@ -98,6 +98,11 @@ export function ShowPanel({
           {t("show.saveAs")}
         </Button>
       </div>
+      {status?.missing && (
+        <p role="alert" className="text-amber-300">
+          {t("show.missing")}
+        </p>
+      )}
       {running && <p className="text-neutral-300 text-sm">{t("show.whilePlaying")}</p>}
       {choosing && <p className="text-neutral-300 text-sm">{t("show.whileChoosing")}</p>}
       {asking && (

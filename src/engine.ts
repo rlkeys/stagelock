@@ -164,21 +164,56 @@ export interface EntryStatus {
     sampleRate: number;
     frames: number;
     stems: { name: string; channels: number; frames: number; unknownDelay: boolean }[];
-    rejectedFiles: { name: string; reason: Message }[];
   } | null;
+  /** All its files were read to the end. What follows is known even if it is not in memory. */
+  checked: boolean;
+  /** It is in memory, but could not be loaded again. */
+  unreadable: Message | null;
+  rejectedFiles: { name: string; reason: Message }[];
   absentTracks: string[];
+  unroutedTracks: string[];
+  unknownDelay: string[];
+  missingOutputs: MissingOutput[];
+  /** `null` until its files are examined. */
+  memory: EntryMemory | null;
+}
+
+export interface MissingOutput {
+  output: OutputRoute;
+  /** It exists, but only the life tone may use it. */
+  reserved: boolean;
+  tracks: string[];
+  click: boolean;
+}
+
+/** `notNow`: closing other programs may solve it. */
+export type Fit = "yes" | "notNow" | "never";
+
+export interface EntryMemory {
+  bytes: number;
+  fit: Fit | null;
+  /** Whether the next song can load while this one plays. */
+  withNext: Fit | null;
 }
 
 export interface SequenceStatus {
   entries: EntryStatus[];
   current: number | null;
+  /** The next song, if it cannot play yet. */
+  blocked: number | null;
+  /** Click sounds replaced by the synthesized one. */
+  rejectedClickFiles: { name: string; reason: Message }[];
   /** The current or the next song may leave the physical memory. */
   unpinned: Message | null;
+  /** What the songs can use now. */
+  memory: { usable: number; closePrograms: boolean } | null;
 }
 
 /** Mirrors `ShowStatus` in `src-tauri/src/show.rs`. */
 export interface ShowStatus {
   path: string | null;
+  /** The file is gone: the show is only in the copy the app keeps. */
+  missing: boolean;
   unsaved: boolean;
   problem: Message | null;
 }
@@ -216,6 +251,8 @@ export const engine = {
     invoke<number>("insert_song", { index, folder, settings, draft: true }),
   removeSong: (id: number) => invoke<void>("remove_song", { id }),
   reloadSong: (id: number) => invoke<void>("reload_song", { id }),
+  /** Examines the files of the whole show again. Refused while playing. */
+  checkShow: () => invoke<void>("check_show"),
   configureSong: (id: number, settings: EntrySettings) =>
     invoke<void>("configure_song", { id, settings }),
   goToSong: (id: number) => invoke<number>("go_to_song", { id }),

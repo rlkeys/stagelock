@@ -34,6 +34,15 @@ Run `pnpm tauri dev --no-watch`. Without `--no-watch`, saving any file of the ba
 1. Choose a folder with 33 audio files: it is refused at once, with the number of tracks and the limit, and nothing enters the list.
 2. Remove one file and choose it again: the 32 tracks are listed and the song loads.
 
+### Check of the whole show
+
+1. Save a show with 4 songs and close the app. Rename the folder of one, delete a track of another and replace a track of the third with a text file renamed to `.wav`. Open the app, **without opening the interface**: "Check of the show" names the three, and the list tells the reason of each.
+2. Open the interface and play the good song: the others do not get in the way.
+3. While it plays, "Check again" is disabled. Pause it, undo the changes of step 1 and press it: the problems disappear, and the current song stays where it was.
+4. Open an interface with fewer outputs than the songs use: the tracks without an output are listed, with the output they need.
+5. Add a song: its memory, and whether it fits, appear while its outputs are chosen.
+6. With little free memory (many programs open), two large songs in a row show the warning. It is stronger if the first one joins the next. Change the order or close the programs: the warning follows within a few seconds.
+
 ### Save and open the show
 
 1. With two songs, each with its own outputs, volumes, click and end, save the show. "Saved" appears. Change a volume: "Changes not saved" appears.
@@ -42,7 +51,8 @@ Run `pnpm tauri dev --no-watch`. Without `--no-watch`, saving any file of the ba
 4. With a song playing, New and Open are disabled, and saving does not affect the sound. Pause it, open another show and press Play: only songs of the new show may sound.
 5. With changes not saved, press New: the app asks before losing them. Try the three answers.
 6. Move the folder with the show and the songs to another place and open it from there: the songs load.
-7. While choosing the outputs of a new song, press F5: the song is gone, and the others stay.
+7. Save the show, close the app, delete the file and open the app again: the show is there, with a warning that its file was not found. Save asks for the place, with the `.stage` extension.
+8. While choosing the outputs of a new song, press F5: the song is gone, and the others stay.
 
 ### Transport
 

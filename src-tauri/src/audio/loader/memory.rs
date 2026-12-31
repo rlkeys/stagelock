@@ -1,5 +1,6 @@
 //! RAM calculation and budget. The audio stays entirely in memory during the show.
 
+use serde::Serialize;
 use sysinfo::{MemoryRefreshKind, System};
 
 use super::LoadError;
@@ -37,15 +38,28 @@ fn pcm_bytes<T>(frames: u64, channels: usize) -> u64 {
         .saturating_mul(size_of::<T>() as u64)
 }
 
-/// Peak RAM of a load: all final buffers, in 24 bits, plus what resampling the largest stem takes,
-/// since they are processed one at a time. A stem with peaks above 0 dBFS takes a third more, which
-/// is only known after decoding it: the memory is checked again before each stem.
-pub fn required_bytes<'a>(stems: impl IntoIterator<Item = &'a StemInfo>, target_rate: u32) -> u64 {
-    let mut total = 0_u64;
+/// Memory of a song.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Need {
+    /// Once loaded.
+    pub bytes: u64,
+    /// While it loads: also what resampling the largest stem takes, since they are processed one at
+    /// a time.
+    pub peak: u64,
+}
+
+/// Memory of a song with these stems, in 24 bits. The ones marked as having peaks above 0 dBFS take
+/// a third more.
+pub fn need<'a>(stems: impl IntoIterator<Item = (&'a StemInfo, bool)>, target_rate: u32) -> Need {
+    let mut bytes = 0_u64;
     let mut largest_work = 0;
-    for stem in stems {
+    for (stem, loud) in stems {
         let frames = resampled_frames(stem.frames, stem.sample_rate, target_rate);
-        total = total.saturating_add(pcm_bytes::<Packed>(frames, stem.channels));
+        bytes = bytes.saturating_add(if loud {
+            pcm_bytes::<f32>(frames, stem.channels)
+        } else {
+            pcm_bytes::<Packed>(frames, stem.channels)
+        });
         if stem.sample_rate != target_rate {
             // The original and one converted channel at a time.
             let work = pcm_bytes::<f32>(stem.frames, stem.channels)
@@ -53,7 +67,62 @@ pub fn required_bytes<'a>(stems: impl IntoIterator<Item = &'a StemInfo>, target_
             largest_work = largest_work.max(work);
         }
     }
-    total.saturating_add(largest_work)
+    Need {
+        bytes,
+        peak: bytes.saturating_add(largest_work),
+    }
+}
+
+/// Peak RAM of a load. Whether a stem has peaks above 0 dBFS is only known after decoding it: the
+/// memory is checked again before each stem.
+pub fn required_bytes<'a>(stems: impl IntoIterator<Item = &'a StemInfo>, target_rate: u32) -> u64 {
+    need(stems.into_iter().map(|stem| (stem, false)), target_rate).peak
+}
+
+/// Whether songs fit in the memory of this computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Fit {
+    Yes,
+    /// Closing other programs may solve it.
+    NotNow,
+    /// Not even with nothing else open.
+    Never,
+}
+
+/// Memory the songs can use, already without the system reserve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Room {
+    /// Right now, counting what the loaded songs take, since they give way to others.
+    pub now: u64,
+    /// With no other program open.
+    most: u64,
+}
+
+impl Room {
+    /// `held` is what the loaded songs take. `total` is the installed RAM, or zero if unknown.
+    pub fn new(available: u64, held: u64, total: u64) -> Self {
+        let most = match total {
+            0 => u64::MAX,
+            total => total.saturating_sub(RESERVE_BYTES),
+        };
+        // Part of a loaded song may be on the disk, and then it is counted twice.
+        let now = available.saturating_sub(RESERVE_BYTES).saturating_add(held);
+        Self {
+            now: now.min(most),
+            most,
+        }
+    }
+
+    pub fn fit(self, bytes: u64) -> Fit {
+        if bytes <= self.now {
+            Fit::Yes
+        } else if bytes <= self.most {
+            Fit::NotNow
+        } else {
+            Fit::Never
+        }
+    }
 }
 
 pub fn check_budget(required: u64, available: u64) -> Result<(), LoadError> {
@@ -119,6 +188,31 @@ mod tests {
             })
         ));
         assert!(check_budget(1, 0).is_err());
+    }
+
+    #[test]
+    fn a_loud_stem_takes_a_third_more() {
+        let stem = stem(48_000, 2, 1000);
+
+        let need = need([(&stem, false), (&stem, true)], 48_000);
+
+        assert_eq!((need.bytes, need.peak), (6000 + 8000, 6000 + 8000));
+    }
+
+    #[test]
+    fn tells_whether_closing_programs_would_help() {
+        let room = Room::new(RESERVE_BYTES + 100, 50, RESERVE_BYTES + 400);
+
+        assert_eq!(room.fit(150), Fit::Yes);
+        assert_eq!(room.fit(151), Fit::NotNow);
+        assert_eq!(room.fit(401), Fit::Never);
+        // Without knowing the installed RAM, there is always hope.
+        assert_eq!(Room::new(0, 50, 0).fit(u64::MAX), Fit::NotNow);
+        // Never more than the computer has.
+        assert_eq!(
+            Room::new(RESERVE_BYTES + 400, 100, RESERVE_BYTES + 400).now,
+            400
+        );
     }
 
     #[test]

@@ -2,6 +2,9 @@
 //!
 //! The engine only receives the ready songs that come right after the current one. One that is not
 //! ready breaks the queue: none is ever skipped.
+//!
+//! The files of the whole show are also examined, including those of songs that are not loaded yet,
+//! so that the problems appear before going on stage.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -14,11 +17,14 @@ use super::click::sound::{ClickFiles, ClickSounds};
 use super::click::tempo::{BeatGrid, TempoMap};
 use super::engine::clock::{SongId, TransportState};
 use super::engine::life_tone::LifeToneSettings;
-use super::engine::mixer::TrackSettings;
+use super::engine::mixer::{OutputRoute, TrackSettings};
 use super::engine::timeline::{Action, AtEnd, convert_frame};
 use super::engine::{ClickSetup, Engine, EngineError, RescueMoment, SongSetup};
+use super::loader::memory::{Fit, Need, Room};
 use super::loader::priority::LowPriority;
-use super::loader::{LoadError, RejectedFile, Song, SongSummary, load_folder, memory};
+use super::loader::{
+    FolderCheck, LoadError, RejectedFile, Song, SongSummary, StemFile, load_folder, memory,
+};
 use crate::message::{Explain, Message};
 
 /// How often the thread follows the engine when there is nothing to load.
@@ -30,6 +36,13 @@ const RELEASE_TIMEOUT: Duration = Duration::from_secs(2);
 /// If the system refuses to keep a song in physical memory, interval between the attempts. The song
 /// is also read, so that it does not go to the disk.
 const KEEP_RESIDENT: Duration = Duration::from_secs(30);
+/// How often the free memory is measured, for the check of the show.
+const MEASURE_MEMORY: Duration = Duration::from_secs(2);
+/// With less than this left by the two songs in a row that take the most, it is better to close
+/// other programs.
+const TIGHT_BYTES: u64 = 512 << 20;
+/// To estimate the memory of a song before any output is open, if its settings have no rate.
+const USUAL_SAMPLE_RATE: u32 = 48_000;
 
 /// Identifies a sequence item for as long as the sequence exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,8 +162,53 @@ pub struct EntryStatus {
     pub settings: EntrySettings,
     /// `None` if it is not in memory.
     pub song: Option<SongSummary>,
-    /// Configured tracks whose file was not loaded. The UI should warn about them.
+    /// All its files were examined to the end. What follows is what was found, even if the song is
+    /// not in memory, and the UI should warn about it.
+    pub checked: bool,
+    /// The song is in memory, but could not be loaded again.
+    pub unreadable: Option<Message>,
+    pub rejected_files: Vec<RejectedFile>,
+    /// Configured tracks without a usable file.
     pub absent_tracks: Vec<String>,
+    /// Files without an output defined.
+    pub unrouted_tracks: Vec<String>,
+    /// MP3 files that may sound late relative to the others.
+    pub unknown_delay: Vec<String>,
+    /// Empty without an open output.
+    pub missing_outputs: Vec<MissingOutput>,
+    /// `None` until its files are examined.
+    pub memory: Option<EntryMemory>,
+}
+
+/// Tracks that cannot sound because of their output.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MissingOutput {
+    pub output: OutputRoute,
+    /// It exists, but only the life tone may use it.
+    pub reserved: bool,
+    pub tracks: Vec<String>,
+    pub click: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EntryMemory {
+    pub bytes: u64,
+    /// `None` until the free memory is measured.
+    pub fit: Option<Fit>,
+    /// Whether the next song can load while this one plays. `None` if unknown, or if one of them
+    /// does not fit even alone.
+    pub with_next: Option<Fit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryStatus {
+    /// What the songs can use now, in bytes.
+    pub usable: u64,
+    /// Closing other programs would help.
+    pub close_programs: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -169,6 +227,8 @@ pub struct SequenceStatus {
     /// The system refused to keep the current or the next song in physical memory. The UI should
     /// warn about it.
     pub unpinned: Option<Message>,
+    /// `None` until it is measured.
+    pub memory: Option<MemoryStatus>,
 }
 
 enum Problem {
@@ -227,6 +287,11 @@ struct State {
     /// At the output rate. `None` until the loading thread prepares them.
     click: Option<LoadedClick>,
     unpinned: Option<Message>,
+    /// What is known about the files of each folder, or why it cannot be loaded.
+    checks: Vec<(PathBuf, Result<FolderCheck, Message>)>,
+    /// Cancels the check that is running.
+    checking: Option<Arc<AtomicBool>>,
+    room: Option<Room>,
     /// To be freed without holding the lock.
     unused: Vec<Arc<Song>>,
 }
@@ -245,6 +310,11 @@ impl State {
     fn song(&self, folder: &Path) -> Option<&Arc<Song>> {
         let found = self.songs.iter().find(|(path, _)| path == folder);
         found.map(|(_, song)| song)
+    }
+
+    fn check(&self, folder: &Path) -> Option<&Result<FolderCheck, Message>> {
+        let found = self.checks.iter().find(|(path, _)| path == folder);
+        found.map(|(_, check)| check)
     }
 
     fn current_index(&self) -> Option<usize> {
@@ -294,10 +364,6 @@ impl State {
 
     /// Next folder to load.
     fn next_load(&self) -> Option<PathBuf> {
-        let failed = |folder: &Path| {
-            let mut entries = self.entries.iter().filter(|entry| entry.folder == folder);
-            entries.any(|entry| matches!(entry.problem, Some(Problem::Load(_))))
-        };
         let allowed = |folder: &Path| {
             self.full.is_empty()
                 || (self.full.iter().all(|full| full.folder != folder)
@@ -305,8 +371,57 @@ impl State {
         };
         let mut folders = self.priorities().into_iter();
         let next = folders
-            .find(|folder| self.song(folder).is_none() && !failed(folder) && allowed(folder));
+            .find(|folder| self.song(folder).is_none() && !self.failed(folder) && allowed(folder));
         next.map(Path::to_path_buf)
+    }
+
+    fn failed(&self, folder: &Path) -> bool {
+        let mut entries = self.entries.iter().filter(|entry| entry.folder == folder);
+        entries.any(|entry| matches!(entry.problem, Some(Problem::Load(_))))
+    }
+
+    /// Next folder to examine, which takes little time. Only `urgent`, if there is one: it is about
+    /// to load.
+    fn next_look(&self, urgent: Option<&Path>) -> Option<PathBuf> {
+        let unknown = |folder: &&Path| self.check(folder).is_none();
+        let next = match urgent {
+            Some(folder) => Some(folder).filter(unknown),
+            None => {
+                let all = self.entries.iter().map(|entry| entry.folder.as_path());
+                self.priorities().into_iter().chain(all).find(unknown)
+            }
+        };
+        next.map(Path::to_path_buf)
+    }
+
+    /// Next file to read to the end, and its folder.
+    fn next_read(&self) -> Option<(PathBuf, StemFile)> {
+        self.checks.iter().find_map(|(folder, check)| {
+            let file = check.as_ref().ok()?.next_unread()?;
+            Some((folder.clone(), file.clone()))
+        })
+    }
+
+    /// A folder that cannot be loaded is not tried again by itself.
+    fn set_check(&mut self, folder: PathBuf, check: Result<FolderCheck, Message>) {
+        if let Err(reason) = &check
+            && self.song(&folder).is_none()
+        {
+            tracing::warn!(?folder, %reason, "the song cannot be loaded");
+            for entry in &mut self.entries {
+                if entry.folder == folder {
+                    entry.problem = Some(Problem::Load(reason.clone()));
+                }
+            }
+        }
+        self.checks.retain(|(path, _)| *path != folder);
+        self.checks.push((folder, check));
+    }
+
+    fn cancel_check(&self) {
+        if let Some(cancel) = &self.checking {
+            cancel.store(true, Ordering::Relaxed);
+        }
     }
 
     /// Discards songs less needed than `folder` until `bytes` are freed. If all of them are not
@@ -376,6 +491,7 @@ impl State {
             for entry in &mut self.entries {
                 entry.problem = None;
             }
+            self.checks.retain(|(_, check)| check.is_ok());
             self.full.clear();
             self.click = None;
             self.cancel_loading();
@@ -438,6 +554,8 @@ impl State {
     }
 
     fn forget_load_failure(&mut self, folder: &Path) {
+        self.checks
+            .retain(|(path, check)| path != folder || check.is_ok());
         for entry in &mut self.entries {
             if entry.folder == folder {
                 entry
@@ -537,7 +655,7 @@ impl Sequence {
         let preloader = Preloader::new(
             sequence.clone(),
             Box::new(memory::available_bytes),
-            memory::total_bytes() / 2,
+            memory::total_bytes(),
         );
         std::thread::Builder::new()
             .name("audio-preload".into())
@@ -574,6 +692,8 @@ impl Sequence {
         state.refresh(&self.0.engine);
         let result = change(&mut state, &self.0.engine)?;
         state.full.clear();
+        // It restarts from the same file, unless there is something to load.
+        state.cancel_check();
         state.refresh(&self.0.engine);
         let next = state.next_load();
         if state.loading.as_ref().map(|loading| &loading.folder) != next.as_ref() {
@@ -614,6 +734,7 @@ impl Sequence {
             })?;
             let songs = std::mem::take(&mut state.songs);
             state.unused.extend(songs.into_iter().map(|(_, song)| song));
+            state.checks.clear();
             state.cancel_loading();
             state.current = None;
             state.wanted = None;
@@ -811,6 +932,7 @@ impl Sequence {
                 return Err(SequenceError::InUse);
             }
             state.forget(&folder);
+            state.checks.retain(|(path, _)| *path != folder);
             for entry in &mut state.entries {
                 if entry.folder == folder {
                     entry.problem = None;
@@ -819,6 +941,36 @@ impl Sequence {
             if state.loading.as_ref().is_some_and(|l| l.folder == folder) {
                 // It may have already read the old version of some file.
                 state.cancel_loading();
+            }
+            Ok(())
+        })
+    }
+
+    /// Examines the files of the whole show again, as when it was opened. Songs loaded without some
+    /// of their files are loaded again, so it is refused while playing.
+    pub fn check_again(&self) -> Result<(), SequenceError> {
+        self.edit(|state, engine| {
+            if engine.status().state.is_running() {
+                return Err(SequenceError::Playing);
+            }
+            state.checks.clear();
+            let current = state.current_index().map(|i| &state.entries[i].folder);
+            let incomplete = state.entries.iter().filter(|entry| {
+                let song = state.song(&entry.folder);
+                Some(&entry.folder) != current
+                    && song.is_some_and(|song| {
+                        !song.rejected_files.is_empty()
+                            || entry.settings.tracks.iter().any(|t| !song.has(&t.name))
+                    })
+            });
+            let incomplete: Vec<_> = incomplete.map(|entry| entry.folder.clone()).collect();
+            for folder in incomplete {
+                state.forget(&folder);
+            }
+            for entry in &mut state.entries {
+                entry
+                    .problem
+                    .take_if(|problem| matches!(problem, Problem::Load(_)));
             }
             Ok(())
         })
@@ -958,11 +1110,22 @@ impl Sequence {
 
     pub fn status(&self) -> SequenceStatus {
         let mut state = self.state();
-        state.refresh(&self.0.engine);
+        let engine = &self.0.engine;
+        state.refresh(engine);
+        let channels = engine.output_channels();
+        let tone = engine.life_tone_status().settings.map(|tone| tone.output);
         let state = &*state;
         let next = state.entries.get(state.next_index());
+        let describe = |(index, entry)| EntryStatus {
+            missing_outputs: match channels {
+                Some(channels) => state.missing_outputs(entry, channels, tone),
+                None => Vec::new(),
+            },
+            memory: state.memory_of(index),
+            ..state.describe(entry)
+        };
         SequenceStatus {
-            entries: state.entries.iter().map(|e| state.describe(e)).collect(),
+            entries: state.entries.iter().enumerate().map(describe).collect(),
             current: state.current,
             blocked: next
                 .filter(|entry| entry.setup.is_none())
@@ -974,6 +1137,7 @@ impl Sequence {
                 .map(|click| click.rejected.clone())
                 .unwrap_or_default(),
             unpinned: state.unpinned.clone(),
+            memory: state.memory_status(),
         }
     }
 }
@@ -1002,10 +1166,19 @@ impl State {
             },
         };
         let song = self.song(&entry.folder);
-        let absent = |track: &&TrackEntry| {
-            song.is_some_and(|song| song.stems.iter().all(|stem| stem.name != track.name))
-        };
-        let absent = entry.settings.tracks.iter().filter(absent);
+        let check = self.check(&entry.folder);
+        let files = check.and_then(|check| check.as_ref().ok());
+        let mut rejected = song.map_or_else(Vec::new, |song| song.rejected_files.clone());
+        for file in files.map_or(&[][..], FolderCheck::rejected) {
+            if rejected.iter().all(|other| other.name != file.name) {
+                rejected.push(file.clone());
+            }
+        }
+        let tracks = &entry.settings.tracks;
+        let absent = tracks.iter().filter(|track| !self.has_file(entry, track));
+        let names = files.into_iter().flat_map(FolderCheck::names);
+        let unrouted = names.filter(|name| tracks.iter().all(|track| track.name != *name));
+        let delayed = files.into_iter().flat_map(FolderCheck::unknown_delay);
         EntryStatus {
             id: entry.id,
             folder: entry.folder.clone(),
@@ -1013,8 +1186,120 @@ impl State {
             state,
             settings: entry.settings.clone(),
             song: song.map(|song| song.summary()),
+            checked: match check {
+                Some(Ok(check)) => check.next_unread().is_none(),
+                Some(Err(_)) => true,
+                None => false,
+            },
+            unreadable: check
+                .filter(|_| song.is_some())
+                .and_then(|check| check.as_ref().err().cloned()),
+            rejected_files: rejected,
             absent_tracks: absent.map(|track| track.name.clone()).collect(),
+            unrouted_tracks: unrouted.map(Into::into).collect(),
+            unknown_delay: delayed.map(Into::into).collect(),
+            missing_outputs: Vec::new(),
+            memory: None,
         }
+    }
+
+    /// Whether the track can sound, as far as is known.
+    fn has_file(&self, entry: &Entry, track: &TrackEntry) -> bool {
+        let loaded = self.song(&entry.folder);
+        let found = match self.check(&entry.folder) {
+            Some(Ok(check)) => check.has(&track.name),
+            _ => true,
+        };
+        found && loaded.is_none_or(|song| song.has(&track.name))
+    }
+
+    /// `tone` is the output of the life tone, which no song may use.
+    fn missing_outputs(
+        &self,
+        entry: &Entry,
+        channels: usize,
+        tone: Option<u16>,
+    ) -> Vec<MissingOutput> {
+        let tracks = entry.settings.tracks.iter();
+        let tracks = tracks.filter(|track| self.has_file(entry, track));
+        let tracks = tracks.map(|track| (Some(&track.name), track.settings.output));
+        let click = entry.settings.click.iter();
+        let click = click.map(|click| (None, click.settings.output));
+        let mut missing: Vec<MissingOutput> = Vec::new();
+        for (track, output) in tracks.chain(click) {
+            let exists = output.exists_on(channels);
+            if exists && !tone.is_some_and(|tone| output.covers(tone)) {
+                continue;
+            }
+            let index = missing.iter().position(|other| other.output == output);
+            let index = index.unwrap_or_else(|| {
+                missing.push(MissingOutput {
+                    output,
+                    reserved: exists,
+                    tracks: Vec::new(),
+                    click: false,
+                });
+                missing.len() - 1
+            });
+            match track {
+                Some(name) => missing[index].tracks.push(name.clone()),
+                None => missing[index].click = true,
+            }
+        }
+        missing
+    }
+
+    fn need(&self, entry: &Entry) -> Option<Need> {
+        if let Some(Ok(check)) = self.check(&entry.folder) {
+            let rates = [self.sample_rate, Some(entry.settings.sample_rate)];
+            let rate = rates.into_iter().flatten().find(|&rate| rate > 0);
+            return Some(check.need(rate.unwrap_or(USUAL_SAMPLE_RATE)));
+        }
+        let bytes = self.song(&entry.folder)?.bytes();
+        Some(Need { bytes, peak: bytes })
+    }
+
+    /// Memory taken while the song after `index` loads, with this one playing.
+    fn need_with_next(&self, index: usize) -> Option<u64> {
+        let (entry, next) = (self.entries.get(index)?, self.entries.get(index + 1)?);
+        let (own, other) = (self.need(entry)?, self.need(next)?);
+        Some(if entry.folder == next.folder {
+            own.peak
+        } else {
+            own.bytes.saturating_add(other.peak)
+        })
+    }
+
+    fn memory_of(&self, index: usize) -> Option<EntryMemory> {
+        let need = self.need(self.entries.get(index)?)?;
+        let fit = self.room.map(|room| room.fit(need.peak));
+        let next = self.entries.get(index + 1).and_then(|next| self.need(next));
+        let alone = |room: &Room| {
+            fit == Some(Fit::Yes) && next.is_some_and(|next| room.fit(next.peak) == Fit::Yes)
+        };
+        let room = self.room.filter(alone);
+        Some(EntryMemory {
+            bytes: need.bytes,
+            fit,
+            with_next: room
+                .zip(self.need_with_next(index))
+                .map(|(room, bytes)| room.fit(bytes)),
+        })
+    }
+
+    fn memory_status(&self) -> Option<MemoryStatus> {
+        let room = self.room?;
+        let alone = self.entries.iter().filter_map(|entry| self.need(entry));
+        let pairs = (0..self.entries.len()).filter_map(|index| self.need_with_next(index));
+        let mut needs = alone.map(|need| need.peak).chain(pairs);
+        Some(MemoryStatus {
+            usable: room.now,
+            close_programs: needs.any(|bytes| match room.fit(bytes) {
+                Fit::Yes => room.now - bytes < TIGHT_BYTES,
+                Fit::NotNow => true,
+                Fit::Never => false,
+            }),
+        })
     }
 }
 
@@ -1026,27 +1311,35 @@ struct Preloader {
     /// How much the songs may take up when loading non-urgent ones. The rest is left for video and
     /// the system.
     shared_limit: u64,
+    /// Installed RAM, or zero if unknown.
+    total: u64,
 }
 
 impl Preloader {
-    fn new(sequence: Sequence, available: AvailableMemory, shared_limit: u64) -> Self {
+    fn new(sequence: Sequence, available: AvailableMemory, total: u64) -> Self {
         Self {
             sequence,
             available,
-            shared_limit,
+            shared_limit: total / 2,
+            total,
         }
     }
 
     fn run(self) {
         let mut last_attempt = Instant::now();
+        let mut last_measure: Option<Instant> = None;
         loop {
-            let loaded = self.step();
+            if last_measure.is_none_or(|last| last.elapsed() > MEASURE_MEMORY) {
+                last_measure = Some(Instant::now());
+                self.measure_memory();
+            }
+            let worked = self.step();
             let again = last_attempt.elapsed() > KEEP_RESIDENT;
             if again {
                 last_attempt = Instant::now();
             }
             self.keep_resident(again);
-            if loaded {
+            if worked {
                 continue;
             }
             let state = self.sequence.state();
@@ -1100,6 +1393,52 @@ impl Preloader {
         }
     }
 
+    /// Only between loads: halfway through one, part of the song would count as taken by other
+    /// programs.
+    fn measure_memory(&self) {
+        match (self.available)() {
+            Ok(available) => {
+                let mut state = self.sequence.state();
+                let held = state.songs.iter().map(|(_, song)| song.bytes()).sum();
+                state.room = Some(Room::new(available, held, self.total));
+            }
+            Err(error) => tracing::warn!(%error, "free memory not measured"),
+        }
+    }
+
+    /// Examines a folder, without reading the audio.
+    fn look(&self, folder: PathBuf, cancel: &AtomicBool) {
+        let check = {
+            let _priority = LowPriority::enter();
+            FolderCheck::look(&folder, cancel)
+        };
+        let mut state = self.sequence.state();
+        state.checking = None;
+        // Whatever cancelled it may have asked for the files to be read again.
+        if !cancel.load(Ordering::Relaxed) {
+            state.set_check(folder, check.map_err(|error| error.explain()));
+        }
+    }
+
+    /// Reads a file to the end, to find damage that its header does not show.
+    fn read(&self, folder: PathBuf, file: &StemFile, cancel: &AtomicBool) {
+        let result = {
+            let _priority = LowPriority::enter();
+            file.read_through(cancel)
+        };
+        let mut state = self.sequence.state();
+        state.checking = None;
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        let checks = state.checks.iter_mut().find(|(path, _)| *path == folder);
+        if let Some((_, Ok(check))) = checks
+            && let Err(error) = check.record(&file.name, result)
+        {
+            state.set_check(folder, Err(error.explain()));
+        }
+    }
+
     /// Prepares the click sounds, if they are missing.
     fn load_click(&self) {
         let engine = &self.sequence.0.engine;
@@ -1123,7 +1462,8 @@ impl Preloader {
         }
     }
 
-    /// Follows the engine and loads one song at most. False if there was nothing to load.
+    /// Follows the engine and loads one song, or examines one folder or file, at most. False if there
+    /// was nothing to do.
     fn step(&self) -> bool {
         let engine = &self.sequence.0.engine;
         engine.collect_unused();
@@ -1134,13 +1474,38 @@ impl Preloader {
             .full
             .retain(|full| full.since.elapsed() <= MEMORY_RETRY);
         let unused = std::mem::take(&mut state.unused);
+        let State {
+            checks, entries, ..
+        } = &mut *state;
+        checks.retain(|(folder, _)| entries.iter().any(|entry| entry.folder == *folder));
         let job = state.next_load().zip(engine.sample_rate());
-        let Some((folder, sample_rate)) = job else {
+        let urgent = job.as_ref().is_some_and(|(folder, _)| {
+            let mut urgent = state.urgent();
+            urgent.any(|i| state.entries[i].folder == *folder)
+        });
+        let soon = job.as_ref().filter(|_| urgent);
+        if let Some(folder) = state.next_look(soon.map(|(folder, _)| folder.as_path())) {
+            let cancel = Arc::new(AtomicBool::new(false));
+            state.checking = Some(Arc::clone(&cancel));
             drop(state);
             drop(unused);
-            return false;
+            self.look(folder, &cancel);
+            return true;
+        }
+        let Some((folder, sample_rate)) = job else {
+            // The disk is left alone while a song plays, except for what has to load.
+            let running = engine.status().state.is_running();
+            let next = state.next_read().filter(|_| !running);
+            let cancel = Arc::new(AtomicBool::new(false));
+            state.checking = next.as_ref().map(|_| Arc::clone(&cancel));
+            drop(state);
+            drop(unused);
+            let Some((folder, file)) = next else {
+                return false;
+            };
+            self.read(folder, &file, &cancel);
+            return true;
         };
-        let urgent = state.urgent().any(|i| state.entries[i].folder == folder);
         let limit = if urgent {
             u64::MAX
         } else {
@@ -1186,7 +1551,13 @@ impl Preloader {
         let still_needed = state.entries.iter().any(|entry| entry.folder == folder)
             && state.sample_rate == Some(sample_rate);
         match result {
-            Ok(song) if still_needed && !cancelled => state.songs.push((folder, Arc::new(song))),
+            Ok(song) if still_needed && !cancelled => {
+                // If the folder has changed since it was examined, it is examined again.
+                state.checks.retain_mut(|(path, check)| {
+                    *path != folder || check.as_mut().is_ok_and(|check| check.confirm(&song))
+                });
+                state.songs.push((folder, Arc::new(song)));
+            }
             Ok(song) => state.unused.push(Arc::new(song)),
             Err(LoadError::Cancelled) => {}
             Err(error @ (LoadError::NotEnoughMemory { .. } | LoadError::OutOfMemory)) => {
@@ -1207,14 +1578,7 @@ impl Preloader {
                     }
                 }
             }
-            Err(error) => {
-                tracing::warn!(?folder, %error, "song not loaded");
-                for entry in &mut state.entries {
-                    if entry.folder == folder {
-                        entry.problem = Some(Problem::Load(error.explain()));
-                    }
-                }
-            }
+            Err(error) => state.set_check(folder, Err(error.explain())),
         }
         state.refresh(&self.sequence.0.engine);
         let unused = std::mem::take(&mut state.unused);
@@ -1309,7 +1673,7 @@ mod tests {
             let preloader = Preloader::new(
                 sequence.clone(),
                 Box::new(available),
-                limit * SONG_BYTES + SONG_BYTES / 2,
+                2 * limit * SONG_BYTES + SONG_BYTES,
             );
             Self {
                 root: TempDir::new(),
@@ -1607,8 +1971,11 @@ mod tests {
             Ok(1 << 40)
         });
 
+        // Each folder is examined before it is loaded.
+        assert!(show.preloader.step());
         assert!(show.preloader.step());
         assert_eq!(show.ready(), [false, false]);
+        assert!(show.preloader.step());
         assert!(show.preloader.step());
         assert_eq!(show.ready(), [true, false]);
         assert_eq!(show.sequence.status().entries[0].id, ids[1]);
@@ -1893,6 +2260,7 @@ mod tests {
             Ok(1 << 40)
         });
         assert!(show.preloader.step());
+        assert!(show.preloader.step());
         assert_eq!(show.ready(), [false]);
         show.load_all();
         assert_eq!(show.ready(), [true]);
@@ -2074,5 +2442,193 @@ mod tests {
             ..chosen
         };
         assert_eq!(show.sequence.show().songs, [(folder, saved)]);
+    }
+
+    #[test]
+    fn problems_appear_even_in_songs_that_are_not_loaded() {
+        let mut show = Show::new(0);
+        show.engine.disconnect(true).expect("disconnect");
+        let good = show.add("1");
+        let folder = show.folder("2", &["a.wav", "new.wav"]);
+        std::fs::write(folder.join("bad.wav"), b"not audio").expect("write");
+        let configured = EntrySettings {
+            tracks: vec![track("a.wav", 0), track("bad.wav", 0), track("gone.wav", 0)],
+            ..EntrySettings::default()
+        };
+        let insert = |folder, settings| {
+            let added = show.sequence.insert(usize::MAX, folder, settings, false);
+            added.expect("insert")
+        };
+        insert(folder, configured);
+        insert(show.root.join("3"), settings(AtEnd::Stop));
+        assert!(show.sequence.status().entries.iter().all(|e| !e.checked));
+
+        show.load_all();
+        let entries = show.sequence.status().entries;
+        assert!(entries.iter().all(|e| e.checked && e.song.is_none()));
+        assert_eq!(entries[0].absent_tracks, [""; 0]);
+        assert_eq!(entries[1].rejected_files[0].name, "bad.wav");
+        assert_eq!(entries[1].absent_tracks, ["bad.wav", "gone.wav"]);
+        assert_eq!(entries[1].unrouted_tracks, ["new.wav"]);
+        assert!(matches!(entries[2].state, EntryState::Failed { .. }));
+
+        // The other problems do not get in the way of the good one.
+        (show._output, show.device) = open(&show.engine, RATE);
+        show.load_all();
+        show.start(good);
+        assert_eq!(show.current(), Some(good));
+    }
+
+    #[test]
+    fn the_whole_files_are_only_read_with_the_song_stopped() {
+        let mut show = Show::new(1);
+        let first = show.add("1");
+        show.add("2");
+        show.add("3");
+        let checked = |show: &Show| {
+            let entries = show.sequence.status().entries;
+            entries.iter().map(|e| e.checked).collect::<Vec<_>>()
+        };
+        // Until the first one is loaded.
+        while !show.ready()[0] {
+            assert!(show.preloader.step());
+        }
+        show.free.store(0, Ordering::Relaxed);
+        show.start(first);
+        show.load_all();
+        assert_eq!(checked(&show), [true, false, false]);
+        assert_eq!(show.sequence.check_again(), Err(SequenceError::Playing));
+
+        show.engine.pause().expect("pause");
+        show.device.run(1000);
+        show.load_all();
+        assert_eq!(checked(&show), [true; 3]);
+        assert_eq!(show.ready(), [true, false, false]);
+    }
+
+    #[test]
+    fn checking_again_finds_what_has_changed() {
+        let mut show = Show::new(10);
+        let first = show.add("1");
+        show.add("2");
+        let folder = show.folder("3", &["a.wav"]);
+        let two = EntrySettings {
+            tracks: vec![track("a.wav", 0), track("b.wav", 1)],
+            ..EntrySettings::default()
+        };
+        show.sequence.insert(2, folder, two, false).expect("insert");
+        show.add("4");
+        std::fs::remove_dir_all(show.root.join("4")).expect("remove");
+        show.load_all();
+        show.start(first);
+        show.engine.pause().expect("pause");
+        show.device.run(1000);
+        assert_eq!(show.ready(), [true, true, true, false]);
+
+        std::fs::remove_dir_all(show.root.join("2")).expect("remove");
+        show.folder("3", &["a.wav", "b.wav"]);
+        show.folder("4", &["a.wav"]);
+        show.sequence.check_again().expect("check");
+        show.load_all();
+
+        // The second is still in memory, so it can play.
+        assert_eq!(show.ready(), [true; 4]);
+        let entries = show.sequence.status().entries;
+        assert!(entries.iter().all(|e| e.checked));
+        assert!(entries[1].unreadable.is_some());
+        assert_eq!(entries[2].absent_tracks, [""; 0]);
+        assert_eq!(entries[2].song.as_ref().expect("loaded").stems.len(), 2);
+        assert_eq!(show.current(), Some(first));
+    }
+
+    #[test]
+    fn outputs_the_interface_does_not_have_are_grouped() {
+        let show = Show::new(0);
+        show.engine
+            .set_life_tone(Some(LifeToneSettings {
+                output: 1,
+                level_db: -12.0,
+            }))
+            .expect("turn on");
+        show.add("1");
+        let far = EntrySettings {
+            tracks: vec![
+                track("a.wav", 900),
+                track("b.wav", 1),
+                track("c.wav", 900),
+                track("gone.wav", 901),
+            ],
+            click: Some(click(900)),
+            ..EntrySettings::default()
+        };
+        let folder = show.folder("2", &["a.wav", "b.wav", "c.wav"]);
+        show.sequence.insert(1, folder, far, false).expect("insert");
+        show.load_all();
+
+        let entries = show.sequence.status().entries;
+        assert_eq!(entries[0].missing_outputs, []);
+        let missing = |output, reserved, tracks: &[&str], click| MissingOutput {
+            output: OutputRoute::Mono(output),
+            reserved,
+            tracks: tracks.iter().map(|&name| name.into()).collect(),
+            click,
+        };
+        assert_eq!(
+            entries[1].missing_outputs,
+            [
+                missing(900, false, &["a.wav", "c.wav"], true),
+                missing(1, true, &["b.wav"], false),
+            ]
+        );
+    }
+
+    #[test]
+    fn memory_is_judged_for_each_song_and_for_two_in_a_row() {
+        let mut show = Show::new(10);
+        show.preloader.total = memory::with_reserve(6 * SONG_BYTES);
+        let names = [
+            "a.wav", "b.wav", "c.wav", "d.wav", "e.wav", "f.wav", "g.wav",
+        ];
+        let add = |name: &str, tracks: usize| {
+            let settings = EntrySettings {
+                tracks: names.iter().map(|name| track(name, 0)).collect(),
+                ..EntrySettings::default()
+            };
+            let folder = show.folder(name, &names[..tracks]);
+            let added = show.sequence.insert(usize::MAX, folder, settings, false);
+            added.expect("insert")
+        };
+        let ids = [add("1", 1), add("2", 3), add("3", 4), add("4", 7)];
+        show.free.store(3 * SONG_BYTES, Ordering::Relaxed);
+        show.load_all();
+        let fits = |show: &Show| {
+            let entries = show.sequence.status().entries;
+            let memory = entries.into_iter().map(|e| e.memory.expect("examined"));
+            memory.map(|m| (m.fit, m.with_next)).collect::<Vec<_>>()
+        };
+        assert_eq!(fits(&show), [(None, None); 4]);
+        let bytes = show.sequence.status().entries[1]
+            .memory
+            .as_ref()
+            .map(|m| m.bytes);
+        assert_eq!(bytes, Some(3 * SONG_BYTES));
+
+        // What is loaded gives way to other songs, so it counts as free.
+        let held: u64 = {
+            let state = show.sequence.state();
+            state.songs.iter().map(|(_, song)| song.bytes()).sum()
+        };
+        show.free.store(4 * SONG_BYTES - held, Ordering::Relaxed);
+        show.preloader.measure_memory();
+        let (yes, not_now, never) = (Some(Fit::Yes), Some(Fit::NotNow), Some(Fit::Never));
+        let expected = [(yes, yes), (yes, never), (yes, None), (never, None)];
+        assert_eq!(fits(&show), expected);
+        let memory = show.sequence.status().memory.expect("measured");
+        assert_eq!(memory.usable, 4 * SONG_BYTES);
+
+        // Another order gives another answer.
+        show.sequence.move_to(ids[0], 2).expect("move");
+        let expected = [(yes, never), (yes, not_now), (yes, None), (never, None)];
+        assert_eq!(fits(&show), expected);
     }
 }

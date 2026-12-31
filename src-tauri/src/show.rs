@@ -245,6 +245,8 @@ fn write_show(path: &Path, show: &Show) -> Result<(), ShowError> {
 pub struct ShowStatus {
     /// `None` if it was never saved.
     pub path: Option<PathBuf>,
+    /// The file was deleted, renamed or is out of reach: the show is only in the recovery copy.
+    pub missing: bool,
     /// There are changes that are only in the recovery copy.
     pub unsaved: bool,
     /// Why the recovery copy could not be read or is not being kept.
@@ -256,6 +258,12 @@ struct State {
     /// Content of the file. `None`: it is known to be different from the show.
     saved: Option<Show>,
     problem: Option<Message>,
+}
+
+impl State {
+    fn is_missing(&self) -> bool {
+        self.path.as_ref().is_some_and(|path| !path.exists())
+    }
 }
 
 struct Recovery {
@@ -353,13 +361,14 @@ impl ShowKeeper {
         let state = locked(&self.0.state);
         ShowStatus {
             path: state.path.clone(),
+            missing: state.is_missing(),
             unsaved: self.is_unsaved(&state),
             problem: state.problem.clone(),
         }
     }
 
     fn is_unsaved(&self, state: &State) -> bool {
-        state.saved.as_ref() != Some(&self.0.sequence.show())
+        state.is_missing() || state.saved.as_ref() != Some(&self.0.sequence.show())
     }
 
     /// Starts an empty show. Unsaved changes are only lost with `discard`.
@@ -387,6 +396,11 @@ impl ShowKeeper {
     /// Where the show was saved or opened from.
     pub fn path(&self) -> Option<PathBuf> {
         locked(&self.0.state).path.clone()
+    }
+
+    /// Where to save without asking. A file the operator deleted never comes back by itself.
+    pub fn save_target(&self) -> Option<PathBuf> {
+        self.path().filter(|path| path.exists())
     }
 
     pub fn save(&self, mut path: PathBuf) -> Result<(), ShowError> {
@@ -698,6 +712,28 @@ mod tests {
         let fourth = keeper(dir.path());
         assert_eq!(songs(&fourth), 2);
         assert!(fourth.status().unsaved);
+    }
+
+    #[test]
+    fn a_deleted_file_is_not_saved_again_without_asking() {
+        let dir = TempDir::new();
+        let path = dir.join("tour.stagelock");
+        let keeper = keeper(&dir.join("data"));
+        add_song(&keeper);
+        keeper.save(path.clone()).expect("save");
+        assert_eq!(keeper.save_target(), Some(path.clone()));
+        assert!(!keeper.status().missing);
+
+        fs::remove_file(&path).expect("remove");
+        assert_eq!(keeper.save_target(), None);
+        let status = keeper.status();
+        assert!(status.missing && status.unsaved);
+        // The only copy left is not lost by accident.
+        assert!(matches!(keeper.create(false), Err(ShowError::Unsaved)));
+
+        keeper.save(dir.join("tour.stage")).expect("save");
+        assert!(!keeper.status().missing);
+        assert!(!path.exists());
     }
 
     #[test]

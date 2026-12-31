@@ -49,6 +49,8 @@ fn open(path: &Path) -> Result<Source, StemError> {
         .probe(&hint, stream, Default::default(), Default::default())
         .map_err(|error| match error {
             Error::IoError(e) if e.kind() == ErrorKind::UnexpectedEof => StemError::NotAudio,
+            // No reader recognized the content, whatever its extension says.
+            Error::Unsupported(_) => StemError::NotAudio,
             other => other.into(),
         })?;
     let track = format

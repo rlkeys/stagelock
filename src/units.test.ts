@@ -1,9 +1,10 @@
 import { expect, test } from "vitest";
-import type { TransportStatus } from "./engine.ts";
+import type { EntryStatus, TransportStatus } from "./engine.ts";
 import {
   bufferSizes,
   dbToGain,
   defaultRoute,
+  formatBytes,
   formatTime,
   gainToDb,
   MAX_DB,
@@ -14,6 +15,7 @@ import {
   routeExists,
   routeKey,
   routesOf,
+  severityOf,
   showName,
 } from "./units.ts";
 
@@ -107,4 +109,41 @@ test("measures a correction from the order to the speakers", () => {
 test("a show is called by its file, on any system", () => {
   expect(showName("C:\\shows\\Tour v1.2.stage")).toBe("Tour v1.2");
   expect(showName("/shows/tour.stagelock")).toBe("tour");
+});
+
+test("tells problems from warnings in a song", () => {
+  const good: EntryStatus = {
+    id: 1,
+    folder: "song",
+    draft: false,
+    state: { waiting: { reason: null } },
+    settings: { tracks: [], click: null, atEnd: "stop", sampleRate: 48_000 },
+    song: null,
+    checked: true,
+    unreadable: null,
+    rejectedFiles: [],
+    absentTracks: [],
+    unroutedTracks: [],
+    unknownDelay: [],
+    missingOutputs: [],
+    memory: { bytes: 1, fit: "yes", withNext: "yes" },
+  };
+  const joined = { ...good.settings, atEnd: "continue" as const };
+  const apart = { bytes: 1, fit: "yes" as const, withNext: "notNow" as const };
+
+  expect(severityOf(good)).toBeNull();
+  expect(severityOf({ ...good, state: "ready", memory: null })).toBeNull();
+  expect(severityOf({ ...good, unknownDelay: ["a.mp3"] })).toBe("warning");
+  expect(severityOf({ ...good, memory: apart })).toBe("warning");
+  expect(severityOf({ ...good, memory: apart, settings: joined })).toBe("problem");
+  expect(severityOf({ ...good, memory: { ...apart, fit: "never", withNext: null } })).toBe(
+    "problem",
+  );
+  expect(severityOf({ ...good, absentTracks: ["a.wav"] })).toBe("problem");
+  expect(severityOf({ ...good, state: { needsRouting: { tracks: ["a.wav"] } } })).toBe("problem");
+});
+
+test("shows memory in MB up to 1 GB", () => {
+  expect(formatBytes(86_400_000, String)).toBe("87 MB");
+  expect(formatBytes(2_764_800_000, String)).toBe("2.8 GB");
 });

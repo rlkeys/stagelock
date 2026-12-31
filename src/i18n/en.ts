@@ -33,6 +33,8 @@ export const en = {
   "show.untitled": "New show",
   "show.saved": "Saved",
   "show.unsaved": "Changes not saved",
+  "show.missing":
+    "The file of this show was not found. This is the copy the app keeps: save it to choose where it goes, or press New to start another show.",
   "show.new": "New",
   "show.open": "Open…",
   "show.save": "Save",
@@ -58,6 +60,33 @@ export const en = {
   "songs.needsRouting": "Choose an output for every track",
   "songs.absent": "Files not found: {names}",
   "songs.unknownDelay": "MP3 without delay information, may be out of sync: {names}",
+  "songs.later": "Loads when its turn gets closer",
+  "songs.unreadable": "In memory, but its files can no longer be read: {reason}",
+  "songs.unrouted": "Files without an output, use Update tracks: {names}",
+  "songs.outputMissing":
+    "This interface does not have the output of these tracks ({output}): {names}",
+  "songs.outputReserved":
+    "The output of these tracks is exclusive to the life tone ({output}): {names}",
+  "songs.memory": "Memory: {size}",
+  "songs.fits": "Memory: {size}. It fits in this computer.",
+  "songs.fit.notNow": "Does not fit in the free memory now. Close other programs.",
+  "songs.fit.never": "Too large for the memory of this computer, even with nothing else open.",
+  "songs.apart":
+    "Does not fit in the memory together with the next song, which only loads after this one ends.",
+  "songs.apart.joined":
+    "The show will stop at the end of this song: the next one does not fit in the memory together with it, only loads afterwards and will not start by itself.",
+  "check.title": "Check of the show",
+  "check.again": "Check again",
+  "check.progress": "Checking the files: {done} of {total} songs",
+  "check.paused": "Checking the files continues when the song stops: {done} of {total} songs",
+  "check.good": "No problems found. Songs checked: {total}",
+  "check.problems": "Songs with problems (details in the list): {names}",
+  "check.warnings": "Songs with warnings (details in the list): {names}",
+  "check.needsOutput": "Open the interface to check the outputs too.",
+  "check.memory": "Memory the songs can use now: {size}",
+  "check.closePrograms":
+    "There is little memory for this show. Close other programs before starting.",
+  "check.clickFiles": "Click sounds that cannot be used:",
   "outputsForm.title": "Outputs of {name}",
   "outputsForm.hint": "Check where each track goes, above all the guide and the metronome.",
   "outputsForm.added": "New track",

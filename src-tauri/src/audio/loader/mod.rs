@@ -1,5 +1,6 @@
 //! Song loading: a folder of stems becomes planar PCM in memory, at the device rate, before `Play`.
 
+mod check;
 mod decode;
 pub mod memory;
 pub mod pcm;
@@ -19,6 +20,7 @@ use symphonia::core::errors::Error as SymphoniaError;
 use crate::message::{Explain, Message};
 
 use super::device::SHOW_SAMPLE_RATES;
+pub use check::FolderCheck;
 use decode::StemInfo;
 use pcm::{Channel, Pcm};
 use pin::SongPin;
@@ -81,12 +83,22 @@ impl Stem {
     fn frames(&self) -> usize {
         self.channels.first().map_or(0, Pcm::frames)
     }
+
+    /// Has peaks above 0 dBFS, so it takes more memory.
+    fn is_loud(&self) -> bool {
+        let mut channels = self.channels.iter();
+        channels.any(|channel| matches!(channel, Pcm::Float(_)))
+    }
 }
 
 impl Song {
     /// Length of the longest stem.
     pub fn frames(&self) -> usize {
         self.stems.iter().map(Stem::frames).max().unwrap_or(0)
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.stems.iter().any(|stem| stem.name == name)
     }
 
     pub fn bytes(&self) -> u64 {
@@ -385,9 +397,11 @@ pub fn load_sound(path: &Path, sample_rate: u32) -> Result<Vec<f32>, RejectedFil
     .map_err(|error| RejectedFile::new(file_name(path), &error))
 }
 
-struct StemFile {
+/// Audio file whose properties are known.
+#[derive(Debug, Clone)]
+pub struct StemFile {
     path: PathBuf,
-    name: String,
+    pub name: String,
     info: StemInfo,
 }
 

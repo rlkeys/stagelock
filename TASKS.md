@@ -164,13 +164,16 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - **Results of 2026-12-31** (details in `docs/manual-tests.md`): stored in 24 bits. With 32 stereo tracks, the callback takes 0.8% of a 320-frame buffer on average, against 0.5% in 32-bit float. With the disk busy, StageLock had no glitches in 3 rounds of 30 s; REAPER had 9 and 2 disk underruns in two of them and got stuck in the other.
   - **Postponed:** reading from the disk what does not fit in memory. Assess it again if real shows need more than 32 tracks or often run out of memory.
 
-- [ ] **2.2 Check of the Whole Show:**
+- [x] **2.2 Check of the Whole Show:** (Done on 2026-12-31 and tried in the app with test songs, on WASAPI. The steps with real songs are in `docs/manual-tests.md`.)
   - When opening the setlist, report before going on stage: missing, corrupted or unsupported files, outputs that the interface does not have and songs that do not fit in memory.
   - A song with a problem stays in the setlist, with the reason, and does not prevent the others from being used.
   - **Memory of this computer:** judge each song by its real size, not by its number of tracks: 20 short mono tracks weigh less than 12 long stereo ones. The limit of 32 tracks (2.1c) is the same on every computer. (Requested on 2026-12-31.)
     - When adding a song, show how much memory it takes and whether it fits.
     - Warn when two songs in a row do not fit together, since the second only loads after the first ends. Do not block it, and make the warning stronger if the first one should join the next.
     - Work it out again when the show is opened on another computer, when the order changes and before the show: the free memory depends on what else is open. When little is left, suggest closing other programs.
+
+- [ ] **2.2b Move Old Shows to `.stage`:** (Requested on 2026-12-31, to be done later.)
+  - Saving a show that still has the old `.stagelock` extension writes it as `.stage`. Today, Save keeps the old name. Decide what happens to the old file and when there is already a `.stage` with the same name: nothing may be lost or replaced without asking.
 
 - [ ] **2.3 Song Preparation:**
   - Preparing a song has several steps (folder, outputs, click, volumes, what happens at the end), and it is easy to forget one. Rethink the flow, and show at a glance what is still missing in each song before the show, such as a song without a click or that stops at the end when the others go on. (Noted by the operator on 2026-12-30.)

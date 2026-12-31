@@ -92,7 +92,7 @@ async fn open_show(
     .await
 }
 
-/// Saves the show, asking where if it has no file yet or with `choose`. False if the operator gave
+/// Saves the show, asking where if it has no file, if the file is gone or with `choose`. False if the operator gave
 /// up.
 #[tauri::command]
 async fn save_show(
@@ -102,7 +102,7 @@ async fn save_show(
 ) -> Result<bool, Message> {
     let show = show.inner().clone();
     blocking(move || {
-        let path = match show.path().filter(|_| !choose) {
+        let path = match show.save_target().filter(|_| !choose) {
             Some(path) => path,
             None => {
                 let mut dialog = show_dialog(&window, &show, &[show::EXTENSION]);
@@ -251,6 +251,12 @@ fn life_tone_status(engine: State<'_, Engine>) -> LifeToneStatus {
 #[tauri::command(async)]
 fn reload_song(sequence: State<'_, Sequence>, id: EntryId) -> Result<(), Message> {
     Ok(sequence.reload(id)?)
+}
+
+/// Examines the files of the whole show again, with the song stopped or paused.
+#[tauri::command(async)]
+fn check_show(sequence: State<'_, Sequence>) -> Result<(), Message> {
+    Ok(sequence.check_again()?)
 }
 
 /// Opens the audio interface, in silence. Refused while a song is playing.
@@ -453,6 +459,7 @@ pub fn run() {
             rearm_life_tone,
             life_tone_status,
             reload_song,
+            check_show,
             open_output,
             close_output,
             output_status,

@@ -3,9 +3,10 @@ import { type EntryStatus, engine } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { usePolled } from "../polling.ts";
 import { live, mixer, sequence, useRunning, useTransport } from "../status.ts";
-import { Button, Panel, useActions } from "../ui.tsx";
-import { folderName } from "../units.ts";
+import { Button, Panel, useActions, useRouteName } from "../ui.tsx";
+import { folderName, routeKey } from "../units.ts";
 import { EndControl } from "./EndControl.tsx";
+import { MemoryLine } from "./MemoryLine.tsx";
 import { type Draft, OutputsForm } from "./OutputsForm.tsx";
 import { StateLine } from "./StateLine.tsx";
 
@@ -34,6 +35,7 @@ export function SongsPanel({
   const sampleRate = useTransport("sampleRate");
   const drafted = usePolled(sequence, ({ entries }) => entries.find(({ id }) => id === draft?.id));
   const unpinned = usePolled(sequence, ({ unpinned }) => unpinned);
+  const blocked = usePolled(sequence, ({ blocked }) => blocked);
   /** Until the form opens: a second folder would take its place. */
   const [picking, setPicking] = useState(false);
 
@@ -132,7 +134,7 @@ export function SongsPanel({
               <p className="text-neutral-300 text-sm">{t("songs.cueBlocked")}</p>
             )}
             <EndControl entry={entry} />
-            <EntryDetails entry={entry} />
+            <EntryDetails entry={entry} isNext={entry.id === blocked} />
           </li>
         ))}
       </ul>
@@ -140,17 +142,30 @@ export function SongsPanel({
   );
 }
 
-function EntryDetails({ entry }: { entry: EntryStatus }) {
+function EntryDetails({ entry, isNext }: { entry: EntryStatus; isNext: boolean }) {
   const { t, explain } = useI18n();
+  const routeName = useRouteName();
+  const { memory, settings } = entry;
   // A faulty file is already explained above.
-  const faulty = entry.song?.rejectedFiles.map(({ name }) => name) ?? [];
+  const faulty = entry.rejectedFiles.map(({ name }) => name);
   const absent = entry.absentTracks.filter((name) => !faulty.includes(name));
-  const delayed = entry.song?.stems.filter((stem) => stem.unknownDelay) ?? [];
+  const waiting = entry.state !== "ready" && "waiting" in entry.state;
+  const apart = memory?.withNext && memory.withNext !== "yes";
+  const joined = settings.atEnd !== "stop";
   return (
     <div className="flex flex-col gap-1 text-sm">
-      <StateLine state={entry.state} />
-      {!entry.settings.click && <p className="text-neutral-300">{t("songs.noClick")}</p>}
-      {entry.song?.rejectedFiles.map(({ name, reason }) => (
+      {waiting && !isNext && memory?.fit === "yes" ? (
+        <p className="text-neutral-300">{t("songs.later")}</p>
+      ) : (
+        <StateLine state={entry.state} />
+      )}
+      {entry.unreadable && (
+        <p className="whitespace-pre-line text-red-400">
+          {t("songs.unreadable", { reason: explain(entry.unreadable) })}
+        </p>
+      )}
+      {!settings.click && <p className="text-neutral-300">{t("songs.noClick")}</p>}
+      {entry.rejectedFiles.map(({ name, reason }) => (
         <p key={name} className="text-red-400">
           {name}: {explain(reason)}
         </p>
@@ -158,9 +173,28 @@ function EntryDetails({ entry }: { entry: EntryStatus }) {
       {absent.length > 0 && (
         <p className="text-red-400">{t("songs.absent", { names: absent.join(", ") })}</p>
       )}
-      {delayed.length > 0 && (
+      {entry.unroutedTracks.length > 0 && (
+        <p className="text-red-400">
+          {t("songs.unrouted", { names: entry.unroutedTracks.join(", ") })}
+        </p>
+      )}
+      {entry.missingOutputs.map(({ output, reserved, tracks, click }) => (
+        <p key={routeKey(output)} className="text-red-400">
+          {t(reserved ? "songs.outputReserved" : "songs.outputMissing", {
+            output: routeName(output),
+            names: [...tracks, ...(click ? [t("click.title")] : [])].join(", "),
+          })}
+        </p>
+      ))}
+      {entry.unknownDelay.length > 0 && (
         <p className="text-amber-300">
-          {t("songs.unknownDelay", { names: delayed.map((stem) => stem.name).join(", ") })}
+          {t("songs.unknownDelay", { names: entry.unknownDelay.join(", ") })}
+        </p>
+      )}
+      <MemoryLine memory={memory} />
+      {apart && (
+        <p className={joined ? "font-semibold text-red-400" : "text-amber-300"}>
+          {t(joined ? "songs.apart.joined" : "songs.apart")}
         </p>
       )}
     </div>

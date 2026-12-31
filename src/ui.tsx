@@ -94,6 +94,14 @@ export function NumberInput(props: ComponentProps<"input">) {
   return <input type="number" className={`${CONTROL} w-24`} {...props} />;
 }
 
+export function useRouteName(): (route: OutputRoute) => string {
+  const { t } = useI18n();
+  return (route) =>
+    "pair" in route
+      ? t("route.pair", { left: route.pair + 1, right: route.pair + 2 })
+      : t("route.mono", { output: route.mono + 1 });
+}
+
 export function RouteSelect({
   label,
   route,
@@ -113,10 +121,7 @@ export function RouteSelect({
   if (route && !routes.some((other) => routeKey(other) === routeKey(route))) {
     routes.push(route);
   }
-  const name = (route: OutputRoute) =>
-    "pair" in route
-      ? t("route.pair", { left: route.pair + 1, right: route.pair + 2 })
-      : t("route.mono", { output: route.mono + 1 });
+  const name = useRouteName();
   return (
     <Select
       aria-label={label}

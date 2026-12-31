@@ -879,6 +879,13 @@ impl Engine {
         control.output.as_ref().map(|output| output.sample_rate)
     }
 
+    /// Channels of the interface. `None` without an open output.
+    pub fn output_channels(&self) -> Option<usize> {
+        let control = self.control();
+        let output = control.output.as_ref()?;
+        Some(output.stats.clips.channels())
+    }
+
     /// Changes each time an output opens.
     pub fn outputs_opened(&self) -> u64 {
         self.control().outputs_opened
