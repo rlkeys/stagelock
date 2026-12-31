@@ -140,7 +140,7 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
 ## Phase 2: The Complete Audio App (Setlist and Stage Screen)
 > **Order of the phases:** the audio app comes first, ready for a whole show, then video and then redundancy. (Decided on 2026-12-30; until then, video was Phase 2, redundancy Phase 3 and this one Phase 4.)
 
-- [ ] **2.1 Save and Open the Show:**
+- [x] **2.1 Save and Open the Show:** (Approved in the app on 2026-12-31. The long tests passed; results in `docs/manual-tests.md`.)
   - The show is a setlist, not a single timeline. Save and open it as a file: order, folders, track outputs and volumes, click and tempo map, actions, markers and what happens at the end of each song.
   - Closing the app must not lose the show.
   - The file has a format version, so that later phases can add to it (video, for example) and older files still open.
@@ -176,6 +176,13 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
 
 - [ ] **2.4 Stage Screen:**
   - The final screen for running the show, in high contrast, in place of the audio bench: current song, next one, position and state.
+  - Look inspired by Apple's audio programs (Logic Pro, GarageBand and MainStage), without copying them: our own layout, icons and colors, and no Apple fonts or symbols, whose licenses do not allow it here. High contrast and reading from a distance come first. Show the direction to the user before building it. (Requested on 2026-12-31.)
+  - **A single screen, with no separate modes to prepare and to play:** the operator may also be playing an instrument, and must never be in the wrong mode when something has to change during the show. (Decided on 2026-12-31.)
+    - The setlist is the timeline: the songs in sequence, with the position moving over them. Songs are inserted, moved and played right there, and each one is a block.
+    - Everything about the other songs stays editable during the show. The details of a song (tracks, outputs, click) open in a panel that never covers the show controls.
+    - Live Rescue has the largest buttons, always in the same place: correcting a wrong entry quickly is what the user has missed the most on stage.
+    - Skipping a song or playing one again takes one or two presses.
+    - Against a wrong press in the dark, only what is dangerous, such as removing a song, asks first or can be undone.
   - Reordering or inserting songs is dragging an item, without affecting the one playing.
   - No operation may freeze the screen, and Stop, Pause and Live Rescue are always within reach.
 
