@@ -12,6 +12,7 @@ import {
   fsyncSync,
   mkdirSync,
   openSync,
+  readFileSync,
   readSync,
   rmSync,
   writeFileSync,
@@ -35,6 +36,10 @@ const HOLD_MS = 6000;
 const SETTLE_MS = 5000;
 const MEMORY_GROWTH_MB = { app: 20, webview: 50 };
 const MIN_MEMORY_SAMPLES = 16;
+/** Comparison with REAPER: the most tracks a song can have, already at the rate of the output. */
+const LARGEST = { stems: 32, seconds: 40, rate: 48_000, bits: 24, peak: 800 };
+const COMPARED_SECONDS = 30;
+const ROUNDS = 3;
 
 function loadDisk() {
   const path = join(WORK, "disk-load.bin");
@@ -52,6 +57,18 @@ function loadDisk() {
   }
 }
 
+/** Only writes, never stopping: the worst case found for reading from the same disk. */
+function writeDisk() {
+  const chunk = Buffer.alloc(4 << 20, 1);
+  const file = openSync(join(WORK, "disk-load.bin"), "w");
+  for (let i = 0; ; i = (i + 1) % 256) {
+    writeSync(file, chunk, 0, chunk.length, i * chunk.length);
+    if (i === 255) {
+      fsyncSync(file);
+    }
+  }
+}
+
 async function main() {
   const { values: options } = parseArgs({
     options: {
@@ -61,12 +78,18 @@ async function main() {
       minutes: { type: "string", default: "120" },
       "load-minutes": { type: "string", default: "30" },
       disconnect: { type: "boolean", default: false },
+      reaper: { type: "string" },
       app: {
         type: "string",
         default: join(ROOT, "src-tauri", "target", "release", "rl-stagelock.exe"),
       },
     },
   });
+  if (options.reaper && !options.device?.startsWith("asio:")) {
+    console.error('--reaper needs an ASIO interface: --device "asio:<driver>"');
+    process.exitCode = 1;
+    return;
+  }
   if (process.platform !== "win32" || !existsSync(options.app)) {
     console.error("Needs Windows and the release app: pnpm tauri build --no-bundle");
     process.exitCode = 1;
@@ -80,6 +103,16 @@ async function main() {
   process.on("SIGINT", () => {
     interrupted = true;
   });
+
+  if (options.reaper) {
+    try {
+      await compare(options, report, () => interrupted);
+    } catch (error) {
+      report.problem(describe(error));
+    }
+    report.finish();
+    return;
+  }
 
   const app = await App.start(options.app);
   try {
@@ -138,7 +171,10 @@ async function main() {
 
 /** Keeps one core free, as the songs still have to load. */
 function startLoad() {
-  const jobs = ["disk", ...Array(Math.max(1, cpus().length - 2)).fill("cpu")];
+  return startJobs(["disk", ...Array(Math.max(1, cpus().length - 2)).fill("cpu")]);
+}
+
+function startJobs(jobs) {
   const workers = jobs.map((job) => new Worker(import.meta.filename, { workerData: job }));
   return async () => {
     await Promise.all(workers.map((worker) => worker.terminate()));
@@ -354,15 +390,17 @@ function run(command, args) {
 }
 
 /** Stereo stems at 44.1 kHz, so that loading them at 48 kHz also has to resample. */
-function createSong(name, frequency) {
+const SHOW_SONG = { stems: STEMS, seconds: SONG_SECONDS, rate: 44_100, bits: 16, peak: 60 };
+
+function createSong(name, frequency, { stems, seconds, rate, bits, peak } = SHOW_SONG) {
   const folder = join(WORK, name);
-  const last = join(folder, `${STEMS - 1}.wav`);
+  const last = join(folder, `${stems - 1}.wav`);
   if (existsSync(last)) {
     return folder;
   }
   mkdirSync(folder, { recursive: true });
-  const rate = 44_100;
-  const bytes = SONG_SECONDS * rate * 4;
+  const size = bits / 8;
+  const bytes = seconds * rate * 2 * size;
   const wav = Buffer.alloc(44 + bytes);
   wav.write("RIFF", 0);
   wav.writeUInt32LE(36 + bytes, 4);
@@ -371,19 +409,19 @@ function createSong(name, frequency) {
   wav.writeUInt16LE(1, 20);
   wav.writeUInt16LE(2, 22);
   wav.writeUInt32LE(rate, 24);
-  wav.writeUInt32LE(rate * 4, 28);
-  wav.writeUInt16LE(4, 32);
-  wav.writeUInt16LE(16, 34);
+  wav.writeUInt32LE(rate * 2 * size, 28);
+  wav.writeUInt16LE(2 * size, 32);
+  wav.writeUInt16LE(bits, 34);
   wav.write("data", 36);
   wav.writeUInt32LE(bytes, 40);
-  for (let frame = 0; frame < SONG_SECONDS * rate; frame++) {
-    const sample = Math.round(Math.sin((frame * frequency * 2 * Math.PI) / rate) * 60);
-    wav.writeInt16LE(sample, 44 + frame * 4);
-    wav.writeInt16LE(sample, 46 + frame * 4);
+  for (let frame = 0; frame < seconds * rate; frame++) {
+    const sample = Math.round(Math.sin((frame * frequency * 2 * Math.PI) / rate) * peak);
+    wav.writeIntLE(sample, 44 + frame * 2 * size, size);
+    wav.writeIntLE(sample, 44 + (frame * 2 + 1) * size, size);
   }
   const first = join(folder, "0.wav");
   writeFileSync(first, wav);
-  for (let stem = 1; stem < STEMS; stem++) {
+  for (let stem = 1; stem < stems; stem++) {
     copyFileSync(first, join(folder, `${stem}.wav`));
   }
   return folder;
@@ -741,8 +779,223 @@ async function testDisconnection(show, interrupted) {
   await until("the song is playing again", 5, ({ transport }) => transport.state === "playing");
 }
 
+/**
+ * Plays the same song of 32 tracks in StageLock and in REAPER while another program writes to its
+ * disk without stopping, and counts the glitches each one reports.
+ */
+async function compare(options, report, interrupted) {
+  const { stems, seconds, bits } = LARGEST;
+  report.line(`${stems} stereo tracks, ${bits} bits, ${COMPARED_SECONDS} s in each round`);
+  const folder = createSong(`song-${stems}`, 440, LARGEST);
+  const reaper = createReaperProject(folder, options, seconds);
+  // The first time, REAPER reads the files whole to draw them.
+  await playInReaper(reaper, 1, () => {});
+  for (let round = 1; round <= ROUNDS && !interrupted(); round++) {
+    const ours = await playInStageLock(folder, options, report);
+    report.line(`Round ${round}, StageLock: ${ours}`);
+    await dropFromCache(folder, stems);
+    let stop;
+    const theirs = await playInReaper(reaper, COMPARED_SECONDS, () => {
+      stop = startJobs(["write"]);
+    }).finally(() => stop?.());
+    report.line(`Round ${round}, REAPER: ${theirs}`);
+  }
+}
+
+async function playInStageLock(folder, options, report) {
+  const app = await App.start(options.app);
+  let stop;
+  try {
+    await app.invoke("open_output", {
+      request: {
+        deviceId: options.device,
+        sampleRate: LARGEST.rate,
+        bufferFrames: options.buffer ? Number(options.buffer) : null,
+      },
+    });
+    const settings = { gain: 1, muted: false, solo: false, output: { pair: 0 } };
+    const tracks = Array.from({ length: LARGEST.stems }, (_, i) => ({
+      name: `${i}.wav`,
+      settings,
+    }));
+    const id = await app.invoke("insert_song", {
+      index: 0,
+      folder,
+      settings: { tracks, atEnd: "stop" },
+      draft: false,
+    });
+    for (;;) {
+      const [entry] = (await app.invoke("sequence_status")).entries;
+      if (isReady(entry)) {
+        break;
+      }
+      if (entry.state.failed || entry.state.needsRouting) {
+        throw entry.state;
+      }
+      await sleep(200);
+    }
+    const { app: memory } = await app.memory();
+    await app.invoke("go_to_song", { id });
+    stop = startJobs(["write"]);
+    await sleep(2000);
+    const before = (await app.invoke("output_status")).health;
+    await app.invoke("play");
+    await sleep(COMPARED_SECONDS * 1000);
+    const [{ health }, { transport }] = await app.invokeAll(
+      ["output_status", {}],
+      ["live_status", {}],
+    );
+    if (transport.state !== "playing") {
+      report.problem(`StageLock is ${transport.state}`);
+    }
+    return (
+      `${health.late - before.late} late callbacks, ` +
+      `${health.driverXruns - before.driverXruns} xruns, ` +
+      `worst load ${(health.worstLoad * 100).toFixed(1)}%, app with ${memory.toFixed(0)} MB`
+    );
+  } finally {
+    await stop?.();
+    await app.close(report);
+  }
+}
+
+/** A project and settings of its own: those of the operator are not touched. */
+function createReaperProject(folder, options, seconds) {
+  const home = join(WORK, "reaper");
+  mkdirSync(home, { recursive: true });
+  const files = {
+    executable: options.reaper,
+    config: join(home, "reaper.ini"),
+    project: join(home, "song.rpp"),
+    script: join(home, "measure.lua"),
+    result: join(home, "result.txt"),
+  };
+  const driver = options.device.replace(/^asio:/, "");
+  writeFileSync(
+    files.config,
+    [
+      "[REAPER]",
+      // Without looking for plugins, which may take minutes.
+      "vstpath64=",
+      "verchk=0",
+      "audiocloseinactive=0",
+      "[audioconfig]",
+      "mode=3",
+      "asio_driver=1",
+      `asio_driver_name="${driver}"`,
+      "asio_output0=0",
+      "asio_output1=1",
+      "asio_srate=48000",
+      "asio_srate_use=1",
+      "",
+    ].join("\r\n"),
+  );
+  const track = (_, i) => `  <TRACK
+    NAME ${i}
+    <ITEM
+      POSITION 0
+      LENGTH ${seconds}
+      <SOURCE WAVE
+        FILE "${join(folder, `${i}.wav`)}"
+      >
+    >
+  >
+`;
+  const tracks = Array.from({ length: LARGEST.stems }, track).join("");
+  writeFileSync(files.project, `<REAPER_PROJECT 0.1 "7.0"\n  SAMPLERATE 48000 1 0\n${tracks}>\n`);
+  return files;
+}
+
+/** REAPER measures itself and closes by itself: it is never ended by force. */
+async function playInReaper({ executable, config, project, script, result }, seconds, onStart) {
+  rmSync(result, { force: true });
+  writeFileSync(script, reaperScript(project, result, seconds));
+  const child = spawn(executable, ["-nosplash", "-cfgfile", config, script], {
+    stdio: "ignore",
+  });
+  const ended = new Promise((done, fail) => {
+    child.on("error", fail);
+    child.on("close", done);
+  });
+  onStart();
+  const late = sleep((seconds + 90) * 1000, true, { ref: false });
+  if ((await Promise.race([ended, late])) === true) {
+    throw new Error("REAPER did not finish; close its window by hand");
+  }
+  if (!existsSync(result)) {
+    throw new Error("REAPER did not measure anything");
+  }
+  const text = readFileSync(result, "utf8");
+  if (text.startsWith("ERROR")) {
+    throw new Error(`REAPER: ${text}`);
+  }
+  return text;
+}
+
+const reaperScript = (project, result, seconds) => `
+reaper.Main_openProject([[noprompt:${project}]])
+local audio, media, position = 0, 0, 0
+local last_audio, last_media = reaper.GetUnderrunTime()
+local asked, started, ready = nil, nil, reaper.time_precise()
+
+local function write(text)
+  reaper.OnStopButton()
+  local file = io.open([[${result}]], "w")
+  file:write(text)
+  file:close()
+  reaper.Main_OnCommand(40004, 0)
+end
+
+local function finish()
+  local _, device = reaper.GetAudioDeviceInfo("IDENT_OUT", "")
+  local _, buffer = reaper.GetAudioDeviceInfo("BSIZE", "")
+  write(string.format("%d disk underruns, %d audio xruns, %.1f s played on %s, %s frames, %d tracks",
+    media, audio, position, device, buffer, reaper.CountTracks(0)))
+end
+
+local function measure()
+  local now = reaper.time_precise()
+  -- The project has just been opened, and the driver takes a while to start.
+  if not started then
+    if not asked and now - ready > 2 then
+      reaper.OnPlayButton()
+      asked = now
+    elseif asked and reaper.GetPlayPosition() > 0 then
+      last_audio, last_media = reaper.GetUnderrunTime()
+      started = now
+    elseif asked and now - asked > 30 then
+      return write("ERROR: it did not start to play")
+    end
+    return reaper.defer(measure)
+  end
+  local new_audio, new_media = reaper.GetUnderrunTime()
+  if new_audio ~= last_audio then audio = audio + 1 end
+  if new_media ~= last_media then media = media + 1 end
+  last_audio, last_media = new_audio, new_media
+  position = reaper.GetPlayPosition()
+  if now - started >= ${seconds} then return finish() end
+  reaper.defer(measure)
+end
+
+measure()
+`;
+
+/** Windows forgets a file it keeps in memory when it is opened without buffering. */
+async function dropFromCache(folder, stems) {
+  const open =
+    "New-Object IO.FileStream([string]$_, [IO.FileMode]'Open', [IO.FileAccess]'Read', [IO.FileShare]'ReadWrite', 4096, [Enum]::ToObject([IO.FileOptions], 0x20000000))";
+  const files = Array.from({ length: stems }, (_, i) => `'${join(folder, `${i}.wav`)}'`);
+  await run("powershell", [
+    "-NoProfile",
+    "-Command",
+    `$ErrorActionPreference='Stop'; ${files.join(",")} | ForEach-Object { (${open}).Dispose() }`,
+  ]);
+}
+
 if (isMainThread) {
   await main();
+} else if (workerData === "write") {
+  writeDisk();
 } else if (workerData === "disk") {
   loadDisk();
 } else {

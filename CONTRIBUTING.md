@@ -25,7 +25,7 @@ A glitch in the middle of a show cannot be undone, so these rules have no except
 
 1. **NEVER** allocate or **deallocate** memory inside the audio callback: `Vec::push`, `Box::new`, `String::from`, `println!`, dropping buffers or the last reference of an `Arc`. Replaced buffers go back through an `rtrb` queue and are dropped outside the callback.
 2. **NEVER** use `Mutex`, `RwLock` or any blocking primitive inside the callback. Use only lock-free queues (`rtrb`) or atomics.
-3. **NEVER** access disk, network, logs or other syscalls inside the callback. All audio must be decoded to `f32` PCM at the device rate before `Play`. Preload the **current song, the next one and as many more as fit** (`audio/sequence.rs`), checking the RAM budget first (12 stereo stems of 5 min at 48 kHz take about 1.4 GB).
+3. **NEVER** access disk, network, logs or other syscalls inside the callback. All audio must be decoded to PCM at the device rate before `Play`. Preload the **current song, the next one and as many more as fit** (`audio/sequence.rs`), checking the RAM budget first (12 stereo stems of 5 min at 48 kHz take about 1.0 GB).
 4. **NEVER** panic in the callback: no `unwrap`, `expect` or indexing that may go out of bounds.
 5. **Single Master Clock:** the atomic counter of frames delivered to the device is the only source of truth for click, UI and video. Distinguish:
    - **Device clock:** monotonic, never goes back.

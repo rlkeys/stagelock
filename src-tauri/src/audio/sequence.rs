@@ -1248,8 +1248,8 @@ mod tests {
 
     const RATE: u32 = 48_000;
     const FRAMES: usize = 9600;
-    /// One mono track in `f32`.
-    const SONG_BYTES: u64 = FRAMES as u64 * 4;
+    /// One mono track in 24 bits.
+    const SONG_BYTES: u64 = FRAMES as u64 * 3;
 
     struct Show {
         root: TempDir,

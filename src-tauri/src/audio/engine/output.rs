@@ -312,6 +312,7 @@ mod tests {
     use crate::audio::engine::mixer::{OutputRoute, TrackSettings};
     use crate::audio::engine::timeline::AtEnd;
     use crate::audio::engine::{ClickSetup, Engine};
+    use crate::audio::loader::pcm::{Pcm, stored};
     use crate::audio::loader::priority::LowPriority;
     use crate::audio::loader::test_files::{TempDir, write_wav};
     use crate::audio::loader::{LoadError, Song, Stem, load_folder, memory};
@@ -328,9 +329,9 @@ mod tests {
 
     /// One mono track for each list of samples.
     fn song(sample_rate: u32, tracks: Vec<Vec<f32>>) -> Arc<Song> {
-        let stem = |samples| Stem {
+        let stem = |samples: Vec<f32>| Stem {
             name: String::new(),
-            channels: vec![samples],
+            channels: vec![stored(&samples)],
             unknown_delay: false,
         };
         Arc::new(Song {
@@ -415,6 +416,70 @@ mod tests {
         assert!(levels[1] > 0.999 && levels[1] < 1.0);
         assert_eq!(levels[2..], [0.0, 0.0]);
         assert_eq!(engine.live_status().levels, [0.0; 4]);
+    }
+
+    /// Compares what each way of storing the audio costs in the callback, with the longest song a
+    /// folder may have: 32 stereo tracks. Without an interface:
+    ///
+    /// `cargo test --release -- --ignored --nocapture storage_cost`
+    #[test]
+    #[ignore = "measures time, which depends on what else is running"]
+    fn storage_cost_of_the_largest_song() {
+        const TRACKS: usize = 32;
+        const BUFFER: usize = 320;
+        const RATE: usize = 48_000;
+        const SECONDS: usize = 20;
+        let deadline = Duration::from_secs_f64(BUFFER as f64 / RATE as f64);
+        let measure = |name: &str, store: fn(&[f32]) -> Pcm| {
+            // Far more than the cache of the processor, as in a real song.
+            let channel = |index: usize| {
+                let samples = (0..SECONDS * RATE).map(|n| (n * (index + 7) % 4096) as f32 / 1e6);
+                store(&samples.collect::<Vec<_>>())
+            };
+            let stem = |index: usize| Stem {
+                name: String::new(),
+                channels: vec![channel(2 * index), channel(2 * index + 1)],
+                unknown_delay: false,
+            };
+            let song = Arc::new(Song {
+                sample_rate: RATE as u32,
+                stems: (0..TRACKS).map(stem).collect(),
+                rejected_files: Vec::new(),
+                pin: Default::default(),
+            });
+            let megabytes = song.bytes() / 1_000_000;
+            let engine = Engine::default();
+            let (renderer, commands) = engine.prepare(RATE as u32);
+            let stats = Arc::new(OutputStats::new(2, RATE as u32));
+            engine.connect(commands, RATE as u32, Arc::clone(&stats));
+            engine
+                .cue_song(song, &[track(OutputRoute::Pair(0)); TRACKS])
+                .expect("cue");
+            engine.play().expect("play");
+            let mut callback = Callback::new(renderer, stats);
+            let mut out = [0_i32; 2 * BUFFER];
+            let mut times: Vec<_> = (0..SECONDS * RATE / BUFFER)
+                .map(|_| {
+                    let start = Instant::now();
+                    callback.fill(&mut out);
+                    start.elapsed()
+                })
+                .collect();
+            times.sort_unstable();
+            let load = |time: Duration| 100.0 * time.as_secs_f64() / deadline.as_secs_f64();
+            let mean = times.iter().sum::<Duration>() / times.len() as u32;
+            println!(
+                "{name}: {megabytes} MB, {:.2}% of the deadline on average, {:.2}% in the slowest \
+                 1%, {:.2}% at worst",
+                load(mean),
+                load(times[times.len() * 99 / 100]),
+                load(times[times.len() - 1]),
+            );
+        };
+        for _ in 0..3 {
+            measure("32-bit float", |samples| Pcm::Float(samples.to_vec()));
+            measure("24 bits", stored);
+        }
     }
 
     fn number(name: &str) -> Option<u32> {
@@ -559,7 +624,7 @@ mod tests {
                 let samples: Vec<f32> = samples.collect();
                 Stem {
                     name: String::new(),
-                    channels: vec![samples.clone(), samples],
+                    channels: vec![stored(&samples), stored(&samples)],
                     unknown_delay: false,
                 }
             };

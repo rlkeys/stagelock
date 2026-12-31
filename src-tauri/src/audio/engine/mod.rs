@@ -1232,6 +1232,7 @@ mod tests {
     use crate::audio::click::tempo::{TempoChange, TempoMap};
     use crate::audio::click::tests::test_click;
     use crate::audio::loader::Stem;
+    use crate::audio::loader::pcm::Pcm;
     use crate::test_alloc::live_bytes;
     use assert_no_alloc::assert_no_alloc;
 
@@ -1271,7 +1272,7 @@ mod tests {
             sample_rate,
             stems: vec![Stem {
                 name: String::new(),
-                channels: vec![vec![1.0; 1000]],
+                channels: vec![Pcm::Float(vec![1.0; 1000])],
                 unknown_delay: false,
             }],
             rejected_files: Vec::new(),
@@ -1517,7 +1518,7 @@ mod tests {
                     sample_rate: 48_000,
                     stems: vec![Stem {
                         name: String::new(),
-                        channels: vec![vec![index as f32; 1000]],
+                        channels: vec![Pcm::Float(vec![index as f32; 1000])],
                         unknown_delay: false,
                     }],
                     rejected_files: Vec::new(),
@@ -1662,7 +1663,7 @@ mod tests {
             sample_rate: 48_000,
             stems: vec![Stem {
                 name: String::new(),
-                channels: vec![vec![1.0; 50_000]],
+                channels: vec![Pcm::Float(vec![1.0; 50_000])],
                 unknown_delay: false,
             }],
             rejected_files: Vec::new(),
@@ -1729,7 +1730,7 @@ mod tests {
             sample_rate: 48_000,
             stems: vec![Stem {
                 name: String::new(),
-                channels: vec![vec![0.0; frames as usize]],
+                channels: vec![Pcm::Float(vec![0.0; frames as usize])],
                 unknown_delay: false,
             }],
             rejected_files: Vec::new(),
@@ -1864,7 +1865,7 @@ mod tests {
             sample_rate: 48_000,
             stems: vec![Stem {
                 name: String::new(),
-                channels: vec![vec![0.0; frames as usize]],
+                channels: vec![Pcm::Float(vec![0.0; frames as usize])],
                 unknown_delay: false,
             }],
             rejected_files: Vec::new(),

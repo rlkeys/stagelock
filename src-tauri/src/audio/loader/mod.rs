@@ -1,8 +1,8 @@
-//! Song loading: a folder of stems becomes planar `f32` PCM in memory, at the device rate, before
-//! `Play`.
+//! Song loading: a folder of stems becomes planar PCM in memory, at the device rate, before `Play`.
 
 mod decode;
 pub mod memory;
+pub mod pcm;
 mod pin;
 pub mod priority;
 mod resample;
@@ -20,6 +20,7 @@ use crate::message::{Explain, Message};
 
 use super::device::SHOW_SAMPLE_RATES;
 use decode::StemInfo;
+use pcm::{Channel, Pcm};
 use pin::SongPin;
 
 const EXTENSIONS: [&str; 6] = ["wav", "aif", "aiff", "aifc", "flac", "mp3"];
@@ -28,6 +29,8 @@ const UNSUPPORTED_EXTENSIONS: [&str; 12] = [
     "aac", "alac", "ape", "caf", "m4a", "mp2", "mp4", "oga", "ogg", "opus", "wma", "wv",
 ];
 
+/// Tracks in a song, mono or stereo.
+const MAX_TRACKS: usize = 32;
 const MAX_SOUND_SECONDS: u64 = 2;
 /// Fraction of the peak below which the start of a click sound counts as silence (-60 dB).
 const SOUND_SILENCE: f32 = 0.001;
@@ -38,7 +41,7 @@ pub struct Stem {
     /// File name.
     pub name: String,
     /// One buffer per channel (1 or 2), all with the same length.
-    pub channels: Vec<Vec<f32>>,
+    pub channels: Vec<Pcm>,
     pub unknown_delay: bool,
 }
 
@@ -76,7 +79,7 @@ pub struct StemSummary {
 
 impl Stem {
     fn frames(&self) -> usize {
-        self.channels.first().map_or(0, Vec::len)
+        self.channels.first().map_or(0, Pcm::frames)
     }
 }
 
@@ -88,22 +91,22 @@ impl Song {
 
     pub fn bytes(&self) -> u64 {
         let channels = self.stems.iter().flat_map(|stem| &stem.channels);
-        channels.map(|c| size_of_val(c.as_slice()) as u64).sum()
+        channels.map(|c| c.bytes().len() as u64).sum()
     }
 
     /// Asks the system to keep the song in physical memory. If it refuses, `pin` tells why.
     pub fn keep_in_memory(&self) {
         let channels = self.stems.iter().flat_map(|stem| &stem.channels);
-        self.pin.pin(channels.map(Vec::as_slice));
+        self.pin.pin(channels.map(Pcm::bytes));
     }
 
-    /// Reads one sample from each memory page, so the system does not page the song out to disk.
+    /// Reads one byte from each memory page, so the system does not page the song out to disk.
     /// For when it cannot be pinned.
     pub fn touch(&self) {
-        const PAGE_SAMPLES: usize = 4096 / size_of::<f32>();
+        const PAGE: usize = 4096;
         for channel in self.stems.iter().flat_map(|stem| &stem.channels) {
-            for sample in channel.iter().step_by(PAGE_SAMPLES) {
-                std::hint::black_box(*sample);
+            for byte in channel.bytes().iter().step_by(PAGE) {
+                std::hint::black_box(*byte);
             }
         }
     }
@@ -234,6 +237,8 @@ pub enum LoadError {
     Folder(#[from] std::io::Error),
     #[error("the folder contains no WAV, AIFF, FLAC or MP3 files")]
     NoStems,
+    #[error("the folder has {0} tracks, but a song can have up to {MAX_TRACKS}")]
+    TooManyTracks(usize),
     #[error("no file could be loaded:\n{}", .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"))]
     AllRejected(Vec<RejectedFile>),
     #[error("memory ran out while loading")]
@@ -254,6 +259,9 @@ impl Explain for LoadError {
                 Message::new("load.folder", self).with("detail", error.to_string())
             }
             Self::NoStems => Message::new("load.noStems", self),
+            Self::TooManyTracks(count) => Message::new("load.tooManyTracks", self)
+                .with("count", count)
+                .with("max", MAX_TRACKS),
             Self::AllRejected(files) => Message::new("load.allRejected", self).with("files", files),
             Self::OutOfMemory => Message::new("load.outOfMemory", self),
             Self::NotEnoughMemory { required, usable } => {
@@ -352,7 +360,7 @@ pub fn load_sound(path: &Path, sample_rate: u32) -> Result<Vec<f32>, RejectedFil
         if info.frames > MAX_SOUND_SECONDS * u64::from(info.sample_rate) {
             return Err(StemError::TooLong);
         }
-        let channels = decode::decode(path, &info, &cancel, |_| {})?;
+        let channels: Vec<Vec<f32>> = decode::decode(path, &info, &cancel, |_| {})?;
         let scale = 1.0 / channels.len() as f32;
         let mut channels = channels.into_iter();
         let mut sound = channels.next().ok_or(StemError::Empty)?;
@@ -368,7 +376,7 @@ pub fn load_sound(path: &Path, sample_rate: u32) -> Result<Vec<f32>, RejectedFil
         // Before resampling, which smears a little of the attack backwards.
         sound.drain(..start);
         if info.sample_rate != sample_rate {
-            let converted =
+            let converted: Vec<Vec<f32>> =
                 resample::resample(vec![sound], info.sample_rate, sample_rate, &cancel, || {})?;
             sound = converted.into_iter().next().ok_or(StemError::Empty)?;
         }
@@ -400,12 +408,13 @@ fn load_stem(
     target_rate: u32,
     cancel: &AtomicBool,
     progress: &mut Progress<impl FnMut(LoadProgress)>,
-) -> Result<Vec<Vec<f32>>, StemError> {
+) -> Result<Vec<Pcm>, StemError> {
     let info = &file.info;
-    let channels = decode::decode(&file.path, info, cancel, |frames| progress.advance(frames))?;
+    let on_frames = |frames| progress.advance(frames);
     if info.sample_rate == target_rate {
-        return Ok(channels);
+        return decode::decode(&file.path, info, cancel, on_frames);
     }
+    let channels = decode::decode(&file.path, info, cancel, on_frames)?;
     let step = info.frames / info.channels as u64;
     resample::resample(channels, info.sample_rate, target_rate, cancel, || {
         progress.advance(step);
@@ -467,7 +476,8 @@ struct FolderFiles {
     rejected: Vec<RejectedFile>,
 }
 
-/// Audio files in the folder, without subfolders, in the order a person would list them.
+/// Audio files in the folder, without subfolders, in the order a person would list them. Too many
+/// are refused here, before any of them is opened: leaving some out could go unnoticed.
 fn list_folder(folder: &Path) -> Result<FolderFiles, LoadError> {
     let mut stems = Vec::new();
     let mut rejected = Vec::new();
@@ -487,6 +497,9 @@ fn list_folder(folder: &Path) -> Result<FolderFiles, LoadError> {
     }
     if stems.is_empty() && rejected.is_empty() {
         return Err(LoadError::NoStems);
+    }
+    if stems.len() > MAX_TRACKS {
+        return Err(LoadError::TooManyTracks(stems.len()));
     }
     stems.sort_by_cached_key(|path| sort_key(file_name(path)));
     Ok(FolderFiles { stems, rejected })
@@ -597,6 +610,12 @@ mod tests {
         load_folder(folder, sample_rate, PLENTY, &AtomicBool::new(false), |_| {})
     }
 
+    fn samples(channel: &Pcm) -> Vec<f32> {
+        (0..channel.frames())
+            .filter_map(|n| channel.get(n))
+            .collect()
+    }
+
     fn pulse(frame: usize, center: usize) -> f32 {
         let distance = frame.abs_diff(center) as f32 / 21.0;
         if distance < 1.0 {
@@ -649,9 +668,9 @@ mod tests {
             for stem in &song.stems {
                 assert_eq!(stem.frames(), frames, "{} at {rate}", stem.name);
                 for channel in &stem.channels {
-                    assert_eq!(channel.len(), frames);
+                    assert_eq!(channel.frames(), frames);
                     assert_eq!(
-                        pulse_position(channel),
+                        pulse_position(&samples(channel)),
                         rate as usize / 4,
                         "{} at {rate}",
                         stem.name
@@ -705,6 +724,56 @@ mod tests {
                 "10 Bass.wav"
             ]
         );
+    }
+
+    #[test]
+    fn a_folder_with_too_many_tracks_is_refused_before_loading() {
+        let dir = TempDir::new();
+        for index in 0..MAX_TRACKS {
+            pulse_wav(&dir.join(&format!("{index}.wav")), 48_000, 100, 50);
+        }
+        // It is not a track, so it does not count.
+        std::fs::write(dir.join("extra.m4a"), b"").expect("write");
+        assert_eq!(list_stems(dir.path()).expect("list").len(), MAX_TRACKS);
+        assert_eq!(
+            load(dir.path(), 48_000).expect("load").stems.len(),
+            MAX_TRACKS
+        );
+
+        std::fs::write(dir.join("one more.wav"), b"").expect("write");
+
+        for result in [
+            list_stems(dir.path()).map(|_| ()),
+            load(dir.path(), 48_000).map(|_| ()),
+        ] {
+            assert!(matches!(result, Err(LoadError::TooManyTracks(33))));
+        }
+    }
+
+    #[test]
+    fn songs_are_stored_in_24_bits_unless_that_would_clip_them() {
+        let dir = TempDir::new();
+        pulse_wav(&dir.join("1 plain.wav"), 48_000, 1000, 500);
+        let spec = WavSpec {
+            channels: 2,
+            sample_rate: 48_000,
+            bits_per_sample: 32,
+            sample_format: SampleFormat::Float,
+        };
+        // Only the right channel goes above 0 dBFS.
+        write_wav(&dir.join("2 loud.wav"), spec, 1000, |frame, channel| {
+            pulse(frame, 500) * [1.0, 2.0][channel]
+        });
+
+        let song = load(dir.path(), 48_000).expect("load");
+
+        let [plain, loud] = &song.stems[..] else {
+            panic!("two stems");
+        };
+        assert!(matches!(plain.channels[..], [Pcm::Packed(_)]));
+        assert!(matches!(loud.channels[..], [Pcm::Packed(_), Pcm::Float(_)]));
+        assert!((loud.channels[1].get(500).expect("peak") - 1.6).abs() < 1e-6);
+        assert_eq!(song.bytes(), 1000 * (3 + 3 + 4));
     }
 
     #[test]
@@ -815,7 +884,7 @@ mod tests {
 
         assert!(matches!(
             error,
-            LoadError::NotEnoughMemory { required: 4000, .. }
+            LoadError::NotEnoughMemory { required: 3000, .. }
         ));
         assert_eq!(progress, 0);
     }
@@ -856,7 +925,7 @@ mod tests {
             sample_rate: 48_000,
             stems: vec![Stem {
                 name: "a.mp3".into(),
-                channels: vec![vec![0.0; 3]; 2],
+                channels: vec![Pcm::Float(vec![0.0; 3]), Pcm::Float(vec![0.0; 3])],
                 unknown_delay: true,
             }],
             rejected_files: vec![RejectedFile {
@@ -901,14 +970,14 @@ mod tests {
         let song = load_folder(Path::new(&folder), rate, available, &cancel, |progress| {
             println!("{:3.0}% {}", progress.fraction * 100.0, progress.stem);
         });
-        let summary = song.unwrap_or_else(|error| panic!("{error}")).summary();
+        let song = song.unwrap_or_else(|error| panic!("{error}"));
+        let summary = song.summary();
 
-        let samples: usize = summary.stems.iter().map(|s| s.frames * s.channels).sum();
         println!("{summary:#?}");
         println!(
             "{:.1} s of music, {} MB, loaded in {:.2?}",
             summary.frames as f64 / f64::from(rate),
-            samples * size_of::<f32>() / 1_000_000,
+            song.bytes() / 1_000_000,
             start.elapsed()
         );
     }

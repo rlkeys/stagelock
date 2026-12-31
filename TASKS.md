@@ -154,13 +154,14 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - Keep the current and the next song locked in physical memory, without blocking the callback. If the system refuses, warn and go on as today.
   - Test it with the memory under pressure and a long pause.
 
-- [ ] **2.1c Track Limit:** (Requested on 2026-12-31.)
+- [x] **2.1c Track Limit:** (Requested and tested on 2026-12-31. The 30 min soak passed; results in `docs/manual-tests.md`.)
   - Up to 32 tracks per song, mono or stereo, the same as Stage Traxx 4. A song with more is refused before loading, saying how many it has and the limit: no track is ever left out in silence.
   - Songs stay whole in memory. 32 stereo tracks of 5 min at 48 kHz take 3.7 GB, so the current and the next one do not always fit in a computer with 16 GB. Assess storing them in 24 bits (2.8 GB) and measure what it costs in the callback.
     - Only the storage changes: the mix stays in 32-bit float. Files in 16 or 24 bits lose nothing.
     - A track with peaks above 0 dBFS, possible in MP3, in float files and after resampling, stays in 32-bit float: 24 bits would clip it.
   - Prove the choice: play the same song in StageLock and in REAPER while another program writes to the disk nonstop, and compare the glitches. On 2026-12-31, reading 64 stereo tracks from a SATA SSD (Crucial BX500) was 16 times faster than needed with the disk free, but fell to 1 MB/s in that situation, in one run of 15 s.
   - The processing is not what limits it: 128 mono tracks took 4% of a 320-frame buffer at worst, in a short test without an interface on 2026-12-31.
+  - **Results of 2026-12-31** (details in `docs/manual-tests.md`): stored in 24 bits. With 32 stereo tracks, the callback takes 0.8% of a 320-frame buffer on average, against 0.5% in 32-bit float. With the disk busy, StageLock had no glitches in 3 rounds of 30 s; REAPER had 9 and 2 disk underruns in two of them and got stuck in the other.
   - **Postponed:** reading from the disk what does not fit in memory. Assess it again if real shows need more than 32 tracks or often run out of memory.
 
 - [ ] **2.2 Check of the Whole Show:**
@@ -207,7 +208,7 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
 
 - [ ] **2.8 Large Shows and Live Changes:**
   - The size of the show must not be limited by RAM: only the current song and the upcoming ones that fit stay in memory. Test it with a setlist much larger than the memory.
-  - Live order changes: measure the time to load a song out of sequence and, if it is long, keep an already converted version on disk.
+  - Live order changes: measure the time to load a song out of sequence (the soak of 2.1c loaded 2175 songs in 30 min, against 3298 before the 24-bit storage: check whether the conversion is the cause) and, if it is long, keep an already converted version on disk.
 
 - [ ] **2.9 Phase 2 Acceptance:**
   - Rehearse a whole show from a saved setlist, with real songs and an operator: automatic joins, order changes, jumps to markers and Live Rescue.

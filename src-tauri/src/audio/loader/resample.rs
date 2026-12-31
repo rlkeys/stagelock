@@ -6,6 +6,7 @@ use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Resampler};
 
 use super::StemError;
+use super::pcm::Channel;
 
 /// Input frames per block. Large blocks give a more precise filter; the latency they add does not
 /// matter here.
@@ -22,13 +23,13 @@ pub fn resampled_frames(frames: u64, from: u32, to: u32) -> u64 {
 }
 
 /// Converts one channel at a time and frees each original as soon as it is done.
-pub fn resample(
+pub fn resample<C: Channel>(
     channels: Vec<Vec<f32>>,
     from: u32,
     to: u32,
     cancel: &AtomicBool,
     mut on_channel: impl FnMut(),
-) -> Result<Vec<Vec<f32>>, StemError> {
+) -> Result<Vec<C>, StemError> {
     let internal = |error: String| StemError::Internal(error);
     let mut resampler = Fft::<f32>::new_custom(
         from as usize,
@@ -64,8 +65,9 @@ pub fn resample(
             .map_err(|error| internal(error.to_string()))?;
         resampler.reset();
 
-        output.truncate(frames);
-        converted.push(output);
+        let mut channel = C::reserved(frames)?;
+        channel.append(output.get(..frames).unwrap_or(&output))?;
+        converted.push(channel);
         on_channel();
     }
     Ok(converted)
@@ -151,7 +153,7 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let mut finished = 0;
 
-        let output = resample(
+        let output: Vec<Vec<f32>> = resample(
             vec![tone.clone(), vec![0.0; 10_000], tone],
             44_100,
             48_000,
@@ -167,7 +169,7 @@ mod tests {
 
     #[test]
     fn stops_when_cancelled() {
-        let result = resample(
+        let result = resample::<Vec<f32>>(
             vec![vec![0.0; 100]],
             44_100,
             48_000,

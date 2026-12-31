@@ -29,6 +29,11 @@ Run `pnpm tauri dev --no-watch`. Without `--no-watch`, saving any file of the ba
 5. Set the current song to play the next one right away, then after a gap of 3 seconds, and let it end each time. With "Stop", the next one is ready and only starts with Play. Each song has its own click: turn it on in both.
 6. Turn the life tone on at output 1 or 2 and add a song: no output is suggested.
 
+### Track limit
+
+1. Choose a folder with 33 audio files: it is refused at once, with the number of tracks and the limit, and nothing enters the list.
+2. Remove one file and choose it again: the 32 tracks are listed and the song loads.
+
 ### Save and open the show
 
 1. With two songs, each with its own outputs, volumes, click and end, save the show. "Saved" appears. Change a volume: "Changes not saved" appears.
@@ -161,6 +166,36 @@ node scripts/acceptance.mjs --device "asio:<driver>" --disconnect
 | 2026-12-31 | 0.1.0 (`19b9167`) | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 320 frames | Save and open the show, driven by a script | Passed: 40 saves while playing, no late callbacks or xruns, worst load 2.5%. New and Open refused while playing, only the new show sounds after a paused one, a moved folder opens, a damaged file is refused and nothing is lost on closing |
 | 2026-12-31 | 0.1.0 (`19b9167`) | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 320 frames | 30 min soak of the engine | Passed: 3298 songs loaded, no late callbacks or xruns, worst load 8.7%, longest stall 8 ms |
 | 2026-12-31 | 0.1.0 (`19b9167`) | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 320 frames | 2 h, then 30 min under load | Passed: 58 song changes and 590 actions, no late callbacks or xruns, worst load 11.8%. Memory: app 1116 to 1117 MB, WebView 189 to 192 MB |
+| 2026-12-31 | 0.1.0 with the changes of task 2.1c | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 320 frames | 30 min soak of the engine | Passed: 2175 songs loaded, no late callbacks or xruns, worst load 5.5%, longest stall 8.1 ms |
+
+### Glitches while another program writes to the disk
+
+Plays the same song of 32 stereo tracks in StageLock and in REAPER, in turns, while another program writes to the same disk without stopping. It takes about 7 minutes, sounds very quiet and uses about 1.5 GB in `src-tauri/target/acceptance`. REAPER opens with settings of its own, so yours do not change, and closes by itself: do not end it by force.
+
+```sh
+node scripts/acceptance.mjs --device "asio:<driver>" --reaper "C:/Program Files/REAPER (x64)/reaper.exe"
+```
+
+StageLock loads the song before the writing starts, as before a show: the test does not measure how long the next song takes to load with the disk busy.
+
+Results of 2026-12-31, with the DUO-CAPTURE EX on ASIO at 48 kHz and 320 frames, and the files on a SATA SSD (Crucial BX500). REAPER 7.86 with its default settings, 30 s in each round:
+
+| Round | StageLock | REAPER |
+| --- | --- | --- |
+| 1 | No late callbacks or xruns, worst load 3.6% | Its position advanced only 3.1 s in the 30 s. It reported no failures, but the count is not valid; the cause was not investigated |
+| 2 | No late callbacks or xruns, worst load 4.0% | 9 disk underruns |
+| 3 | No late callbacks or xruns, worst load 3.8% | 2 disk underruns |
+
+The script looks at REAPER's last failure many times per second, so failures too close together count as one.
+
+### Cost of storing the songs in 24 bits
+
+Time of the callback with 32 stereo tracks, without an interface, on an Intel i5-10210U, on 2026-12-31. Buffer of 320 frames at 48 kHz, 20 s of music, 3 runs of each. Repeat it, in `src-tauri`, with `cargo test --release --lib -- --ignored --nocapture storage_cost`.
+
+| Storage | Memory for 5 min | Average | Worst |
+| --- | --- | --- | --- |
+| 32-bit float | 3.7 GB | 0.44 to 0.55% of the deadline | 3.14% |
+| 24 bits | 2.8 GB | 0.82 to 0.87% of the deadline | 2.52% |
 
 ### Compared with REAPER
 

@@ -23,6 +23,8 @@ How StageLock is built and the decisions that are not obvious from the code. The
 ## Sequence and timeline
 - **While a song is playing, jumps, markers and corrections wait for the bar or, if the operator chooses, for the next beat.** Only Stop and Pause are immediate.
 - The current and the next song are pinned in physical memory (`loader/pin.rs`), so a long pause cannot send them to the disk. Only them: the rest of the memory stays free for the system. If Windows refuses, the operator is warned, the songs are read every 30 s and it is asked again.
+- A song has up to 32 tracks, mono or stereo. A folder with more is refused before any file is opened, never loaded in part.
+- Songs are stored in 24 bits (`loader/pcm.rs`), which takes 25% less memory than `f32` and loses nothing from files of up to 24 bits. The mix is in `f32`, and the callback converts each sample as it reads it. A channel with peaks above 0 dBFS stays in `f32`: 24 bits would clip it.
 - A song that is not ready is never skipped, and nothing starts by itself after a stop caused by it.
 - Tracks are bound to outputs by **file name**, never by index: a missing file would send the guide to the audience.
 - The callback advances through the queue by itself. The `Engine` only finds out later (`Control::sync`), so commands about a song carry its `SongId`.

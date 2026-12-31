@@ -4,6 +4,7 @@ use sysinfo::{MemoryRefreshKind, System};
 
 use super::LoadError;
 use super::decode::StemInfo;
+use super::pcm::Packed;
 use super::resample::resampled_frames;
 
 /// RAM that must be left for the system and the app's other buffers.
@@ -30,25 +31,29 @@ pub fn with_reserve(bytes: u64) -> u64 {
     bytes.saturating_add(RESERVE_BYTES)
 }
 
-fn pcm_bytes(frames: u64, channels: usize) -> u64 {
+fn pcm_bytes<T>(frames: u64, channels: usize) -> u64 {
     frames
         .saturating_mul(channels as u64)
-        .saturating_mul(size_of::<f32>() as u64)
+        .saturating_mul(size_of::<T>() as u64)
 }
 
-/// Peak RAM of a load: all final buffers plus the largest original being resampled, since stems are
-/// processed one at a time.
+/// Peak RAM of a load: all final buffers, in 24 bits, plus what resampling the largest stem takes,
+/// since they are processed one at a time. A stem with peaks above 0 dBFS takes a third more, which
+/// is only known after decoding it: the memory is checked again before each stem.
 pub fn required_bytes<'a>(stems: impl IntoIterator<Item = &'a StemInfo>, target_rate: u32) -> u64 {
     let mut total = 0_u64;
-    let mut largest_source = 0;
+    let mut largest_work = 0;
     for stem in stems {
         let frames = resampled_frames(stem.frames, stem.sample_rate, target_rate);
-        total = total.saturating_add(pcm_bytes(frames, stem.channels));
+        total = total.saturating_add(pcm_bytes::<Packed>(frames, stem.channels));
         if stem.sample_rate != target_rate {
-            largest_source = largest_source.max(pcm_bytes(stem.frames, stem.channels));
+            // The original and one converted channel at a time.
+            let work = pcm_bytes::<f32>(stem.frames, stem.channels)
+                .saturating_add(pcm_bytes::<f32>(frames, 1));
+            largest_work = largest_work.max(work);
         }
     }
-    total.saturating_add(largest_source)
+    total.saturating_add(largest_work)
 }
 
 pub fn check_budget(required: u64, available: u64) -> Result<(), LoadError> {
@@ -78,11 +83,11 @@ mod tests {
     fn counts_every_final_buffer() {
         let stems = vec![stem(48_000, 2, 5 * 60 * 48_000); 12];
 
-        assert_eq!(required_bytes(&stems, 48_000), 1_382_400_000);
+        assert_eq!(required_bytes(&stems, 48_000), 1_036_800_000);
     }
 
     #[test]
-    fn adds_only_the_largest_original_when_resampling() {
+    fn adds_only_the_largest_stem_being_resampled() {
         let stems = [
             stem(44_100, 1, 44_100),
             stem(44_100, 2, 44_100),
@@ -91,7 +96,7 @@ mod tests {
 
         assert_eq!(
             required_bytes(&stems, 48_000),
-            (48_000 * 5 + 44_100 * 2) * 4
+            48_000 * 5 * 3 + (44_100 * 2 + 48_000) * 4
         );
     }
 

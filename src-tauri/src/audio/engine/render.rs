@@ -793,6 +793,7 @@ mod tests {
     use crate::audio::click::tests::test_click;
     use crate::audio::engine::mixer::{MixControls, OutputRoute, TrackSettings};
     use crate::audio::engine::timeline::{Action, Timeline};
+    use crate::audio::loader::pcm::Pcm;
     use crate::audio::loader::{Song, Stem};
     use TransportState::{Paused, Playing, Stopped, Waiting};
 
@@ -806,7 +807,7 @@ mod tests {
                 .into_iter()
                 .map(|channels| Stem {
                     name: String::new(),
-                    channels,
+                    channels: channels.into_iter().map(Pcm::Float).collect(),
                     unknown_delay: false,
                 })
                 .collect(),

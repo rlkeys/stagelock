@@ -670,6 +670,7 @@ mod tests {
     use crate::audio::engine::clock::TransportState;
     use crate::audio::engine::mixer::{OutputRoute, TrackSettings};
     use crate::audio::engine::output::simulated::{self, SimulatedDevice};
+    use crate::audio::loader::pcm::Pcm;
     use crate::audio::loader::{Song, Stem};
 
     const RATE: u32 = 48_000;
@@ -761,7 +762,7 @@ mod tests {
             sample_rate: RATE,
             stems: vec![Stem {
                 name: String::new(),
-                channels: vec![samples],
+                channels: vec![Pcm::Float(samples)],
                 unknown_delay: false,
             }],
             rejected_files: Vec::new(),

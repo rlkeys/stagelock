@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::clock::SongId;
 use super::timeline::Timeline;
 use crate::audio::click::ClickTrack;
+use crate::audio::loader::pcm::{Pcm, Sample};
 use crate::audio::loader::{Song, Stem};
 
 /// About +6 dB.
@@ -151,11 +152,11 @@ impl Crossfade {
         at(position) * (1.0 - weight) + incoming * weight
     }
 
-    fn sample(&self, channel: &[f32], position: u64) -> f32 {
+    fn sample(&self, channel: &Pcm, position: u64) -> f32 {
         let at = |frame| {
             let frame = usize::try_from(frame).ok();
             let sample = frame.and_then(|frame| channel.get(frame));
-            sample.copied().unwrap_or(0.0)
+            sample.unwrap_or(0.0)
         };
         self.blend(at, position)
     }
@@ -387,10 +388,36 @@ impl TrackMix {
             self.write(segment, channels, samples);
             return;
         }
+        // The type is resolved here, once per stretch, and not at every sample.
+        match (left, right) {
+            (Pcm::Packed(left), Pcm::Packed(right)) => {
+                self.write_stored(segment, channels, start, left, right);
+            }
+            (Pcm::Float(left), Pcm::Float(right)) => {
+                self.write_stored(segment, channels, start, left, right);
+            }
+            (Pcm::Packed(left), Pcm::Float(right)) => {
+                self.write_stored(segment, channels, start, left, right);
+            }
+            (Pcm::Float(left), Pcm::Packed(right)) => {
+                self.write_stored(segment, channels, start, left, right);
+            }
+        }
+    }
+
+    fn write_stored(
+        &self,
+        segment: &mut [f32],
+        channels: usize,
+        start: usize,
+        left: &[impl Sample],
+        right: &[impl Sample],
+    ) {
         // A stem shorter than the song may have ended already.
-        let left = left.get(start..).unwrap_or_default();
-        let right = right.get(start..).unwrap_or_default();
-        let samples = left.iter().copied().zip(right.iter().copied());
+        let left = left.get(start..).unwrap_or_default().iter();
+        let right = right.get(start..).unwrap_or_default().iter();
+        let samples = left.zip(right);
+        let samples = samples.map(|(left, right)| (left.value(), right.value()));
         self.write(segment, channels, samples);
     }
 
@@ -433,6 +460,7 @@ impl TrackMix {
 mod tests {
     use super::OutputRoute::{Mono, Pair};
     use super::*;
+    use crate::audio::loader::pcm::stored;
 
     const RATE: u32 = 48_000;
     const RAMP: usize = 480;
@@ -450,7 +478,10 @@ mod tests {
     fn deck(tracks: &[(&[f32], TrackSettings)]) -> Deck {
         let stems = tracks.iter().map(|(values, _)| Stem {
             name: String::new(),
-            channels: values.iter().map(|&value| vec![value; 10_000]).collect(),
+            channels: values
+                .iter()
+                .map(|&v| Pcm::Float(vec![v; 10_000]))
+                .collect(),
             unknown_delay: false,
         });
         let song = Song {
@@ -563,6 +594,51 @@ mod tests {
             let out = render(&mut deck(&[(&[1.0], track(0)), (&[1.0], track(1))]), 1, 2);
             assert_eq!([out[0] == 1.0, out[1] == 1.0], audible, "{flags:?}");
         }
+    }
+
+    #[test]
+    fn sounds_the_same_however_the_channels_are_stored() {
+        let wave = |step: usize| -> Vec<f32> {
+            let samples = (0..2000).map(|n| (n * step % 4096) as f32 / 4096.0 - 0.5);
+            samples.collect()
+        };
+        let (left, right) = (wave(7), wave(31));
+        let render = |channels: Vec<Pcm>| {
+            let song = Song {
+                sample_rate: RATE,
+                stems: vec![Stem {
+                    name: String::new(),
+                    channels,
+                    unknown_delay: false,
+                }],
+                rejected_files: Vec::new(),
+                pin: Default::default(),
+            };
+            let controls = Arc::new(MixControls::new(&[to(Pair(0))]));
+            let song = Arc::new(song);
+            let mut deck = Deck::new(SongId::FIRST, song, controls, Arc::default(), None);
+            // Past the end of the song and, in the second one, during a jump.
+            let mut out = vec![0.0; 2 * 1500 + 2 * 100];
+            let (plain, jump) = out.split_at_mut(2 * 1500);
+            let crossfade = Crossfade {
+                at: 1100,
+                to: 200,
+                frames: 100,
+            };
+            assert_no_alloc::assert_no_alloc(|| {
+                deck.mix(700, plain, 2, None);
+                deck.mix(1000, jump, 2, Some(crossfade));
+            });
+            out
+        };
+        let float = |samples: &[f32]| Pcm::Float(samples.to_vec());
+
+        let expected = render(vec![float(&left), float(&right)]);
+
+        assert_eq!(expected[..2], [left[700], right[700]]);
+        assert!(render(vec![stored(&left), stored(&right)]) == expected);
+        assert!(render(vec![stored(&left), float(&right)]) == expected);
+        assert!(render(vec![float(&left), stored(&right)]) == expected);
     }
 
     #[test]

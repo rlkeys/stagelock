@@ -13,6 +13,7 @@ use symphonia::core::formats::{FormatReader, Track, TrackType};
 use symphonia::core::io::MediaSourceStream;
 
 use super::StemError;
+use super::pcm::Channel;
 
 const SAMPLE_RATES: std::ops::RangeInclusive<u32> = 8_000..=384_000;
 
@@ -135,14 +136,14 @@ fn count_frames(
     Ok(total)
 }
 
-/// Decodes the whole file to planar `f32`, at the original rate. Any unreadable stretch is an
+/// Decodes the whole file, one buffer per channel, at the original rate. Any unreadable stretch is an
 /// error: skipping it would make the rest of the stem early relative to the others.
-pub fn decode(
+pub fn decode<C: Channel>(
     path: &Path,
     info: &StemInfo,
     cancel: &AtomicBool,
     mut on_frames: impl FnMut(u64),
-) -> Result<Vec<Vec<f32>>, StemError> {
+) -> Result<Vec<C>, StemError> {
     let mut source = open(path)?;
     // `gapless` mode would cut the end of MP3s whose length is estimated; the trimming is done
     // here.
@@ -151,12 +152,9 @@ pub fn decode(
         symphonia::default::get_codecs().make_audio_decoder(&source.params, &options)?;
 
     let frames = usize::try_from(info.frames).map_err(|_| StemError::OutOfMemory)?;
-    let mut channels = vec![Vec::new(); info.channels];
-    for channel in &mut channels {
-        channel
-            .try_reserve_exact(frames)
-            .map_err(|_| StemError::OutOfMemory)?;
-    }
+    let mut channels = (0..info.channels)
+        .map(|_| C::reserved(frames))
+        .collect::<Result<Vec<_>, _>>()?;
 
     let mut block: Vec<Vec<f32>> = Vec::new();
     let mut skip = info.delay;
@@ -181,14 +179,14 @@ pub fn decode(
         skip -= start as u64;
         let mut kept = 0;
         for (channel, samples) in channels.iter_mut().zip(&mut block) {
-            let end = length.min(start + (frames - channel.len()));
+            let end = length.min(start + (frames - channel.frames()));
             for sample in &mut samples[start..end] {
                 if !sample.is_finite() {
                     *sample = 0.0;
                     invalid_samples += 1;
                 }
             }
-            channel.extend_from_slice(&samples[start..end]);
+            channel.append(&samples[start..end])?;
             kept = end - start;
         }
         on_frames(kept as u64);
@@ -516,7 +514,7 @@ mod tests {
             Err(StemError::Cancelled)
         ));
         assert!(matches!(
-            decode(&path, &info, &cancelled, |_| {}),
+            decode::<Vec<f32>>(&path, &info, &cancelled, |_| {}),
             Err(StemError::Cancelled)
         ));
     }

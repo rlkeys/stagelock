@@ -218,6 +218,7 @@ export const ptMessages: Record<string, string> = {
     "a música precisa de {required} MB de memória, mas só {usable} MB podem ser usados",
   "load.outOfMemory": "a memória acabou durante o carregamento",
   "load.sampleRate": "taxa de amostragem não suportada: {rate} Hz",
+  "load.tooManyTracks": "a pasta tem {count} faixas, mas uma música pode ter no máximo {max}",
 
   "output.device": "não foi possível abrir a saída de áudio: {detail}",
   "output.driver": "a interface de áudio não está pronta: {reason}",

@@ -17,7 +17,7 @@ impl SongPin {
     }
 
     /// Pins these buffers, unless they already are.
-    pub fn pin<'a>(&self, buffers: impl Iterator<Item = &'a [f32]>) {
+    pub fn pin<'a>(&self, buffers: impl Iterator<Item = &'a [u8]>) {
         let mut state = self.state();
         if !matches!(*state, Some(Ok(_))) {
             *state = Some(Pin::new(buffers));
@@ -80,7 +80,7 @@ mod system {
     }
 
     impl Pin {
-        pub fn new<'a>(buffers: impl Iterator<Item = &'a [f32]>) -> io::Result<Self> {
+        pub fn new<'a>(buffers: impl Iterator<Item = &'a [u8]>) -> io::Result<Self> {
             let ranges = page_ranges(buffers);
             let reserved = ranges.iter().map(|(start, end)| end - start).sum();
             change_reserve(|pinned| pinned + reserved)?;
@@ -121,7 +121,7 @@ mod system {
 
     /// Pages of the buffers, without repeating one shared by two of them: Windows does not count
     /// how many times a page was pinned.
-    fn page_ranges<'a>(buffers: impl Iterator<Item = &'a [f32]>) -> Vec<(usize, usize)> {
+    fn page_ranges<'a>(buffers: impl Iterator<Item = &'a [u8]>) -> Vec<(usize, usize)> {
         let mut ranges: Vec<_> = buffers
             .filter(|buffer| !buffer.is_empty())
             .map(|buffer| {
@@ -174,10 +174,10 @@ mod system {
 
         #[test]
         fn buffers_that_share_pages_become_one_range() {
-            let samples = vec![0.0_f32; 8 * PAGE];
+            let samples = vec![0_u8; 32 * PAGE];
             let (first, rest) = samples.split_at(100);
-            let (second, rest) = rest.split_at(PAGE);
-            let far = &rest[4 * PAGE..];
+            let (second, rest) = rest.split_at(4 * PAGE);
+            let far = &rest[16 * PAGE..];
 
             let ranges = page_ranges([far, second, &[], first].into_iter());
 
@@ -195,7 +195,7 @@ struct Pin;
 
 #[cfg(not(windows))]
 impl Pin {
-    fn new<'a>(_: impl Iterator<Item = &'a [f32]>) -> io::Result<Self> {
+    fn new<'a>(_: impl Iterator<Item = &'a [u8]>) -> io::Result<Self> {
         Err(io::ErrorKind::Unsupported.into())
     }
 }
@@ -212,13 +212,13 @@ mod tests {
     use super::system::PAGE;
     use super::*;
     use crate::audio::loader::memory;
+    use crate::audio::loader::pcm::bytes_of;
 
     /// Whether every page is in the physical memory of the process.
-    fn resident(buffer: &[f32]) -> bool {
-        let pages = buffer.iter().step_by(PAGE / size_of::<f32>());
-        pages.into_iter().all(|sample| {
+    fn resident(buffer: &[u8]) -> bool {
+        buffer.iter().step_by(PAGE).all(|byte| {
             let mut page = PSAPI_WORKING_SET_EX_INFORMATION {
-                VirtualAddress: std::ptr::from_ref(sample).cast_mut().cast(),
+                VirtualAddress: std::ptr::from_ref(byte).cast_mut().cast(),
                 ..Default::default()
             };
             let size = size_of_val(&page) as u32;
@@ -240,7 +240,7 @@ mod tests {
     #[test]
     fn only_pinned_memory_stays_when_the_system_asks_for_it_back() {
         // More than one chunk each, and not a whole number of them.
-        let (kept, other) = (vec![0.5_f32; 700_000], vec![0.5_f32; 700_000]);
+        let (kept, other) = (vec![1_u8; 2_800_000], vec![1_u8; 2_800_000]);
         let pin = SongPin::default();
         pin.pin([kept.as_slice()].into_iter());
         assert_eq!(pin.refusal(), None);
@@ -264,7 +264,7 @@ mod tests {
         assert!(pin.was_tried() && !pin.is_pinned());
         assert!(pin.refusal().is_some());
 
-        let samples = vec![0.5_f32; 700_000];
+        let samples = vec![1_u8; 2_800_000];
         pin.pin([samples.as_slice()].into_iter());
         assert!(pin.is_pinned());
         assert_eq!(pin.refusal(), None);
@@ -299,7 +299,7 @@ mod tests {
         let (pinned, other) = (song(), song());
         let pin = SongPin::default();
         let start = Instant::now();
-        pin.pin(pinned.iter().map(Vec::as_slice));
+        pin.pin(pinned.iter().map(|channel| bytes_of(channel)));
         println!("pinned in {:?}: {:?}", start.elapsed(), pin.refusal());
         assert!(pin.is_pinned());
         // What Windows does to the memory of a program left aside, before moving it to the disk.
@@ -348,7 +348,7 @@ mod tests {
             resume(&other)
         );
         println!("deadline: {deadline:?}");
-        assert!(pinned.iter().all(|channel| resident(channel)));
+        assert!(pinned.iter().all(|channel| resident(bytes_of(channel))));
         assert!(worst < deadline / 2);
     }
 }
