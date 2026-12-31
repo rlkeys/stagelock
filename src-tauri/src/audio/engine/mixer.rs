@@ -196,6 +196,8 @@ pub struct Deck {
     controls: Arc<MixControls>,
     tracks: Vec<TrackMix>,
     click: Option<(Arc<ClickTrack>, TrackMix)>,
+    /// Whatever its settings, the click does not sound.
+    without_click: bool,
     ramp_frames: u32,
 }
 
@@ -221,6 +223,7 @@ impl Deck {
             controls,
             tracks,
             click,
+            without_click: false,
             ramp_frames,
         };
         deck.read_controls();
@@ -238,7 +241,8 @@ impl Deck {
         let tracks = self.tracks.iter_mut().zip(self.controls.iter());
         let tracks = tracks.map(|(track, settings)| (track, settings, song_gain));
         // The click is not part of the recording: it sounds the same in every song.
-        let click = click.map(|(track, settings)| (track, settings, 1.0));
+        let click_gain = if self.without_click { 0.0 } else { 1.0 };
+        let click = click.map(|(track, settings)| (track, settings, click_gain));
         for (track, settings, song_gain) in tracks.chain(click) {
             let audible = !settings.muted && (settings.solo || !any_solo);
             track.wanted_gain = if audible {
@@ -249,6 +253,12 @@ impl Deck {
             track.wanted_output = settings.output;
             track.aim(self.ramp_frames);
         }
+    }
+
+    /// Silences the click from here on: another song now gives the tempo.
+    pub fn leave_click(&mut self) {
+        self.without_click = true;
+        self.read_controls();
     }
 
     /// Applies the settings immediately. Use only in silence.

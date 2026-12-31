@@ -36,6 +36,8 @@ pub enum AtEnd {
     Continue,
     /// Joins the next song after a silence, in frames.
     ContinueAfter(u64),
+    /// Starts the next song this many frames before the end. This one goes on underneath it.
+    Overlap(u64),
 }
 
 impl AtEnd {
@@ -44,6 +46,7 @@ impl AtEnd {
     pub fn at_rate(self, from: u32, to: u32) -> Self {
         match self {
             Self::ContinueAfter(frames) => Self::ContinueAfter(convert_frame(frames, from, to)),
+            Self::Overlap(frames) => Self::Overlap(convert_frame(frames, from, to)),
             other => other,
         }
     }
@@ -51,8 +54,9 @@ impl AtEnd {
     fn pack(self) -> u64 {
         match self {
             Self::Stop => 0,
-            Self::Continue | Self::ContinueAfter(0) => 1,
+            Self::Continue | Self::ContinueAfter(0) | Self::Overlap(0) => 1,
             Self::ContinueAfter(frames) => (frames << Self::TAG_BITS) | 2,
+            Self::Overlap(frames) => (frames << Self::TAG_BITS) | 3,
         }
     }
 
@@ -60,6 +64,7 @@ impl AtEnd {
         match packed & ((1 << Self::TAG_BITS) - 1) {
             1 => Self::Continue,
             2 => Self::ContinueAfter(packed >> Self::TAG_BITS),
+            3 => Self::Overlap(packed >> Self::TAG_BITS),
             _ => Self::Stop,
         }
     }
@@ -309,6 +314,7 @@ mod tests {
         for at_end in [
             AtEnd::Continue,
             AtEnd::ContinueAfter(RATE.into()),
+            AtEnd::Overlap(RATE.into()),
             AtEnd::Stop,
         ] {
             timeline.set_at_end(at_end);
@@ -356,5 +362,7 @@ mod tests {
         assert_eq!(serde_json::to_value(actions).expect("JSON"), json);
         let after = serde_json::to_value(AtEnd::ContinueAfter(9)).expect("JSON");
         assert_eq!(after, serde_json::json!({ "continueAfter": 9 }));
+        let overlap = serde_json::to_value(AtEnd::Overlap(9)).expect("JSON");
+        assert_eq!(overlap, serde_json::json!({ "overlap": 9 }));
     }
 }

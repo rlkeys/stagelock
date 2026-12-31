@@ -122,6 +122,15 @@ export function rescueTime(
   return ((correctedFrames - pending.arrived) * 1000) / sampleRate + latencyMs;
 }
 
+/** Seconds of silence before the next song. Negative if it starts before the end of this one. */
+export function gapOf({ atEnd, sampleRate }: EntrySettings): number {
+  if (typeof atEnd === "string") {
+    return 0;
+  }
+  const frames = "overlap" in atEnd ? -atEnd.overlap : atEnd.continueAfter;
+  return frames / (sampleRate || 48_000);
+}
+
 /** `problem`: something will not sound, or the show will stop. */
 export function severityOf(entry: EntryStatus): "problem" | "warning" | null {
   const { state, memory, settings } = entry;

@@ -146,6 +146,8 @@ pub struct TransportStatus {
     pub song_frames: Option<u64>,
     /// Silence left before the next song, in the `waiting` state.
     pub wait_frames: u64,
+    /// What is left of the previous song, if it goes on underneath this one. Zero if not.
+    pub ending_frames: u64,
     /// Inside a section that will repeat.
     pub repeating: bool,
     /// Its start and end, also while the jump that starts it waits.
@@ -310,6 +312,8 @@ struct Control {
     /// Returned by the callback, to be freed without holding the lock.
     unused: Vec<Retired>,
     current: Option<Item>,
+    /// Goes on underneath the current one until its end.
+    ending: Option<Item>,
     queue: Vec<Item>,
     /// There are songs after the queue that are not ready yet.
     more_pending: bool,
@@ -332,6 +336,7 @@ impl Default for Control {
             retired: None,
             unused: Vec::new(),
             current: None,
+            ending: None,
             queue: Vec::new(),
             more_pending: false,
             queue_changed: false,
@@ -373,6 +378,7 @@ impl Control {
         // Read before the queue: a list replaced before this read has already been returned.
         let now = clock.now();
         let playing = now.song;
+        self.follow_ending(clock.ending().map(|(song, _)| song));
         if let Some(retired) = &mut self.retired {
             while let Ok(unused) = retired.pop() {
                 if let Retired::Upcoming(list) = &unused {
@@ -403,6 +409,15 @@ impl Control {
             self.send_queue();
         }
         now
+    }
+
+    /// Before the lists are forgotten and the current song changes: it is in one or the other.
+    fn follow_ending(&mut self, ending: Option<SongId>) {
+        if self.ending.as_ref().map(|item| item.id) != ending {
+            let sent = self.sent.iter().flat_map(|list| &list.items);
+            let mut known = self.current.iter().chain(sent);
+            self.ending = known.find(|item| Some(item.id) == ending).cloned();
+        }
     }
 
     fn upcoming(&mut self) -> Option<Box<Upcoming>> {
@@ -531,6 +546,8 @@ impl Engine {
     pub fn close_lost_output(&self, output: OpenOutput) {
         drop(output);
         let now = self.0.clock.now();
+        // Only the current song can go on in the next output.
+        self.0.clock.set_ending(None);
         if now.state.is_running() {
             self.0.clock.set_transport(Transport {
                 state: TransportState::Paused,
@@ -548,6 +565,7 @@ impl Engine {
     }
 
     fn rewind_to(&self, current: Option<&Item>) {
+        self.0.clock.set_ending(None);
         self.0.clock.set_transport(Transport {
             state: TransportState::Stopped,
             song: current.map(|item| item.id),
@@ -822,7 +840,8 @@ impl Engine {
             if !LEVEL_DB.contains(&level_db) {
                 return Err(EngineError::ToneLevel);
             }
-            let mut items = control.current.iter().chain(&control.queue);
+            let playing = control.current.iter().chain(&control.ending);
+            let mut items = playing.chain(&control.queue);
             if items.any(|item| item.setup.uses_output(output)) {
                 return Err(EngineError::OutputInUse(output));
             }
@@ -928,6 +947,11 @@ impl Engine {
         let control = self.control();
         let item = control.current.as_ref()?;
         Some((item.id, item.setup.tag))
+    }
+
+    /// Number given in `setup` to the song that goes on underneath the current one, if any.
+    pub fn ending(&self) -> Option<u32> {
+        self.control().ending.as_ref().map(|item| item.setup.tag)
     }
 
     /// `None` without an open output.
@@ -1189,6 +1213,7 @@ impl Engine {
                 .as_ref()
                 .map(|item| item.setup.song.frames() as u64),
             wait_frames: activity.wait,
+            ending_frames: self.0.clock.ending().map_or(0, |(_, left)| left),
             repeating: activity.repeating,
             section: section.filter(|_| activity.repeating),
             jump_scheduled: activity.jump_scheduled,

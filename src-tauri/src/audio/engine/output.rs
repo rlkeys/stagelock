@@ -493,6 +493,79 @@ mod tests {
         }
     }
 
+    /// Load of the callback with one song and then with two at once, each with 32 stereo tracks,
+    /// which is the most there can be. Without an interface:
+    ///
+    /// `cargo test --release -- --ignored --nocapture overlap_cost`
+    #[test]
+    #[ignore = "measures time, which depends on what else is running"]
+    fn overlap_cost_of_the_largest_songs() {
+        const TRACKS: usize = 32;
+        const BUFFER: usize = 320;
+        const RATE: usize = 48_000;
+        const ALONE: usize = 5 * RATE;
+        const TOGETHER: usize = 15 * RATE;
+        let deadline = BUFFER as f64 / RATE as f64;
+        let engine = Engine::default();
+        let (renderer, commands) = engine.prepare(RATE as u32);
+        let stats = Arc::new(OutputStats::new(2, RATE as u32));
+        engine.connect(commands, RATE as u32, Arc::clone(&stats));
+        let setup = |seed: usize| {
+            let channel = |index: usize| {
+                let samples = 0..ALONE + TOGETHER;
+                let samples = samples.map(|n| (n * (index + seed) % 4096) as f32 / 1e6);
+                stored(&samples.collect::<Vec<_>>())
+            };
+            let stem = |index: usize| Stem {
+                name: String::new(),
+                channels: vec![channel(2 * index), channel(2 * index + 1)],
+                unknown_delay: false,
+            };
+            let song = Arc::new(Song {
+                sample_rate: RATE as u32,
+                stems: (0..TRACKS).map(stem).collect(),
+                rejected_files: Vec::new(),
+                pin: Default::default(),
+            });
+            let tracks = [track(OutputRoute::Pair(0)); TRACKS];
+            let at_end = AtEnd::Overlap(TOGETHER as u64);
+            engine.setup(song, &tracks, &[], at_end, None, 0)
+        };
+        let [first, next] = [7, 11].map(|seed| setup(seed).expect("build"));
+        let mut callback = Callback::new(renderer, stats);
+        let mut out = [0_i32; 2 * BUFFER];
+        for _ in 0..3 {
+            let song = engine.cue(&first).expect("cue");
+            engine
+                .set_queue(song, &[Arc::clone(&next)], false)
+                .expect("queue");
+            engine.play().expect("play");
+            for (name, frames) in [("one song", ALONE), ("two songs", TOGETHER)] {
+                let together = engine.status().ending_frames > 0;
+                assert_eq!(together, name == "two songs");
+                let mut times: Vec<_> = (0..frames / BUFFER)
+                    .map(|_| {
+                        let start = Instant::now();
+                        callback.fill(&mut out);
+                        start.elapsed()
+                    })
+                    .collect();
+                times.sort_unstable();
+                let load = |time: Duration| 100.0 * time.as_secs_f64() / deadline;
+                println!(
+                    "{name}: {:.2}% of the deadline on average, {:.2}% in the slowest 1%, {:.2}% \
+                     at worst",
+                    load(times.iter().sum::<Duration>() / times.len() as u32),
+                    load(times[times.len() * 99 / 100]),
+                    load(times[times.len() - 1]),
+                );
+            }
+            engine.stop().expect("stop");
+            callback.fill(&mut out);
+            engine.collect_unused();
+        }
+    }
+
     fn number(name: &str) -> Option<u32> {
         std::env::var(name).ok()?.parse().ok()
     }
@@ -779,7 +852,12 @@ mod tests {
                         let setup = |index: usize| {
                             let song = Arc::clone(&songs[index % 2]);
                             let click = click(&song);
-                            engine.setup(song, &direct, &[], AtEnd::Continue, click, 0)
+                            // Half of them start over the end of the previous one.
+                            let at_end = match index % 2 {
+                                0 => AtEnd::Overlap(u64::from(request.sample_rate) / 4),
+                                _ => AtEnd::Continue,
+                            };
+                            engine.setup(song, &direct, &[], at_end, click, 0)
                         };
                         let first = actions as usize / 8;
                         let queue = [first + 1, first + 2].map(|i| setup(i).expect("build"));

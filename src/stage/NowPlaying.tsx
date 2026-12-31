@@ -2,8 +2,8 @@ import { type ReactNode, useEffect, useState } from "react";
 import { type EntryStatus, engine, type SongBeats } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { usePolled } from "../polling.ts";
-import { live, useTransport } from "../status.ts";
-import { folderName } from "../units.ts";
+import { live, sequence, useTransport } from "../status.ts";
+import { folderName, gapOf } from "../units.ts";
 import type { Rescue } from "./rescue.ts";
 import { markerTone } from "./tape.ts";
 import { clock, placeAt, tempoAt } from "./timing.ts";
@@ -72,6 +72,13 @@ function Next({
       ? Math.ceil(transport.waitFrames / transport.sampleRate)
       : null,
   );
+  const ending = usePolled(sequence, ({ entries, ending }) => {
+    const song = entries.find(({ id }) => id === ending);
+    return song ? folderName(song.folder) : null;
+  });
+  const left = usePolled(live, ({ transport }) =>
+    Math.ceil(transport.endingFrames / (transport.sampleRate ?? 48_000)),
+  );
   if (!entry) {
     return null;
   }
@@ -89,17 +96,20 @@ function Next({
   if (held) {
     return <span className="text-amber">{t("stage.held")}</span>;
   }
+  if (ending && left) {
+    return t("stage.ending", { name: ending, seconds: left });
+  }
   if (!next) {
     return t("stage.next.last");
   }
-  const { atEnd, sampleRate } = entry.settings;
+  const { atEnd } = entry.settings;
   const name = folderName(next.folder);
-  return typeof atEnd === "object"
-    ? t("stage.next.continueAfter", {
-        seconds: number(atEnd.continueAfter / (sampleRate || 48_000)),
-        name,
-      })
-    : t(`stage.next.${atEnd}`, { name });
+  if (typeof atEnd === "string") {
+    return t(`stage.next.${atEnd}`, { name });
+  }
+  const silence = gapOf(entry.settings);
+  const key = silence < 0 ? "stage.next.overlap" : "stage.next.continueAfter";
+  return t(key, { seconds: number(Math.abs(silence)), name });
 }
 
 function Tempo({ entry }: { entry: EntryStatus }) {

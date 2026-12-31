@@ -17,6 +17,8 @@ use super::timeline::{AtEnd, Repeat, fade_frames};
 const RETIRED_PER_CUE: usize = 2;
 /// The same two songs, and the list of upcoming ones.
 const RETIRED_PER_UNLOAD: usize = 3;
+/// Samples of the previous song faded at a time, on the stack.
+const TAIL_BLOCK: usize = 1024;
 
 pub enum Command {
     Play,
@@ -64,7 +66,8 @@ pub struct Upcoming {
     pub serial: u64,
     /// Current song when the list was built. If it is another one by now, the list is outdated.
     after: SongId,
-    decks: Vec<Deck>,
+    /// Boxed, so that one can leave the list in the callback.
+    decks: Vec<Option<Box<Deck>>>,
     /// Index of the next one. Earlier positions hold songs already played, waiting to be dropped.
     next: usize,
     /// Another song follows these, but it is not ready yet.
@@ -76,10 +79,36 @@ impl Upcoming {
         Self {
             serial,
             after,
-            decks,
+            decks: decks.into_iter().map(|deck| Some(Box::new(deck))).collect(),
             next: 0,
             more_pending,
         }
+    }
+
+    fn next_deck(&mut self) -> Option<&mut Option<Box<Deck>>> {
+        self.decks.get_mut(self.next).filter(|deck| deck.is_some())
+    }
+
+    fn is_next_ready(&self) -> bool {
+        self.next < self.decks.len()
+    }
+}
+
+/// Previous song, which goes on underneath the current one until its end. It ignores its timeline
+/// and Live Rescue, but not Pause and Stop.
+struct Tail {
+    deck: Box<Deck>,
+    /// Next frame to be read.
+    position: u64,
+    /// As in `Renderer`.
+    gain: u32,
+    /// Fading out for good.
+    leaving: bool,
+}
+
+impl Tail {
+    fn is_over(&self) -> bool {
+        self.position >= self.deck.frames || (self.leaving && self.gain == 0)
     }
 }
 
@@ -161,6 +190,7 @@ pub struct Renderer {
     retired: Producer<Retired>,
     clock: Arc<EngineClock>,
     deck: Option<Box<Deck>>,
+    tail: Option<Tail>,
     upcoming: Option<Box<Upcoming>>,
     state: TransportState,
     /// Next frame to be read.
@@ -171,6 +201,9 @@ pub struct Renderer {
     /// Orders received after a jump that is still waiting for the fade: they apply from the
     /// destination on.
     next_detours: Detours,
+    /// The operator has just changed the position, or let the song go on from it. If the next song
+    /// should have started before it, it starts now, as far ahead as it would be.
+    moved: bool,
     /// Song change and jump waiting for the fade-out to finish.
     next_deck: Option<Box<Deck>>,
     /// The current song leaves at the end of the fade, and no other takes its place.
@@ -210,12 +243,14 @@ impl Renderer {
             retired,
             clock,
             deck,
+            tail: None,
             upcoming,
             state,
             position,
             wait: 0,
             detours: Detours::default(),
             next_detours: Detours::default(),
+            moved: false,
             next_deck: None,
             unloading: false,
             jump: None,
@@ -230,6 +265,13 @@ impl Renderer {
     /// Applies pending commands and reads the mixer settings. Call once at the start of each
     /// callback.
     pub fn take_commands(&mut self) {
+        // The change in progress will return a song too.
+        let reserved = usize::from(self.next_deck.is_some() || self.unloading);
+        if self.retired.slots() > reserved
+            && let Some(tail) = self.tail.take_if(|tail| tail.is_over())
+        {
+            self.retire(Retired::Deck(tail.deck));
+        }
         while let Ok(command) = self.commands.peek() {
             let retired = match command {
                 Command::Cue(_) => RETIRED_PER_CUE,
@@ -248,7 +290,9 @@ impl Renderer {
             self.apply(command);
         }
         self.master.read_volumes();
-        for deck in [&mut self.deck, &mut self.next_deck].into_iter().flatten() {
+        let tail = self.tail.as_mut().map(|tail| &mut tail.deck);
+        let decks = [self.deck.as_mut(), self.next_deck.as_mut(), tail];
+        for deck in decks.into_iter().flatten() {
             deck.read_controls();
         }
     }
@@ -256,7 +300,11 @@ impl Renderer {
     fn apply(&mut self, command: Command) {
         match command {
             // While waiting or after the end, there is nothing left to play of the current song.
-            Command::Play if self.state != TransportState::Playing && self.is_at_end() => {
+            Command::Play
+                if self.state != TransportState::Playing
+                    && self.is_at_end()
+                    && !self.is_outlasted() =>
+            {
                 self.advance(TransportState::Playing);
             }
             Command::Play if self.target().is_some() => {
@@ -268,6 +316,7 @@ impl Renderer {
             Command::Play | Command::Pause => {}
             Command::Stop => {
                 self.state = TransportState::Stopped;
+                self.leave_tail();
                 self.jump_to(0);
             }
             Command::Seek { song, frame } if self.is_current(song) => {
@@ -278,6 +327,7 @@ impl Renderer {
             }
             Command::Cue(deck) => {
                 self.state = TransportState::Stopped;
+                self.leave_tail();
                 self.jump_to(0);
                 if let Some(upcoming) = &mut self.upcoming {
                     upcoming.next = upcoming.decks.len();
@@ -290,6 +340,7 @@ impl Renderer {
             }
             Command::Unload => {
                 self.state = TransportState::Stopped;
+                self.leave_tail();
                 self.jump_to(0);
                 self.unloading = true;
                 if let Some(unused) = self.upcoming.take() {
@@ -314,7 +365,9 @@ impl Renderer {
                 }
             }
             Command::ReleaseRepeat => {
+                let detoured = self.is_detoured();
                 self.release_repeat();
+                self.moved |= detoured && !self.is_detoured();
             }
             Command::Hold { song, start, end } if self.is_current(song) => {
                 self.orders().live = Some(LiveRepeat::new((start, end)));
@@ -322,7 +375,11 @@ impl Renderer {
             Command::ScheduleJump { song, jump } if self.is_current(song) => {
                 self.orders().scheduled = Some(jump);
             }
-            Command::CancelJump => self.orders().scheduled = None,
+            Command::CancelJump => {
+                let detoured = self.is_detoured();
+                self.orders().scheduled = None;
+                self.moved |= detoured && !self.is_detoured();
+            }
             Command::Seek { .. } | Command::Hold { .. } | Command::ScheduleJump { .. } => {}
         }
     }
@@ -375,18 +432,27 @@ impl Renderer {
         let mut rest = &mut *out;
         while !rest.is_empty() {
             self.settle();
-            let frames = self.run_length(rest.len() / channels);
+            let (own, tail) = (self.run_length(), self.tail_length());
+            let limit = [own, tail].into_iter().filter(|&frames| frames > 0).min();
+            let available = rest.len() / channels;
+            let frames = limit.map_or(0, |limit| {
+                available.min(usize::try_from(limit).unwrap_or(usize::MAX))
+            });
             if frames == 0 {
                 break;
             }
+            // The current song may stop at the end of this stretch, but not before.
+            let tail_sounds = self.tail_should_sound();
             let Some((run, tail)) = rest.split_at_mut_checked(frames * channels) else {
                 break;
             };
-            if self.state == TransportState::Waiting {
+            if own > 0 && self.state == TransportState::Waiting {
                 self.count_down(frames as u64);
-            } else {
+            } else if own > 0 {
                 self.play(run, channels, frames as u64);
             }
+            // After it, whose fades must not affect the previous song.
+            self.play_tail(run, channels, tail_sounds);
             self.produced += frames as u64;
             rest = tail;
         }
@@ -396,6 +462,9 @@ impl Renderer {
         self.clock.advance_device(total as u64);
         self.clock.set_activity(self.activity());
         self.clock.set_repeating(self.repeating());
+        let tail = self.tail.as_ref().filter(|tail| !tail.leaving);
+        let left = tail.map(|tail| (tail.deck.id, tail.deck.frames.saturating_sub(tail.position)));
+        self.clock.set_ending(left.filter(|(_, left)| *left > 0));
         self.clock.set_transport(Transport {
             state: self.state,
             song: self.target().map(|deck| deck.id),
@@ -508,6 +577,7 @@ impl Renderer {
             }
             if let Some(position) = self.jump.take() {
                 self.position = position;
+                self.moved = true;
                 self.detours = std::mem::take(&mut self.next_detours);
             }
             if let Some(deck) = &mut self.deck {
@@ -515,7 +585,13 @@ impl Renderer {
             }
         }
         // This terminates: each iteration consumes a song from the queue or stops playing.
-        while self.is_sounding() && self.position >= self.song_frames() {
+        while self.is_sounding() {
+            if self.overlap_is_due() && self.start_overlap() {
+                continue;
+            }
+            if self.position < self.song_frames() || self.is_outlasted() {
+                break;
+            }
             self.finish_song();
         }
         if self.is_sounding() && self.position == 0 && self.gain == 0 {
@@ -524,21 +600,173 @@ impl Renderer {
         }
     }
 
+    fn at_end(&self) -> AtEnd {
+        let deck = self.deck.as_ref();
+        deck.map_or(AtEnd::Stop, |deck| deck.timeline.at_end())
+    }
+
+    fn is_next_ready(&self) -> bool {
+        let upcoming = self.upcoming.as_ref();
+        upcoming.is_some_and(|upcoming| upcoming.is_next_ready())
+    }
+
+    /// Whether another song follows, even if it is not ready.
+    fn has_next(&self) -> bool {
+        let upcoming = self.upcoming.as_ref();
+        self.is_next_ready() || upcoming.is_some_and(|upcoming| upcoming.more_pending)
+    }
+
+    /// Frame of the current song where the next one starts, if they overlap.
+    fn overlap_point(&self) -> Option<u64> {
+        match self.at_end() {
+            AtEnd::Overlap(frames) => Some(self.song_frames().saturating_sub(frames)),
+            _ => None,
+        }
+    }
+
+    /// Whether the song will leave its normal course before going on.
+    fn is_detoured(&self) -> bool {
+        let detours = &self.detours;
+        detours.scheduled.is_some()
+            || detours.transition.is_some()
+            || detours.live.is_some_and(|live| !live.released)
+            || self.current_repeat().is_some_and(|r| self.will_repeat(&r))
+    }
+
+    /// Whether the next song starts now, over this one. What the operator ordered comes first, and
+    /// only two songs sound at once. Without an overlap, the next one waits for the end of this one.
+    fn overlap_is_due(&self) -> bool {
+        let reached = self
+            .overlap_point()
+            .is_some_and(|point| self.position == point || (self.moved && self.position > point));
+        reached
+            && self.position < self.song_frames()
+            && self.is_next_ready()
+            && self.tail.as_ref().is_none_or(Tail::is_over)
+            && !self.is_detoured()
+            && self.detours.stop.is_none()
+    }
+
+    /// The next song becomes the current one, and this one goes on underneath it. False if there is
+    /// none.
+    fn start_overlap(&mut self) -> bool {
+        let ahead = self.position - self.overlap_point().unwrap_or(self.position);
+        let Some(queue) = self.upcoming.as_deref_mut() else {
+            return false;
+        };
+        let (Some(slot), Some(deck)) = (queue.next_deck(), &mut self.deck) else {
+            return false;
+        };
+        let Some(next) = slot.take() else {
+            return false;
+        };
+        let mut old = std::mem::replace(deck, next);
+        // One that has ended and could not be returned yet goes back with the queue.
+        *slot = self.tail.take().map(|tail| tail.deck);
+        queue.next += 1;
+        old.leave_click();
+        self.tail = Some(Tail {
+            deck: old,
+            position: self.position,
+            gain: self.gain,
+            leaving: false,
+        });
+        deck.read_controls();
+        deck.skip_ramps();
+        self.position = ahead.min(deck.frames);
+        self.gain = 0;
+        self.detours = Detours::default();
+        self.moved = false;
+        true
+    }
+
+    /// Whether the previous song is still sounding when the show would stop after this one: it stops
+    /// once both have ended.
+    fn is_outlasted(&self) -> bool {
+        let goes_on = match self.at_end() {
+            AtEnd::Stop => false,
+            AtEnd::ContinueAfter(_) => self.has_next(),
+            AtEnd::Continue | AtEnd::Overlap(_) => self.is_next_ready(),
+        };
+        let tail = self.tail.as_ref();
+        !goes_on && tail.is_some_and(|tail| !tail.leaving && !tail.is_over())
+    }
+
+    fn leave_tail(&mut self) {
+        if let Some(tail) = &mut self.tail {
+            tail.leaving = true;
+        }
+    }
+
+    fn tail_should_sound(&self) -> bool {
+        self.state.is_running() && self.tail.as_ref().is_some_and(|tail| !tail.leaving)
+    }
+
+    /// As `run_length`, for the previous song.
+    fn tail_length(&self) -> u64 {
+        let Some(tail) = self.tail.as_ref().filter(|tail| !tail.is_over()) else {
+            return 0;
+        };
+        let fade = if !self.tail_should_sound() {
+            u64::from(tail.gain)
+        } else if tail.gain < self.fade_frames {
+            u64::from(self.fade_frames - tail.gain)
+        } else {
+            u64::MAX
+        };
+        fade.min(tail.deck.frames - tail.position)
+    }
+
+    /// Adds a stretch of the previous song, which does not go past the end of its fade.
+    fn play_tail(&mut self, run: &mut [f32], channels: usize, sounds: bool) {
+        let full = self.fade_frames;
+        let Some(tail) = self.tail.as_mut().filter(|tail| !tail.is_over()) else {
+            return;
+        };
+        if !sounds && tail.gain == 0 {
+            return;
+        }
+        let start = |position| usize::try_from(position).unwrap_or(usize::MAX);
+        if sounds && tail.gain == full {
+            tail.deck.mix(start(tail.position), run, channels, None);
+            tail.position += (run.len() / channels) as u64;
+            return;
+        }
+        // Apart from the current song, which has its own fade.
+        let mut block = [0.0; TAIL_BLOCK];
+        for part in run.chunks_mut((TAIL_BLOCK / channels).max(1) * channels) {
+            // No interface has as many channels as the block has samples.
+            if let Some(faded) = block.get_mut(..part.len()) {
+                faded.fill(0.0);
+                tail.deck.mix(start(tail.position), faded, channels, None);
+                let faded = faded.chunks_exact(channels);
+                for (frame, faded) in part.chunks_exact_mut(channels).zip(faded) {
+                    tail.gain = if sounds {
+                        (tail.gain + 1).min(full)
+                    } else {
+                        tail.gain.saturating_sub(1)
+                    };
+                    let gain = tail.gain as f32 / full as f32;
+                    for (sample, faded) in frame.iter_mut().zip(faded) {
+                        *sample += faded * gain;
+                    }
+                }
+            }
+            tail.position += (part.len() / channels) as u64;
+        }
+    }
+
     fn finish_song(&mut self) {
-        let at_end = self
-            .deck
-            .as_ref()
-            .map_or(AtEnd::Stop, |deck| deck.timeline.at_end());
-        let has_next = self
-            .upcoming
-            .as_ref()
-            .is_some_and(|upcoming| upcoming.more_pending || upcoming.next < upcoming.decks.len());
-        match at_end {
+        let has_next = self.has_next();
+        match self.at_end() {
             AtEnd::ContinueAfter(frames) if has_next && frames > 0 => {
                 self.state = TransportState::Waiting;
                 self.wait = frames;
             }
-            AtEnd::Continue | AtEnd::ContinueAfter(_) => self.advance(TransportState::Playing),
+            // The next one was not ready at the point of the overlap, or the point was changed.
+            AtEnd::Continue | AtEnd::ContinueAfter(_) | AtEnd::Overlap(_) => {
+                self.advance(TransportState::Playing);
+            }
             AtEnd::Stop => self.advance(TransportState::Stopped),
         }
     }
@@ -551,13 +779,14 @@ impl Renderer {
         let upcoming = self.upcoming.as_deref_mut();
         let more_pending = upcoming.as_ref().is_some_and(|queue| queue.more_pending);
         let next = upcoming.and_then(|queue| {
-            let slot = queue.decks.get_mut(queue.next)?;
+            let index = queue.next;
+            let next = queue.decks.get_mut(index)?.as_mut()?;
             queue.next += 1;
-            Some(slot)
+            Some(next)
         });
         if let (Some(next), Some(deck)) = (next, &mut self.deck) {
             // The finished song takes the place of the next one until the queue is replaced.
-            std::mem::swap(&mut **deck, next);
+            std::mem::swap(deck, next);
             deck.read_controls();
             deck.skip_ramps();
             self.state = state;
@@ -566,11 +795,14 @@ impl Renderer {
             self.state = TransportState::Stopped;
             self.position = if more_pending { self.song_frames() } else { 0 };
         }
+        if self.state == TransportState::Stopped {
+            self.leave_tail();
+        }
     }
 
     /// Frames that can be processed at once, up to the next change. Zero in silence.
-    fn run_length(&self, available: usize) -> usize {
-        let limit = if self.state == TransportState::Waiting {
+    fn run_length(&self) -> u64 {
+        if self.state == TransportState::Waiting {
             self.wait
         } else {
             let fade = if !self.is_sounding() {
@@ -581,12 +813,11 @@ impl Renderer {
                 u64::MAX
             };
             fade.min(self.next_boundary().saturating_sub(self.position))
-        };
-        available.min(usize::try_from(limit).unwrap_or(usize::MAX))
+        }
     }
 
-    /// Next frame where something may start or end: end of the song, stop, jump, repeated section
-    /// and the fades that precede them.
+    /// Next frame where something may start or end: end of the song, next song, stop, jump, repeated
+    /// section and the fades that precede them.
     fn next_boundary(&self) -> u64 {
         let Detours {
             live,
@@ -599,6 +830,7 @@ impl Renderer {
             live.map(|live| live.start),
             repeat.map(|repeat| repeat.start),
             transition.map(|(crossfade, _)| crossfade.at),
+            self.overlap_point(),
         ];
         let ends = [
             self.next_stop(),
@@ -627,6 +859,7 @@ impl Renderer {
     /// Plays a stretch that ends, at most, at the next change.
     fn play(&mut self, run: &mut [f32], channels: usize, frames: u64) {
         let repeat = self.current_repeat();
+        self.moved = false;
         if self.detours.transition.is_none() {
             self.detours.transition = self.choose_transition();
         }
@@ -654,6 +887,7 @@ impl Renderer {
         let arrived = |(crossfade, _): &mut (Crossfade, _)| crossfade.at <= self.position;
         if let Some((crossfade, kind)) = self.detours.transition.take_if(arrived) {
             self.position = crossfade.to;
+            self.moved = true;
             if kind != TransitionKind::Timeline {
                 let now = self.clock.device_frames() + self.produced + frames;
                 self.clock.set_corrected(now);
@@ -683,9 +917,10 @@ impl Renderer {
         let fade = u64::from(self.fade_frames);
         // In a repeating section, one that is behind waits for the next pass.
         let repeating = self.repeating();
-        self.detours.scheduled.take_if(|jump| {
+        let missed = self.detours.scheduled.take_if(|jump| {
             jump.at <= position && repeating.is_none_or(|(start, _)| jump.at <= start)
         });
+        self.moved |= missed.is_some();
         let stop = self.detours.stop.map_or(0, |(at, _)| at);
         // Shorter than usual if the order arrived, or a jump landed, close to the end.
         let begin = |at: u64, to: u64| {
@@ -2007,5 +2242,266 @@ mod tests {
         rig.send(Command::Pause);
         rig.run(FADE);
         assert_eq!(rig.run(20_000), [0.0; 20_000]);
+    }
+
+    /// `ramp(1000)`, with the next song from frame 700 on.
+    fn overlapping(next: impl IntoIterator<Item = Box<Deck>>, more_pending: bool) -> Rig {
+        let mut rig = Rig::new(None);
+        let first = deck_with(ramp(1000), &[], AtEnd::Overlap(300));
+        rig.send(Command::Cue(first));
+        rig.send(queue(next, more_pending));
+        rig.send(Command::Play);
+        rig
+    }
+
+    fn sum(first: &[f32], second: &[f32]) -> Vec<f32> {
+        first.iter().zip(second).map(|(a, b)| a + b).collect()
+    }
+
+    #[test]
+    fn an_overlap_starts_the_next_song_on_the_exact_frame_and_both_sound() {
+        for block in BLOCKS {
+            let mut rig = overlapping(vec![deck(ramp(5000))], false);
+            let out = play_in_blocks(&mut rig, block, 3000, Vec::new());
+            assert!(out[..700] == frames(0..700), "block of {block} frames");
+            let both = sum(&frames(700..1000), &frames(0..300));
+            assert!(out[700..1000] == both, "block of {block} frames");
+            assert!(out[1000..] == frames(300..2300), "block of {block} frames");
+            assert_eq!(rig.clock.transport(), (Playing, 2300));
+            assert_eq!(rig.clock.ending(), None);
+        }
+    }
+
+    #[test]
+    fn during_an_overlap_the_next_song_is_the_current_one() {
+        let next = constant(0.5, 5000);
+        let mut rig = overlapping(vec![deck(next)], false);
+        rig.run(800);
+        assert_eq!(rig.clock.transport(), (Playing, 100));
+        assert_eq!(rig.clock.ending(), Some((SongId::FIRST, 200)));
+        // The previous one is not affected by a jump in this one.
+        rig.send(seek(2000));
+        rig.run(150);
+        assert_eq!(rig.clock.ending(), Some((SongId::FIRST, 50)));
+        rig.run(FADE);
+        assert_eq!(rig.clock.ending(), None);
+        assert_eq!(rig.clock.transport(), (Playing, 2000 + 150));
+    }
+
+    #[test]
+    fn pausing_an_overlap_pauses_both_and_keeps_them_together() {
+        let play = |block| {
+            let mut rig = Rig::new(None);
+            let first = deck_with(constant(0.5, 20_000), &[], AtEnd::Overlap(10_000));
+            rig.send(Command::Cue(first));
+            rig.send(queue(vec![deck(constant(0.25, 50_000))], false));
+            rig.send(Command::Play);
+            let commands = vec![(12_000, Command::Pause), (15_000, Command::Play)];
+            let out = play_in_blocks(&mut rig, block, 30_000, commands);
+            assert_eq!(rig.clock.transport().1, 20_000 - 3000 + FADE as u64);
+            out
+        };
+        let out = play(441);
+        assert_eq!(out[10_000..12_000], [0.75; 2000]);
+        assert_eq!(out[12_000 + FADE..15_000], [0.0; 3000 - FADE]);
+        assert!(largest_step(&out[10_000..20_000]) <= 1.01 / FADE as f32);
+        // The 3000 frames of the pause, less the ones heard while fading out.
+        let end = 20_000 + 3000 - FADE;
+        assert_eq!(out[15_000 + FADE..end], vec![0.75; end - 15_000 - FADE]);
+        assert_eq!(out[end..], vec![0.25; 30_000 - end]);
+        for block in BLOCKS {
+            assert!(play(block) == out, "block of {block} frames");
+        }
+    }
+
+    #[test]
+    fn stopping_cueing_or_unloading_an_overlap_silences_both_and_hands_back_the_first() {
+        for command in ["stop", "cue", "unload"] {
+            let (first, next) = (constant(0.5, 20_000), constant(0.25, 50_000));
+            let mut rig = Rig::new(None);
+            let deck_of_first = deck_with(Arc::clone(&first), &[], AtEnd::Overlap(10_000));
+            rig.send(Command::Cue(deck_of_first));
+            rig.send(queue(vec![deck(next)], false));
+            rig.send(Command::Play);
+            rig.run(12_000);
+            rig.send(match command {
+                "stop" => Command::Stop,
+                "cue" => Command::Cue(deck(constant(0.25, 50_000))),
+                _ => Command::Unload,
+            });
+            let out = rig.run(1000);
+            assert!(largest_step(&out) <= 1.01 / FADE as f32, "{command}");
+            assert_eq!(out[FADE..], [0.0; 1000 - FADE], "{command}");
+            assert_eq!(rig.clock.transport(), (Stopped, 0));
+            assert_eq!(rig.clock.ending(), None);
+            rig.send(Command::Play);
+            let expected = if command == "unload" { 0.0 } else { 0.25 };
+            assert_eq!(rig.run(10), [expected; 10], "{command}");
+            while rig.retired.pop().is_ok() {}
+            assert_eq!(Arc::strong_count(&first), 1, "{command}");
+        }
+    }
+
+    #[test]
+    fn play_right_after_stop_does_not_bring_back_the_previous_song() {
+        let mut rig = overlapping(vec![deck(constant(0.5, 5000))], false);
+        rig.run(800);
+        rig.send(Command::Stop);
+        rig.send(Command::Play);
+        rig.run(FADE);
+        assert_eq!(rig.run(10), [0.5; 10]);
+    }
+
+    /// What was ending stays with the callback until there is room to return it.
+    #[test]
+    fn a_song_that_ended_waits_for_room_to_be_returned() {
+        let first = constant(0.5, 1000);
+        let mut rig = Rig::with_retired_capacity(None, 2);
+        let deck_of_first = deck_with(Arc::clone(&first), &[], AtEnd::Overlap(300));
+        rig.send(Command::Cue(deck_of_first));
+        rig.send(queue(vec![deck(constant(0.25, 5000))], false));
+        rig.send(Command::Play);
+        rig.run(800);
+        for _ in 0..2 {
+            rig.send(queue(Vec::new(), false));
+            rig.run(1);
+        }
+        rig.run(1000);
+        rig.run(1);
+        assert_eq!(Arc::strong_count(&first), 2);
+        while rig.retired.pop().is_ok() {}
+        assert_eq!(rig.run(1), [0.25]);
+        while rig.retired.pop().is_ok() {}
+        assert_eq!(Arc::strong_count(&first), 1);
+    }
+
+    #[test]
+    fn a_song_that_is_not_ready_at_the_point_of_the_overlap_waits_for_the_end() {
+        let mut rig = overlapping(Vec::new(), true);
+        assert_eq!(rig.run(800), frames(0..800));
+        rig.send(queue(vec![deck(constant(0.5, 5000))], false));
+        let out = rig.run(300);
+        assert_eq!(out[..200], frames(800..1000));
+        assert_eq!(out[200..], [0.5; 100]);
+        assert_eq!(rig.clock.transport(), (Playing, 100));
+
+        let mut rig = overlapping(Vec::new(), true);
+        assert_eq!(rig.run(1100)[1000..], [0.0; 100]);
+        assert_eq!(rig.clock.transport(), (Stopped, 1000));
+        // The last song of the show has nothing to overlap.
+        let mut rig = overlapping(Vec::new(), false);
+        assert_eq!(rig.run(1000), frames(0..1000));
+        assert_eq!(rig.clock.transport(), (Stopped, 0));
+    }
+
+    #[test]
+    fn landing_past_the_point_of_the_overlap_keeps_the_songs_together() {
+        let long = || deck_with(constant(0.0, 20_000), &[], AtEnd::Overlap(10_000));
+        let rig = || {
+            let mut rig = Rig::new(None);
+            rig.send(Command::Cue(long()));
+            rig.send(queue(vec![deck(constant(0.0, 50_000))], false));
+            rig.run(1);
+            rig
+        };
+        // Position of the current song and what is left of the previous one.
+        let place = |rig: &Rig| (rig.clock.transport().1, rig.clock.ending().map(|e| e.1));
+
+        let mut stopped = rig();
+        stopped.send(seek(13_000));
+        stopped.run(10);
+        assert_eq!(place(&stopped), (13_000, None));
+        stopped.send(Command::Play);
+        stopped.run(100);
+        assert_eq!(place(&stopped), (3100, Some(6900)));
+
+        // Skipping ahead, over the point.
+        let mut ahead = rig();
+        ahead.send(Command::Play);
+        ahead.send(schedule(5000, 12_000));
+        ahead.run(5100);
+        assert_eq!(place(&ahead), (2100, Some(7900)));
+
+        // Going back just after the point: the first song goes back before the other one starts.
+        let mut back = rig();
+        back.send(Command::Play);
+        back.send(schedule(10_500, 8000));
+        back.run(11_000);
+        assert_eq!(place(&back), (8500, None));
+        back.run(2000);
+        assert_eq!(place(&back), (500, Some(9500)));
+    }
+
+    #[test]
+    fn holding_over_the_point_of_the_overlap_delays_it_until_released() {
+        let holding = || {
+            let mut rig = Rig::new(None);
+            let first = deck_with(constant(0.0, 20_000), &[], AtEnd::Overlap(10_000));
+            rig.send(Command::Cue(first));
+            rig.send(queue(vec![deck(constant(0.0, 50_000))], false));
+            rig.send(Command::Play);
+            rig.send(hold(9000, 11_000));
+            rig.run(13_500);
+            assert_eq!(rig.clock.transport(), (Playing, 9500));
+            rig
+        };
+        // Before the point, it happens there; after it, the next song enters already ahead.
+        for (more, expected) in [(0, 1500), (1000, 1500)] {
+            let mut rig = holding();
+            rig.run(more);
+            rig.send(Command::ReleaseRepeat);
+            rig.run(2000 - more);
+            assert_eq!(rig.clock.transport(), (Playing, expected));
+            assert_eq!(rig.clock.ending(), Some((SongId::FIRST, 8500)));
+        }
+    }
+
+    #[test]
+    fn the_show_only_stops_when_both_songs_have_ended() {
+        for block in BLOCKS {
+            let short = || deck(constant(0.0, 100));
+            let mut rig = overlapping(vec![short(), short()], false);
+            let commands = vec![(900, Command::Pause), (1400, Command::Play)];
+            let out = play_in_blocks(&mut rig, block, 1500, commands);
+            assert_eq!(out[..900], frames(0..900), "block of {block} frames");
+            assert_eq!(rig.clock.transport(), (Stopped, 0));
+            assert_eq!(rig.clock.ending(), None);
+        }
+        // While it waits, the state tells that there is sound.
+        let mut rig = overlapping(vec![deck(constant(0.0, 100))], false);
+        rig.run(900);
+        assert_eq!(rig.clock.transport(), (Playing, 100));
+    }
+
+    #[test]
+    fn only_two_songs_sound_at_once() {
+        let mut rig = Rig::new(None);
+        let song = |value, frames, overlap| {
+            deck_with(constant(value, frames), &[], AtEnd::Overlap(overlap))
+        };
+        rig.send(Command::Cue(song(1.0, 1000, 500)));
+        let others = vec![song(2.0, 300, 200), song(4.0, 1000, 0)];
+        rig.send(queue(others, false));
+        rig.send(Command::Play);
+        let out = rig.run(1500);
+        assert_eq!(out[..500], [1.0; 500]);
+        // The third song waits for the end of the second one.
+        assert_eq!(out[500..800], [3.0; 300]);
+        assert_eq!(out[800..1000], [5.0; 200]);
+        assert_eq!(out[1000..], [4.0; 500]);
+    }
+
+    #[test]
+    fn only_the_current_song_has_the_click_during_an_overlap() {
+        let mut rig = Rig::new(None);
+        rig.send(Command::Cue(clicking(96_000, &[], AtEnd::Overlap(30_000))));
+        rig.send(queue([clicking(96_000, &[], AtEnd::Stop)], false));
+        rig.send(Command::Play);
+        // The beats of the first song, every 12 000 frames, would fall at 72 000, 84 000...
+        let expected: Vec<_> = (0..6)
+            .map(|beat| (beat * 12_000, beat % 4 == 0))
+            .chain((0..3).map(|beat| (66_000 + beat * 12_000, beat == 0)))
+            .collect();
+        assert_eq!(onsets(&rig.run(96_000)), expected);
     }
 }

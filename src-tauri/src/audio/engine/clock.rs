@@ -61,6 +61,9 @@ pub struct EngineClock {
     repeating: AtomicU64,
     /// Master clock when the operator's last jump or repeat took effect. Zero if there was none.
     corrected: AtomicU64,
+    /// Frames left and number of the previous song, if it goes on underneath the current one. Zero
+    /// if none does.
+    ending: AtomicU64,
 }
 
 impl TransportState {
@@ -137,6 +140,18 @@ impl EngineClock {
         self.corrected.store(frame, Ordering::Relaxed);
     }
 
+    /// Previous song that goes on underneath the current one, and how many frames it has left.
+    pub fn ending(&self) -> Option<(SongId, u64)> {
+        let packed = self.ending.load(Ordering::Acquire);
+        let song = packed as u32 & ((1 << SONG_BITS) - 1);
+        (song != 0).then_some((SongId(song), packed >> SONG_BITS))
+    }
+
+    pub(super) fn set_ending(&self, ending: Option<(SongId, u64)>) {
+        let packed = ending.map_or(0, |(song, left)| (left << SONG_BITS) | u64::from(song.0));
+        self.ending.store(packed, Ordering::Release);
+    }
+
     pub(super) fn advance_device(&self, frames: u64) {
         self.device_frames.fetch_add(frames, Ordering::Release);
     }
@@ -205,6 +220,16 @@ mod tests {
             };
             clock.set_activity(activity);
             assert_eq!(clock.activity(), activity);
+        }
+    }
+
+    #[test]
+    fn the_song_that_is_ending_is_read_back() {
+        let clock = EngineClock::default();
+        assert_eq!(clock.ending(), None);
+        for ending in [Some((SongId((1 << SONG_BITS) - 1), 1 << 40)), None] {
+            clock.set_ending(ending);
+            assert_eq!(clock.ending(), ending);
         }
     }
 }

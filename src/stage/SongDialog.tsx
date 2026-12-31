@@ -13,12 +13,12 @@ import {
   useVolumeText,
   VolumeFader,
 } from "../ui.tsx";
-import { addTap, folderName, formatBytes, MAX_SONG_DB, tappedBpm } from "../units.ts";
+import { addTap, folderName, formatBytes, gapOf, MAX_SONG_DB, tappedBpm } from "../units.ts";
 import { Dialog } from "./Dialog.tsx";
 import { useReasons } from "./reasons.ts";
 
 const UNITS = [1, 2, 4, 8, 16];
-const KINDS = ["stop", "continue", "continueAfter"] as const;
+const KINDS = ["stop", "continue", "continueAfter", "overlap"] as const;
 const DEFAULT_GAP = 5;
 
 const toNumber = (text: string) => (text.trim() ? Number(text) : Number.NaN);
@@ -207,19 +207,24 @@ function End({ entry }: { entry: EntryStatus }) {
   const { t } = useI18n();
   const { run } = useActions();
   const { atEnd, sampleRate } = entry.settings;
-  const waits = typeof atEnd === "object";
-  const [gap, setGap] = useState(String(waits ? atEnd.continueAfter / sampleRate : DEFAULT_GAP));
+  const kind = typeof atEnd === "string" ? atEnd : "overlap" in atEnd ? "overlap" : "continueAfter";
+  const saved = Math.abs(gapOf(entry.settings));
+  const [gap, setGap] = useState(String(saved || DEFAULT_GAP));
 
   const send = (atEnd: AtEnd) =>
     run(async () => {
       await engine.setSongEnd(entry.id, atEnd);
       await sequence.refresh();
     });
-  const wait = (text: string) => {
+  /** The next song cannot start before this one. */
+  const fits = (kind: "continueAfter" | "overlap", seconds: number) =>
+    seconds > 0 && (kind !== "overlap" || entry.seconds === null || seconds < entry.seconds);
+  const time = (kind: "continueAfter" | "overlap", text: string) => {
     setGap(text);
     const seconds = toNumber(text);
-    if (seconds > 0) {
-      void send({ continueAfter: Math.round(seconds * sampleRate) });
+    if (fits(kind, seconds)) {
+      const frames = Math.round(seconds * sampleRate);
+      void send(kind === "overlap" ? { overlap: frames } : { continueAfter: frames });
     }
   };
 
@@ -227,13 +232,14 @@ function End({ entry }: { entry: EntryStatus }) {
     <Row label={t("end.title")}>
       <Select
         aria-label={t("end.title")}
-        value={waits ? "continueAfter" : atEnd}
+        value={kind}
         onChange={({ target }) => {
-          const kind = KINDS.find((kind) => kind === target.value);
-          if (kind === "continueAfter") {
-            wait(String(DEFAULT_GAP));
-          } else if (kind) {
-            void send(kind);
+          const chosen = KINDS.find((kind) => kind === target.value);
+          if (chosen === "continueAfter" || chosen === "overlap") {
+            const short = entry.seconds !== null && entry.seconds <= DEFAULT_GAP;
+            time(chosen, String(chosen === "overlap" && short ? 1 : DEFAULT_GAP));
+          } else if (chosen) {
+            void send(chosen);
           }
         }}
       >
@@ -243,13 +249,13 @@ function End({ entry }: { entry: EntryStatus }) {
           </option>
         ))}
       </Select>
-      {waits && (
+      {(kind === "continueAfter" || kind === "overlap") && (
         <>
           <NumberInput
-            aria-label={t("end.seconds")}
-            className={toNumber(gap) > 0 ? "" : "text-alert"}
+            aria-label={t(kind === "overlap" ? "end.overlapSeconds" : "end.seconds")}
+            className={fits(kind, toNumber(gap)) ? "" : "text-alert"}
             value={gap}
-            onChange={({ target }) => wait(target.value)}
+            onChange={({ target }) => time(kind, target.value)}
           />
           {t("setup.seconds")}
         </>

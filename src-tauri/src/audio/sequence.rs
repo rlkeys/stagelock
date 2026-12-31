@@ -295,6 +295,8 @@ pub struct SequenceStatus {
     pub entries: Vec<EntryStatus>,
     /// Last song in the engine that belongs to the sequence.
     pub current: Option<EntryId>,
+    /// The previous song, while it goes on underneath the current one.
+    pub ending: Option<EntryId>,
     /// The next song, if it cannot play yet. The engine will stop in silence at the end of the
     /// current one.
     pub blocked: Option<EntryId>,
@@ -1290,6 +1292,7 @@ impl Sequence {
         SequenceStatus {
             entries: state.entries.iter().enumerate().map(describe).collect(),
             current: state.current,
+            ending: engine.ending().map(EntryId),
             blocked: next
                 .filter(|entry| entry.setup.is_none())
                 .map(|entry| entry.id),
@@ -1523,12 +1526,14 @@ impl Preloader {
         }
     }
 
-    /// Keeps the current and the next song in physical memory, and only them. `again` insists on
-    /// the ones the system refused.
+    /// Keeps the current and the next song in physical memory, and only them, besides one that is
+    /// still ending. `again` insists on the ones the system refused.
     fn keep_resident(&self, again: bool) {
         let (needed, others) = {
             let state = self.sequence.state();
-            let indexes = [state.current_index(), Some(state.next_index())];
+            let ending = self.sequence.0.engine.ending();
+            let ending = ending.and_then(|tag| state.index(EntryId(tag)).ok());
+            let indexes = [ending, state.current_index(), Some(state.next_index())];
             let entries = indexes.into_iter().flatten();
             let entries = entries.filter_map(|index| state.entries.get(index));
             let songs = entries.filter_map(|entry| state.song(&entry.folder).cloned());
@@ -1946,6 +1951,47 @@ mod tests {
         assert_eq!(show.current(), Some(ids[2]));
         assert_eq!(show.engine.status().state, TransportState::Stopped);
         assert_eq!(show.engine.status().position_frames, 0);
+    }
+
+    #[test]
+    fn overlapping_songs_are_both_under_control() {
+        let mut show = Show::new(10);
+        let ids = [show.add("1"), show.add("2"), show.add("3")];
+        show.sequence
+            .set_at_end(ids[0], AtEnd::Overlap(FRAMES as u64 / 2))
+            .expect("overlap");
+        show.load_all();
+        show.start(ids[0]);
+        assert_eq!(show.sequence.status().ending, None);
+        show.device.run(FRAMES / 2);
+
+        let status = show.sequence.status();
+        assert_eq!(
+            (status.current, status.ending),
+            (Some(ids[1]), Some(ids[0]))
+        );
+        assert_eq!(show.engine.status().ending_frames, FRAMES as u64 / 2 - 100);
+        // Its output is still in use, even after it leaves the show.
+        let moved = track("a.wav", 1).settings;
+        show.sequence
+            .set_track(ids[0], "a.wav", moved)
+            .expect("change the song that is ending");
+        show.sequence.remove(ids[0]).expect("remove");
+        let tone = LifeToneSettings {
+            output: 1,
+            level_db: *super::super::engine::life_tone::LEVEL_DB.start(),
+        };
+        assert_eq!(
+            show.engine.set_life_tone(Some(tone)),
+            Err(EngineError::OutputInUse(1))
+        );
+
+        show.device.run(FRAMES / 2);
+        assert_eq!(show.sequence.status().ending, None);
+        assert_eq!(show.engine.set_life_tone(Some(tone)), Ok(()));
+        assert_eq!(show.current(), Some(ids[1]));
+        show.device.run(FRAMES / 2);
+        assert_eq!(show.current(), Some(ids[2]));
     }
 
     #[test]

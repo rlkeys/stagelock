@@ -11,7 +11,7 @@ StageLock plays the backing tracks, guide and click of a live show, each on its 
 ## What the engine already does
 
 - **Multitrack playback** of WAV, AIFF, FLAC and MP3 stems, decoded into memory before playing, with volume, mute, solo and output per track. ASIO and WASAPI on Windows, CoreAudio on macOS.
-- **Continuous sequence:** each song stops at the end, joins the next one at the exact frame or waits for a while. Upcoming songs are loaded in the background.
+- **Continuous sequence:** each song stops at the end, joins the next one at the exact frame, waits for a while or overlaps with it. Upcoming songs are loaded in the background.
 - **Synthesized click** from a tempo map, with time signature changes and gradual tempo changes, or with your own sounds.
 - **Live Rescue:** when the stage and the tracks get out of step, hold the current bars, go back or skip ahead, always at the end of the bar and without losing the beat.
 - **Life tone:** a 1 kHz tone on a dedicated output, which goes silent if the engine fails, for automatic switchers to change to the backup computer.

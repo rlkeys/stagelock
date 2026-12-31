@@ -34,6 +34,13 @@ How StageLock is built and the decisions that are not obvious from the code. The
   - The waveform of each track (`loader/waveform.rs`) comes from the same reading or, in a song that loads, is computed right after it, when it can already play: 50 peaks per second, whatever the sample rate. It stays with the examination, so a song that leaves the memory can still be drawn. The tracks are kept apart, so the screen can leave out the muted ones, the guide or a click.
   - Outputs and memory are not part of the examination: they are worked out at every status, so they follow the interface, the order and the other programs.
 - Whether a song fits is judged by its real size: what the songs can use is the free memory plus what the loaded ones take, minus 1 GB for the system. Two songs in a row must fit together. It is only a warning: the loader checks the memory again by itself.
+- **Songs may overlap** (`AtEnd::Overlap`): the next one starts some seconds before the end of this one and becomes the current song, with its click, mixer and position. The previous one (`Tail`, in `engine/render.rs`) goes on underneath until its end, without the click of the show or its own timeline.
+  - Pause and Stop act on both. Live Rescue and moving the position, only on the current one.
+  - A correction still to happen in the first song comes before the overlap: holding or going back delays it. If the operator lands past the point, or releases after it, the next song enters already ahead, so the distance between the two is always the one that was prepared.
+  - If the next song is not ready at that point, this one goes on and the next one starts from its beginning at the end, as if there were no overlap.
+  - Only two songs sound at once: a third one waits for the end of the second. If the second ends first and the show would stop there, it stops when both have ended.
+  - Songs that use the same outputs are summed.
+  - If the interface is lost, only the current song stays paused: the previous one does not come back.
 - Tracks are bound to outputs by **file name**, never by index: a missing file would send the guide to the audience.
 - The callback advances through the queue by itself. The `Engine` only finds out later (`Control::sync`), so commands about a song carry its `SongId`.
 - There is one click for the whole show (`ShowClick`): sound, volume, mute and output. Each song only has its tempo, which Live Rescue needs even with the click muted, and may leave the click out (`without_click`), since some recordings already have one. Until an output is chosen, the click is silent and the songs still play.
@@ -55,7 +62,7 @@ How StageLock is built and the decisions that are not obvious from the code. The
 - The last interface opened is a setting of the app (`settings.json`, in its data folder), opened again at the next start. It is tried once, and never replaced by another one: that could send the guide to the audience. A second StageLock does not open it by itself, as that could interrupt the show of the first one.
 - Its extension is `.stage`.
 - If the file is gone, the show goes on from the recovery copy, with a warning, but Save asks where to put it: a file the operator deleted never comes back by itself.
-- It is JSON, with a format version. New fields are optional, and `tests/fixtures/show_v2.stage` must always open. The version only goes up when an older app would lose something by opening the file: it refuses to. Version 2 added the volume of each song and made the click a single one. Files of version 1 are not converted: their songs open without a tempo, and the click without an output.
+- It is JSON, with a format version. New fields are optional, and `tests/fixtures/show_v2.stage` must always open. The version only goes up when an older app would lose something by opening the file: it refuses to. Version 2 added the volume of each song and made the click a single one. Version 3 added songs that overlap. Files of version 1 are not converted: their songs open without a tempo, and the click without an output.
 - Each folder is stored twice: from the folder of the show, which comes first, and in full. It opens after moving everything together or only the show.
 - Every write goes to a temporary file that then takes the place of the old one, and saving keeps the previous version in a `.bak` file.
 - Opening another show is refused while a song plays. One that is paused leaves the engine (`Engine::unload`), so Play can never sound a song of the previous show.

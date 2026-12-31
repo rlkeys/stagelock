@@ -65,6 +65,17 @@ The bar at the top has the interface, the life tone and the settings (the gear).
 5. While a song plays, move its volume quickly, above 0 dB too. There must be no pops, the proportion between the tracks stays the same, and the click does not change. Above 0 dB with loud stems, the name of the output may turn red, with the number of clipped samples: lower the volume.
 6. Level two songs recorded at different volumes, save the show, close the app and open it again: the volumes are the same.
 
+### Overlapping songs
+
+Needs two songs with a tempo, the second with a count-in or a guide at its start. Without an interface with more outputs, the ones of the computer will do.
+
+1. In the settings of the first song, choose "Play the next one before the end", with the length of its last phrase. The list shows "−" and the seconds next to its name.
+2. Press Play and move to 10 s before the point. The second song starts there, with its click, while the first goes on to its end, without pops. The click of the first one is no longer heard. The screen changes to the second song and tells how long the first one still has.
+3. During the overlap, pause and play: both stop and go on together. Repeat with Stop: both go silent, and Play only starts the second one.
+4. During the overlap, press Go back, Hold and Skip ahead: only the second song changes. Select the first one in the list and move one of its faders: only it changes.
+5. Shortly before the point, press Hold: the second song does not start. Release: it starts at its point.
+6. Save the show, close the app and open it again: the overlap is the same.
+
 ### Click of the show
 
 1. In a new show, enter the tempo of a song: a warning says that the click has no output, and the song still plays. Choose the output of the click, in the mixer: the click sounds there, and only there.
@@ -250,6 +261,15 @@ Time of the callback with 32 stereo tracks, without an interface, on an Intel i5
 | --- | --- | --- | --- |
 | 32-bit float | 3.7 GB | 0.44 to 0.55% of the deadline | 3.14% |
 | 24 bits | 2.8 GB | 0.82 to 0.87% of the deadline | 2.52% |
+
+### Cost of overlapping songs
+
+Time of the callback with one song and then two at once, each with 32 stereo tracks in 24 bits, without an interface, on the same computer, on 2026-12-31. Buffer of 320 frames at 48 kHz, 5 s of one song and 15 s of both, 3 runs. Repeat it, in `src-tauri`, with `cargo test --release --lib -- --ignored --nocapture overlap_cost`.
+
+| Songs | Average | Worst |
+| --- | --- | --- |
+| One | 0.84 to 0.96% of the deadline | 2.12% |
+| Two | 1.71 to 1.85% of the deadline | 6.05% |
 
 ### Compared with REAPER
 

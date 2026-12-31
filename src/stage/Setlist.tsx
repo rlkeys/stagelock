@@ -2,9 +2,9 @@ import { type PointerEvent, useEffect, useEffectEvent, useRef, useState } from "
 import type { EntryStatus } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { usePolled } from "../polling.ts";
-import { live, useRunning, useTransport } from "../status.ts";
+import { live, sequence, useRunning, useTransport } from "../status.ts";
 import { Button } from "../ui.tsx";
-import { folderName, severityOf } from "../units.ts";
+import { folderName, gapOf, severityOf } from "../units.ts";
 import { Icon } from "./icons.tsx";
 import { useReasons } from "./reasons.ts";
 import { clock } from "./timing.ts";
@@ -41,6 +41,7 @@ export function Setlist({
   const { t } = useI18n();
   const running = useRunning();
   const reasonsOf = useReasons();
+  const ending = usePolled(sequence, ({ ending }) => ending);
   const { songs, selected, select, move } = setlist;
   const [drag, setDrag] = useState<Drag | null>(null);
   /** From here on, the release of the pointer is not a click. */
@@ -170,7 +171,7 @@ export function Setlist({
             number={index + 1}
             reasons={reasonsOf(songs, index)}
             isCurrent={entry.id === current}
-            isPast={index < currentIndex}
+            isPast={index < currentIndex && entry.id !== ending}
             isSelected={selected.includes(entry.id)}
             showsTools={selected.length === 1 && entry.id === first}
             joins={!dragging && index < songs.length - 1 && entry.settings.atEnd !== "stop"}
@@ -247,7 +248,7 @@ function Song({
   const { t, number: format } = useI18n();
   const { state, settings, seconds } = entry;
   const name = folderName(entry.folder);
-  const { atEnd, sampleRate } = settings;
+  const gap = gapOf(settings);
   const loading = state !== "ready" && "loading" in state ? state.loading.fraction : null;
   const background = isDragged
     ? "z-10 bg-key-up shadow-black/60 shadow-lg"
@@ -291,9 +292,9 @@ function Song({
         onClick={({ ctrlKey, metaKey }) => onSelect(ctrlKey || metaKey)}
       >
         {name}
-        {joins && typeof atEnd === "object" && (
+        {joins && gap !== 0 && (
           <span className="ml-1.5 font-normal text-xs text-soft">
-            {t("stage.gap", { seconds: format(atEnd.continueAfter / (sampleRate || 48_000)) })}
+            {t(gap < 0 ? "stage.overlap" : "stage.gap", { seconds: format(Math.abs(gap)) })}
           </span>
         )}
       </button>

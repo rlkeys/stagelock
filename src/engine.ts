@@ -88,6 +88,8 @@ export interface TransportStatus {
   sampleRate: number | null;
   songFrames: number | null;
   waitFrames: number;
+  /** What is left of the previous song, if it goes on underneath this one. */
+  endingFrames: number;
   repeating: boolean;
   /** Start and end of what repeats, also while the jump that starts it waits. */
   section: [number, number] | null;
@@ -154,8 +156,11 @@ export interface ShowClick {
   output: OutputRoute | null;
 }
 
-/** What happens at the end of a song. The silence before the next one is in frames. */
-export type AtEnd = "stop" | "continue" | { continueAfter: number };
+/**
+ * What happens at the end of a song. The silence before the next one, or how long before the end it
+ * starts, is in frames.
+ */
+export type AtEnd = "stop" | "continue" | { continueAfter: number } | { overlap: number };
 
 /** Named place in a song. `at` is in frames. */
 export interface Marker {
@@ -233,6 +238,8 @@ export interface EntryMemory {
 export interface SequenceStatus {
   entries: EntryStatus[];
   current: number | null;
+  /** The previous song, while it goes on underneath the current one. */
+  ending: number | null;
   /** The next song, if it cannot play yet. */
   blocked: number | null;
   click: ShowClick;

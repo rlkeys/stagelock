@@ -6,6 +6,7 @@ import {
   defaultRoute,
   formatBytes,
   gainToDb,
+  gapOf,
   isClickTrack,
   MAX_DB,
   MAX_SONG_DB,
@@ -68,6 +69,7 @@ const transport: TransportStatus = {
   sampleRate: 48_000,
   songFrames: 1,
   waitFrames: 0,
+  endingFrames: 0,
   repeating: false,
   jumpScheduled: false,
   section: null,
@@ -131,6 +133,14 @@ const good: EntryStatus = {
   missingOutputs: [],
   memory: { bytes: 1, fit: "yes", withNext: "yes" },
 };
+
+test("measures the gap between songs, negative when they overlap", () => {
+  const gap = (atEnd: EntrySettings["atEnd"]) => gapOf({ ...good.settings, atEnd });
+  expect(gap("stop")).toBe(0);
+  expect(gap("continue")).toBe(0);
+  expect(gap({ continueAfter: 96_000 })).toBe(2);
+  expect(gap({ overlap: 24_000 })).toBe(-0.5);
+});
 
 test("tells problems from warnings in a song", () => {
   const joined = { ...good.settings, atEnd: "continue" as const };
