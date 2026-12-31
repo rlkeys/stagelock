@@ -172,13 +172,18 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
     - Warn when two songs in a row do not fit together, since the second only loads after the first ends. Do not block it, and make the warning stronger if the first one should join the next.
     - Work it out again when the show is opened on another computer, when the order changes and before the show: the free memory depends on what else is open. When little is left, suggest closing other programs.
 
-- [ ] **2.2b Move Old Shows to `.stage`:** (Requested on 2026-12-31, to be done later.)
-  - Saving a show that still has the old `.stagelock` extension writes it as `.stage`. Today, Save keeps the old name. Decide what happens to the old file and when there is already a `.stage` with the same name: nothing may be lost or replaced without asking.
-
-- [ ] **2.3 Song Preparation:**
+- [x] **2.3 Song Preparation:** (Done on 2026-12-31. Still to be tried in the app and on a real interface, with the steps in `docs/manual-tests.md`.)
   - Preparing a song has several steps (folder, outputs, click, volumes, what happens at the end), and it is easy to forget one. Rethink the flow, and show at a glance what is still missing in each song before the show, such as a song without a click or that stops at the end when the others go on. (Noted by the operator on 2026-12-30.)
   - Outputs of a new song: tracks with the same file name as in the previous song come with the same output in the panel of 1.8b, before falling back to 1-2.
   - Volume of each song, with room to go above 0 dB, to level songs recorded at different volumes while preparing the show. The output faders still stop at 0 dB: above it, loud stems would distort, and a bump on stage must not make anything louder than what was prepared. (Decided on 2026-12-30.)
+  - **Decisions of 2026-12-31:** all the steps of a song open right below it in the list, which shows how each one was left. A song is only pointed out for having no click (since 2.3b, no tempo), or for stopping, when it differs from the others. The volume of a song goes up to +12 dB and does not change the click.
+
+- [x] **2.3b One Click for the Whole Show:** (Requested and done on 2026-12-31. Still to be tried in the app and on a real interface, with the steps in `docs/manual-tests.md`.)
+  - The tempo belongs to the song and the click to the show: one sound, volume, mute and output for all the songs, instead of setting them again in each one.
+  - The only exception is a song that leaves the click out, because its recording already has one. When a folder has a file named as a click, the app asks which one should sound and silences the other.
+  - Find the BPM by tapping the tempo.
+  - Shows of version 1 are not converted: nobody else uses the app yet. (Decided on 2026-12-31.)
+  - Uncommitted idea: find the BPM and the first beat by itself from the click among the tracks, which is much more viable than from the whole song. Test it with real files first.
 
 - [ ] **2.4 Stage Screen:**
   - The final screen for running the show, in high contrast, in place of the audio bench: current song, next one, position and state.

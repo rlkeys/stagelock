@@ -9,7 +9,6 @@ import { OutputsPanel } from "./bench/OutputsPanel.tsx";
 import { RescuePanel } from "./bench/RescuePanel.tsx";
 import { ShowPanel } from "./bench/ShowPanel.tsx";
 import { SongsPanel } from "./bench/SongsPanel.tsx";
-import { TracksPanel } from "./bench/TracksPanel.tsx";
 import { TransportPanel } from "./bench/TransportPanel.tsx";
 import { type EngineInfo, engine } from "./engine.ts";
 import { useI18n } from "./i18n/I18nProvider.tsx";
@@ -86,8 +85,6 @@ function Bench() {
     }
   }, [first, firstIsReady, song, state, run]);
 
-  const isCurrent = entry !== undefined && entry.id === current;
-
   return (
     <div className="grid items-start gap-4 md:grid-cols-2">
       <div className="flex min-w-0 flex-col gap-4">
@@ -112,12 +109,11 @@ function Bench() {
           selected={entry?.id ?? null}
           onSelect={setChosen}
         />
-        {entry && entry.id !== draft?.id && <TracksPanel entry={entry} isCurrent={isCurrent} />}
-        {entry && <ClickPanel key={entry.id} entry={entry} isCurrent={isCurrent} />}
       </div>
       <div className="flex min-w-0 flex-col gap-4">
         <TransportPanel />
         <RescuePanel />
+        <ClickPanel />
         <OutputsPanel />
         <MetersPanel />
         <LifeTonePanel />

@@ -475,6 +475,9 @@ class Show {
         throw failed.state;
       }
     }
+    await app.invoke("set_show_click", {
+      click: { gain: 0.005, muted: false, output: { mono: 0 } },
+    });
     await app.invoke("set_life_tone", { settings: { output: show.#lastOutput, levelDb: -50 } });
     await app.invoke("go_to_song", { id: entries[0].id });
     show.#current = entries[0].id;
@@ -504,10 +507,7 @@ class Show {
           settings: settings(1, route(i)),
         })),
         atEnd: "continue",
-        click: {
-          map: { firstBeat: 0, changes: [change] },
-          settings: settings(0.005, route(0)),
-        },
+        tempo: { firstBeat: 0, changes: [change] },
         sampleRate: this.#rate,
       },
       draft: false,

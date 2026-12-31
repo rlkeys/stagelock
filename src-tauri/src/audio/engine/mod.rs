@@ -25,7 +25,7 @@ use clock::{EngineClock, SongId, Transport, TransportState};
 use health::{HealthStatus, OutputStats};
 use life_tone::{LEVEL_DB, LifeTone, LifeToneFault, LifeToneSettings, ToneGenerator};
 use master::{Master, OutputVolumes};
-use mixer::{Deck, MAX_GAIN, MixControls, OutputRoute, TrackSettings};
+use mixer::{Deck, MAX_GAIN, MAX_SONG_GAIN, MixControls, OutputRoute, TrackSettings};
 use output::{OpenOutput, OutputError};
 pub use render::Renderer;
 use render::{Command, Jump, Queues, Retired, Upcoming};
@@ -54,6 +54,8 @@ pub enum EngineError {
     Gain(usize),
     #[error("the output chosen for track {} does not exist on this interface", .0 + 1)]
     Route(usize),
+    #[error("invalid song volume")]
+    SongGain,
     #[error("invalid output volume")]
     MasterGain,
     #[error("the output does not exist on this interface")]
@@ -102,6 +104,7 @@ impl Explain for EngineError {
             Self::NoTrack(index) => Message::new("engine.noTrack", self).with("track", index + 1),
             Self::Gain(index) => Message::new("engine.gain", self).with("track", index + 1),
             Self::Route(index) => Message::new("engine.route", self).with("track", index + 1),
+            Self::SongGain => Message::new("engine.songGain", self),
             Self::MasterGain => Message::new("engine.masterGain", self),
             Self::MasterRoute => Message::new("engine.masterRoute", self),
             Self::NoClick => Message::new("engine.noClick", self),
@@ -633,7 +636,10 @@ impl Engine {
         }
         if let Some(click) = &click {
             check_click_gain(&click.settings)?;
-            control.check_route(click.settings.output, EngineError::ClickRoute)?;
+            // Muted, it only gives the tempo, and may not have an output yet.
+            if !click.settings.muted {
+                control.check_route(click.settings.output, EngineError::ClickRoute)?;
+            }
         }
         let click = click.map(|click| {
             let ClickSetup {
@@ -749,13 +755,25 @@ impl Engine {
         Ok(())
     }
 
-    /// Changes the click settings of a song, like `set_track`.
+    /// Changes the volume of all the tracks of a song together, like `set_track`. The click keeps
+    /// its own.
+    pub fn set_song_gain(&self, setup: &SongSetup, gain: f32) -> Result<(), EngineError> {
+        // NaN is out of range too.
+        if !(0.0..=MAX_SONG_GAIN).contains(&gain) {
+            return Err(EngineError::SongGain);
+        }
+        setup.controls.set_song_gain(gain);
+        Ok(())
+    }
+
+    /// Changes the click settings of a song, like `set_track`. A muted click may have any output.
     pub fn set_click(&self, setup: &SongSetup, settings: TrackSettings) -> Result<(), EngineError> {
         let click = setup.click.as_ref().ok_or(EngineError::NoClick)?;
         let current = click.controls.get(0).ok_or(EngineError::NoClick)?;
         check_click_gain(&settings)?;
         let control = self.control();
-        if settings.output != current.output {
+        // While muted, its output was not checked.
+        if !settings.muted && (current.muted || settings.output != current.output) {
             control.check_route(settings.output, EngineError::ClickRoute)?;
         }
         click.controls.set(0, settings);
@@ -1442,6 +1460,12 @@ mod tests {
             engine.set_current_track(1, track(Mono(0))),
             Err(EngineError::NoTrack(1))
         );
+        let setup = engine.current_setup();
+        for gain in [-0.1, MAX_SONG_GAIN + 0.1, f32::NAN] {
+            let refused = engine.set_song_gain(&setup, gain);
+            assert_eq!(refused, Err(EngineError::SongGain));
+        }
+        assert_eq!(setup.controls.song_gain(), 1.0);
         assert_eq!(engine.mixer_status(), before);
     }
 
@@ -2139,6 +2163,13 @@ mod tests {
         assert_eq!(engine.set_current_track(0, track(Mono(2))), reserved);
         let setup = engine.current_setup();
         assert_eq!(engine.set_click(&setup, track(Mono(2))), reserved);
+        let muted = TrackSettings {
+            muted: true,
+            ..track(Mono(2))
+        };
+        engine.set_click(&setup, muted).expect("mute");
+        assert_eq!(engine.set_click(&setup, track(Mono(2))), reserved);
+        engine.set_click(&setup, track(Mono(1))).expect("unmute");
 
         let mut run = |command: Option<Result<(), EngineError>>| {
             command.transpose().expect("command");

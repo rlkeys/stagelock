@@ -34,6 +34,7 @@ How StageLock is built and the decisions that are not obvious from the code. The
 - Whether a song fits is judged by its real size: what the songs can use is the free memory plus what the loaded ones take, minus 1 GB for the system. Two songs in a row must fit together. It is only a warning: the loader checks the memory again by itself.
 - Tracks are bound to outputs by **file name**, never by index: a missing file would send the guide to the audience.
 - The callback advances through the queue by itself. The `Engine` only finds out later (`Control::sync`), so commands about a song carry its `SongId`.
+- There is one click for the whole show (`ShowClick`): sound, volume, mute and output. Each song only has its tempo, which Live Rescue needs even with the click muted, and may leave the click out (`without_click`), since some recordings already have one. Until an output is chosen, the click is silent and the songs still play.
 - The click is a `Deck` track computed only from the song position (`audio/click`), with no state of its own. The map becomes a table of beats outside the callback.
 - BPM is always quarter notes per minute. A tempo change may be on any beat; a time signature change, only at the start of a bar. In gradual changes, the BPM varies equally every second, as in REAPER (`gradual_changes_match_reaper`).
 - With a tempo map, `hold_bars`, `jump_bars` and `go_to_marker` without `at` act at the end of the current bar and land on a downbeat.
@@ -42,15 +43,16 @@ How StageLock is built and the decisions that are not obvious from the code. The
   - Going back 1 means the last beat 1 before the jump, and skipping ahead 1, the first one after it. At the end of the bar, skipping ahead 1 skips a whole bar, which could not fix a stage that is less than a bar ahead. On a downbeat of the tracks, both move a whole bar.
   - Holding goes to the start of the current bar and repeats from there.
   - In a repeating section, a jump that falls after its end happens in the next pass.
+- The volume of a song (`EntrySettings::gain`, up to about +12 dB) multiplies the volume of each of its tracks in the mixer. It does not change the click of the show, which is the same in every song.
 - The master (`engine/master.rs`) is the volume of each physical output, after the mix and before the clipping limit. It only attenuates, and the life tone does not go through it. The volumes belong to the output number and survive a change of song or interface.
 - Lock order: show, sequence, then engine. Never the reverse.
 
 ## Show file
 - The operator saves the show by hand: a mute in an emergency on stage must not change what was prepared. Even so, nothing is lost: a recovery copy, in the data folder of the app, gets every change within a second, also while a song plays, and the next start goes on from it.
-- The file has the songs and the click sounds. The interface, the master and the life tone belong to the computer and the venue, so they stay out.
-- Its extension is `.stage`. Until 2026-12-31 it was `.stagelock`: those files still open, and Save keeps their name.
+- The file has the songs and the click of the show. The interface, the master and the life tone belong to the computer and the venue, so they stay out.
+- Its extension is `.stage`.
 - If the file is gone, the show goes on from the recovery copy, with a warning, but Save asks where to put it: a file the operator deleted never comes back by itself.
-- It is JSON, with a format version. New fields are optional, and `tests/fixtures/show_v1.stagelock` must always open. The version only goes up when an older app would lose something by opening the file: it refuses to.
+- It is JSON, with a format version. New fields are optional, and `tests/fixtures/show_v2.stage` must always open. The version only goes up when an older app would lose something by opening the file: it refuses to. Version 2 added the volume of each song and made the click a single one. Files of version 1 are not converted: their songs open without a tempo, and the click without an output.
 - Each folder is stored twice: from the folder of the show, which comes first, and in full. It opens after moving everything together or only the show.
 - Every write goes to a temporary file that then takes the place of the old one, and saving keeps the previous version in a `.bak` file.
 - Opening another show is refused while a song plays. One that is paused leaves the engine (`Engine::unload`), so Play can never sound a song of the previous show.
@@ -59,6 +61,8 @@ How StageLock is built and the decisions that are not obvious from the code. The
 
 ## Screen
 - Everything about the show comes from the backend, so reloading the screen loses nothing. Each status is only asked for again after the previous answer, and each fader sends one value at a time.
+- A new song comes with the outputs of the song before it, for the tracks with the same file name. If one of those outputs cannot be used now, none is suggested: falling back to 1-2 could send the guide to the audience.
+- What may have been forgotten in a song (`pendingOf`, in `units.ts`) is found by comparing it with the others, and nothing about it is saved: a show without any tempo, or that stops after every song, is that way on purpose.
 - Commands without `async` run on the window's thread. Only the short ones, such as the transport, stay there, which keeps their order; whatever uses the sequence may wait or free gigabytes.
 - The level meters are cleared when read (`live_status`), so no peak is lost between two reads. They must have a single reader.
 - While the song plays, moving the position bar waits for the bar too (`jump_to_bar_of`). `seek` acts at once and is only for a stopped or paused song.

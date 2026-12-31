@@ -1,22 +1,29 @@
 import { expect, test } from "vitest";
-import type { EntryStatus, TransportStatus } from "./engine.ts";
+import type { EntrySettings, EntryStatus, TransportStatus } from "./engine.ts";
 import {
+  addTap,
   bufferSizes,
   dbToGain,
   defaultRoute,
   formatBytes,
   formatTime,
   gainToDb,
+  isClickTrack,
   MAX_DB,
+  MAX_SONG_DB,
   MIN_DB,
   type PendingRescue,
   parseRoute,
+  pendingOf,
   rescueTime,
+  routeByName,
   routeExists,
   routeKey,
   routesOf,
   severityOf,
   showName,
+  suggestRoute,
+  tappedBpm,
 } from "./units.ts";
 
 test("converts the volume both ways, with silence at the bottom", () => {
@@ -26,6 +33,7 @@ test("converts the volume both ways, with silence at the bottom", () => {
   expect(gainToDb(dbToGain(-12))).toBeCloseTo(-12);
   // The engine refuses more than 2.
   expect(dbToGain(MAX_DB)).toBeLessThanOrEqual(2);
+  expect(dbToGain(MAX_SONG_DB)).toBeLessThanOrEqual(4);
 });
 
 test("formats the position", () => {
@@ -108,26 +116,34 @@ test("measures a correction from the order to the speakers", () => {
 
 test("a show is called by its file, on any system", () => {
   expect(showName("C:\\shows\\Tour v1.2.stage")).toBe("Tour v1.2");
-  expect(showName("/shows/tour.stagelock")).toBe("tour");
+  expect(showName("/shows/tour.stage")).toBe("tour");
 });
 
+const good: EntryStatus = {
+  id: 1,
+  folder: "song",
+  draft: false,
+  state: { waiting: { reason: null } },
+  settings: {
+    gain: 1,
+    tracks: [],
+    tempo: null,
+    withoutClick: false,
+    atEnd: "stop",
+    sampleRate: 48_000,
+  },
+  song: null,
+  checked: true,
+  unreadable: null,
+  rejectedFiles: [],
+  absentTracks: [],
+  unroutedTracks: [],
+  unknownDelay: [],
+  missingOutputs: [],
+  memory: { bytes: 1, fit: "yes", withNext: "yes" },
+};
+
 test("tells problems from warnings in a song", () => {
-  const good: EntryStatus = {
-    id: 1,
-    folder: "song",
-    draft: false,
-    state: { waiting: { reason: null } },
-    settings: { tracks: [], click: null, atEnd: "stop", sampleRate: 48_000 },
-    song: null,
-    checked: true,
-    unreadable: null,
-    rejectedFiles: [],
-    absentTracks: [],
-    unroutedTracks: [],
-    unknownDelay: [],
-    missingOutputs: [],
-    memory: { bytes: 1, fit: "yes", withNext: "yes" },
-  };
   const joined = { ...good.settings, atEnd: "continue" as const };
   const apart = { bytes: 1, fit: "yes" as const, withNext: "notNow" as const };
 
@@ -141,6 +157,75 @@ test("tells problems from warnings in a song", () => {
   );
   expect(severityOf({ ...good, absentTracks: ["a.wav"] })).toBe("problem");
   expect(severityOf({ ...good, state: { needsRouting: { tracks: ["a.wav"] } } })).toBe("problem");
+});
+
+test("points out what a song seems to be missing", () => {
+  const settings = { gain: 1, muted: false, solo: false, output: { pair: 0 } };
+  const tempo = { firstBeat: 0, changes: [] };
+  const song = (change: Partial<EntrySettings>): EntryStatus => ({
+    ...good,
+    settings: { ...good.settings, ...change },
+  });
+  const review = (...songs: Partial<EntrySettings>[]) => {
+    const entries = songs.map(song);
+    return entries.map((_, index) => pendingOf(entries, index));
+  };
+
+  // All alike: it is on purpose.
+  expect(review({}, {}, {})).toEqual([[], [], []]);
+  expect(review({ tempo }, {})).toEqual([[], ["tempo"]]);
+  const recorded = { tracks: [{ name: "Click.wav", settings }] };
+  const muted = { tracks: [{ name: "Click.wav", settings: { ...settings, muted: true } }] };
+  expect(review({ ...recorded, tempo })).toEqual([["twoClicks"]]);
+  expect(review({ ...recorded, tempo, withoutClick: true })).toEqual([[]]);
+  expect(review(recorded)).toEqual([[]]);
+  expect(review(muted)).toEqual([["lostClick"]]);
+  expect(review({ ...muted, tempo })).toEqual([[]]);
+  // The last one may stop, and is not one of the songs that others are compared with.
+  const joined = { atEnd: "continue" as const };
+  expect(review(joined, {}, joined, {})).toEqual([[], ["end"], [], []]);
+  expect(review(joined, {}, {}, joined)).toEqual([[], [], [], []]);
+  expect(review({}, joined)).toEqual([[], []]);
+  const solo = { name: "a.wav", settings: { ...settings, solo: true } };
+  expect(review({ tracks: [solo], gain: 0 })).toEqual([["solo", "silent"]]);
+});
+
+test("recognizes a click by the name of the file", () => {
+  const clicks = [
+    "Click.wav",
+    "01 click track.wav",
+    "ClickTrack.flac",
+    "METRÔNOMO.mp3",
+    "clk_L.wav",
+  ];
+  expect(clicks.filter(isClickTrack)).toEqual(clicks);
+  expect(["Guia.wav", "clicheé.wav", "drums.wav", "clarinet.wav"].filter(isClickTrack)).toEqual([]);
+});
+
+test("finds the tempo from the taps", () => {
+  const tapAll = (times: number[]) => times.reduce(addTap, []);
+
+  expect(tappedBpm(tapAll([0]), 4)).toBeNull();
+  // Uneven taps, as from a person.
+  expect(tappedBpm(tapAll([0, 510, 990, 1505, 2000]), 4)).toBe(120);
+  // Eighth notes: the BPM is of quarter notes.
+  expect(tappedBpm(tapAll([0, 250, 500]), 8)).toBe(120);
+  // A pause starts over.
+  expect(tappedBpm(tapAll([0, 500, 9000, 10_000]), 4)).toBe(60);
+});
+
+test("a new song follows the outputs of the previous one", () => {
+  const settings = { gain: 1, muted: false, solo: false, output: { pair: 2 } };
+  const previous = [{ name: "Guide.wav", settings }];
+
+  expect(routeByName(previous, "guide.WAV")).toEqual({ pair: 2 });
+  expect(routeByName(previous, "drums.wav")).toBeUndefined();
+  expect(suggestRoute({ pair: 2 }, 4, null)).toEqual({ pair: 2 });
+  expect(suggestRoute(undefined, 4, null)).toEqual({ pair: 0 });
+  // Never to 1-2, where the audience would hear it.
+  expect(suggestRoute({ pair: 2 }, 2, null)).toBeNull();
+  expect(suggestRoute({ pair: 2 }, 4, 3)).toBeNull();
+  expect(suggestRoute({ mono: 2 }, 4, 3)).toEqual({ mono: 2 });
 });
 
 test("shows memory in MB up to 1 GB", () => {

@@ -144,6 +144,14 @@ export function RouteSelect({
   );
 }
 
+export function useVolumeText(): (gain: number) => string {
+  const { t, number } = useI18n();
+  return (gain) => {
+    const db = gainToDb(gain);
+    return db <= MIN_DB ? t("tracks.silent") : `${number(Math.round(db * 10) / 10)} dB`;
+  };
+}
+
 export function VolumeFader({
   label,
   gain,
@@ -157,9 +165,8 @@ export function VolumeFader({
   vertical?: boolean;
   onChange: (gain: number) => void;
 }) {
-  const { t, number } = useI18n();
   const db = gainToDb(gain);
-  const volume = db <= MIN_DB ? t("tracks.silent") : `${number(Math.round(db * 10) / 10)} dB`;
+  const volume = useVolumeText()(gain);
   return (
     <>
       <input

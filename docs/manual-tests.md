@@ -26,8 +26,25 @@ Run `pnpm tauri dev --no-watch`. Without `--no-watch`, saving any file of the ba
 2. Cancel: the song does not appear in the list. Add it again and confirm: it only enters the list, and the current one goes on.
 3. Copy one more file to the folder of the song that is not the current one and press Update tracks: the other tracks keep their outputs, and the new one is highlighted, without an output. Cancel: the song is still ready, as before. Repeat and choose its output.
 4. With a song playing, select the next one in the list and change its volumes, mute and solo: the sound does not change. When it plays, it uses the new settings.
-5. Set the current song to play the next one right away, then after a gap of 3 seconds, and let it end each time. With "Stop", the next one is ready and only starts with Play. Each song has its own click: turn it on in both.
+5. Set the current song to play the next one right away, then after a gap of 3 seconds, and let it end each time. With "Stop", the next one is ready and only starts with Play. Enter the tempo of both: the click of the show follows each one.
 6. Turn the life tone on at output 1 or 2 and add a song: no output is suggested.
+
+### Song preparation
+
+1. Add a song and send each track to a different output. Then add another one whose files have the same names: each track comes with the same output, marked "Same as in the previous song". A file with a new name comes with 1-2.
+2. Close the interface, open one with fewer outputs and add the second song again: the tracks whose output does not exist come empty, never with 1-2.
+3. Click a song in the list: its steps (tracks and volume, tempo, end) open right below it.
+4. With 4 songs, enter the tempo of 3 of them, and set the first two to play the next one. The song without a tempo and the third one, which stops, are pointed out in the list and in "Check of the show". The last one may stop. Turn a solo on: it is pointed out too.
+5. While a song plays, move its volume quickly, above 0 dB too. There must be no pops, the proportion between the tracks stays the same, and the click does not change. Above 0 dB with loud stems, "Clipped" may count in the master: lower the volume.
+6. Level two songs recorded at different volumes, save the show, close the app and open it again: the volumes are the same.
+
+### Click of the show
+
+1. In a new show, enter the tempo of a song: a warning says that the click has no output, and the song still plays. Choose the output in "Show click": the click sounds there, and only there.
+2. While a song plays, move the volume of the click and mute it: no pops, and Live Rescue still works while it is muted. When the next song plays, the click has the same settings.
+3. While the song plays, press "No show click in this song": only its click stops. The next song still has it.
+4. Press Tap on each beat of a song, 8 times or more: the BPM found must be within 1 or 2 of the real one. Wait 4 seconds and tap at another speed: the count starts again.
+5. Add a folder with a file called `Click.wav`: the app asks which click should sound. With the one in the tracks, the click of the show stays out of the song. With the click of the show, the track comes muted. Unmute it: the list warns that there are two clicks. Add another song like this one: the last answer comes selected.
 
 ### Track limit
 
@@ -58,8 +75,8 @@ Run `pnpm tauri dev --no-watch`. Without `--no-watch`, saving any file of the ba
 
 1. Play, pause, resume and stop several times, without pops.
 2. With the song paused, move the position bar: the position changes at once.
-3. With the song playing and the click enabled, move it again: the jump waits for the end of the bar and the click stays on time.
-4. Without a click, the bar is disabled while the song plays.
+3. With the song playing and its tempo entered, move it again: the jump waits for the end of the bar and the click stays on time.
+4. Without a tempo, the bar is disabled while the song plays.
 
 ### Long pause with little memory
 

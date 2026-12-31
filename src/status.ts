@@ -1,6 +1,6 @@
 import { engine, type OutputRoute, type TransportStatus } from "./engine.ts";
 import { createPolled, usePolled } from "./polling.ts";
-import { defaultRoute } from "./units.ts";
+import { suggestRoute } from "./units.ts";
 
 /** Everything the screen shows comes from the backend, so reloading it loses nothing. */
 /** Reading and drawing this uses more CPU than the audio. At 33 ms, much more than at 66. */
@@ -26,9 +26,12 @@ export function useChannels(): number {
   return usePolled(output, ({ state, info }) => (state === "open" ? info?.channels : 0)) ?? 0;
 }
 
-/** Output suggested for a new track, on the open interface. */
-export function useDefaultRoute(): OutputRoute | null {
+/**
+ * Suggests an output of the open interface, given the one used for the same thing in the previous
+ * song, if any.
+ */
+export function useSuggestRoute(): (before: OutputRoute | undefined) => OutputRoute | null {
   const channels = useChannels();
   const tone = usePolled(lifeTone, ({ settings }) => settings?.output ?? null);
-  return defaultRoute(channels, tone);
+  return (before) => suggestRoute(before, channels, tone);
 }

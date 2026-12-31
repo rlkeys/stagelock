@@ -4,7 +4,7 @@
 //! does not fill the transport command queue. Changes are smoothed to avoid clicks.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +16,8 @@ use crate::audio::loader::{Song, Stem};
 
 /// About +6 dB.
 pub const MAX_GAIN: f32 = 2.0;
+/// About +12 dB, to level songs recorded at different volumes.
+pub const MAX_SONG_GAIN: f32 = 4.0;
 const RAMP_MS: u32 = 10;
 
 /// Destination of a track. Outputs are counted from 0.
@@ -105,27 +107,42 @@ impl TrackSettings {
 /// Track settings of a song, shared with the callback. Each track takes a single atomic, so its
 /// settings are never read halfway through a change.
 #[derive(Debug)]
-pub struct MixControls(Box<[AtomicU64]>);
+pub struct MixControls {
+    tracks: Box<[AtomicU64]>,
+    /// `f32` bits. Multiplies the volume of every track.
+    song_gain: AtomicU32,
+}
 
 impl MixControls {
     pub fn new(tracks: &[TrackSettings]) -> Self {
-        Self(tracks.iter().map(|t| AtomicU64::new(t.pack())).collect())
+        Self {
+            tracks: tracks.iter().map(|t| AtomicU64::new(t.pack())).collect(),
+            song_gain: AtomicU32::new(1.0_f32.to_bits()),
+        }
+    }
+
+    pub fn song_gain(&self) -> f32 {
+        f32::from_bits(self.song_gain.load(Ordering::Relaxed))
+    }
+
+    pub fn set_song_gain(&self, gain: f32) {
+        self.song_gain.store(gain.to_bits(), Ordering::Relaxed);
     }
 
     pub fn get(&self, index: usize) -> Option<TrackSettings> {
-        let track = self.0.get(index)?;
+        let track = self.tracks.get(index)?;
         Some(TrackSettings::unpack(track.load(Ordering::Relaxed)))
     }
 
     /// Ignores tracks that do not exist.
     pub fn set(&self, index: usize, settings: TrackSettings) {
-        if let Some(track) = self.0.get(index) {
+        if let Some(track) = self.tracks.get(index) {
             track.store(settings.pack(), Ordering::Relaxed);
         }
     }
 
     pub fn iter(&self) -> impl Iterator<Item = TrackSettings> {
-        self.0
+        self.tracks
             .iter()
             .map(|track| TrackSettings::unpack(track.load(Ordering::Relaxed)))
     }
@@ -217,10 +234,18 @@ impl Deck {
         let click = click.and_then(|(click, mix)| Some((mix, click.controls.get(0)?)));
         let any_solo = self.controls.iter().any(|track| track.solo)
             || click.as_ref().is_some_and(|(_, settings)| settings.solo);
+        let song_gain = self.controls.song_gain();
         let tracks = self.tracks.iter_mut().zip(self.controls.iter());
-        for (track, settings) in tracks.chain(click) {
+        let tracks = tracks.map(|(track, settings)| (track, settings, song_gain));
+        // The click is not part of the recording: it sounds the same in every song.
+        let click = click.map(|(track, settings)| (track, settings, 1.0));
+        for (track, settings, song_gain) in tracks.chain(click) {
             let audible = !settings.muted && (settings.solo || !any_solo);
-            track.wanted_gain = if audible { settings.gain } else { 0.0 };
+            track.wanted_gain = if audible {
+                settings.gain * song_gain
+            } else {
+                0.0
+            };
             track.wanted_output = settings.output;
             track.aim(self.ramp_frames);
         }
@@ -683,6 +708,22 @@ mod tests {
 
         let step = largest_step(&out);
         assert!(step <= 1.01 / RAMP as f32, "step of {step}");
+    }
+
+    #[test]
+    fn the_volume_of_the_song_changes_every_track_smoothly() {
+        let half = TrackSettings {
+            gain: 0.5,
+            ..to(Mono(1))
+        };
+        let mut deck = deck(&[(&[0.1], to(Mono(0))), (&[0.1], half)]);
+        let mut out = render(&mut deck, 10, 2);
+        deck.controls.set_song_gain(4.0);
+        out.extend(render(&mut deck, RAMP, 2));
+
+        assert_eq!(out[..2], [0.1, 0.05]);
+        assert_eq!(out[out.len() - 2..], [0.4, 0.2]);
+        assert!(largest_step(&channel(&out, 2, 0)) <= 0.303 / RAMP as f32);
     }
 
     #[test]

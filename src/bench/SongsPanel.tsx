@@ -4,10 +4,11 @@ import { useI18n } from "../i18n/I18nProvider.tsx";
 import { usePolled } from "../polling.ts";
 import { live, mixer, sequence, useRunning, useTransport } from "../status.ts";
 import { Button, Panel, useActions, useRouteName } from "../ui.tsx";
-import { folderName, routeKey } from "../units.ts";
-import { EndControl } from "./EndControl.tsx";
+import { folderName, pendingOf, routeKey } from "../units.ts";
 import { MemoryLine } from "./MemoryLine.tsx";
 import { type Draft, OutputsForm } from "./OutputsForm.tsx";
+import { PreparationLine } from "./PreparationLine.tsx";
+import { PreparePanel } from "./PreparePanel.tsx";
 import { StateLine } from "./StateLine.tsx";
 
 export function SongsPanel({
@@ -56,14 +57,16 @@ export function SongsPanel({
     if (folder && sampleRate) {
       const names = await engine.listTracks(folder);
       const id = await engine.draftSong(entries.length, folder, { sampleRate });
-      onDraft({ id, folder, names, isNew: true, sampleRate });
+      const previous = entries.at(-1)?.settings ?? null;
+      onDraft({ id, folder, names, isNew: true, sampleRate, previous });
     }
   };
 
   const update = ({ id, folder, settings }: EntryStatus) =>
     run(async () => {
       const names = await engine.listTracks(folder);
-      onDraft({ id, folder, names, isNew: false, sampleRate: settings.sampleRate });
+      const { sampleRate } = settings;
+      onDraft({ id, folder, names, isNew: false, sampleRate, previous: null });
     });
 
   return (
@@ -93,7 +96,7 @@ export function SongsPanel({
         />
       )}
       <ul className="flex flex-col gap-2">
-        {entries.map((entry) => (
+        {entries.map((entry, index) => (
           <li
             key={entry.id}
             className={`flex flex-col gap-2 rounded border-2 p-3 ${entry.id === selected ? "border-white" : "border-neutral-700"}`}
@@ -101,7 +104,7 @@ export function SongsPanel({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                aria-pressed={entry.id === selected}
+                aria-expanded={entry.id === selected}
                 onClick={() => onSelect(entry.id)}
                 className="min-w-0 basis-full truncate text-left font-semibold text-lg"
                 title={entry.folder}
@@ -133,8 +136,16 @@ export function SongsPanel({
             {running && entry.id !== current && entry.state === "ready" && (
               <p className="text-neutral-300 text-sm">{t("songs.cueBlocked")}</p>
             )}
-            <EndControl entry={entry} />
+            <PreparationLine entry={entry} pending={pendingOf(entries, index)} />
             <EntryDetails entry={entry} isNext={entry.id === blocked} />
+            {entry.id === selected && (
+              <PreparePanel
+                key={entry.id}
+                entry={entry}
+                isCurrent={entry.id === current}
+                choosing={entry.id === draft?.id}
+              />
+            )}
           </li>
         ))}
       </ul>
@@ -164,7 +175,6 @@ function EntryDetails({ entry, isNext }: { entry: EntryStatus; isNext: boolean }
           {t("songs.unreadable", { reason: explain(entry.unreadable) })}
         </p>
       )}
-      {!settings.click && <p className="text-neutral-300">{t("songs.noClick")}</p>}
       {entry.rejectedFiles.map(({ name, reason }) => (
         <p key={name} className="text-red-400">
           {name}: {explain(reason)}

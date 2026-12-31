@@ -1,10 +1,11 @@
 {
   "format": "stagelock-show",
-  "version": 1,
+  "version": 2,
   "songs": [
     {
       "folder": { "path": "C:/show/songs/1", "relative": "songs/1" },
       "settings": {
+        "gain": 1.0,
         "tracks": [
           {
             "name": "Bateria é.wav",
@@ -21,31 +22,32 @@
           { "repeat": { "start": 48000, "end": 96000, "passes": null } }
         ],
         "markers": [{ "name": "Refrão", "at": 96000 }],
-        "click": {
-          "map": {
-            "firstBeat": 1234,
-            "changes": [
-              { "bar": 0, "beat": 0, "bpm": 98.6, "beats": 6, "unit": 8, "gradual": true },
-              { "bar": 8, "beat": 0, "bpm": 120.1, "beats": 6, "unit": 8, "gradual": false }
-            ]
-          },
-          "settings": { "gain": 0.7, "muted": true, "solo": false, "output": { "mono": 5 } }
+        "tempo": {
+          "firstBeat": 1234,
+          "changes": [
+            { "bar": 0, "beat": 0, "bpm": 98.6, "beats": 6, "unit": 8, "gradual": true },
+            { "bar": 8, "beat": 0, "bpm": 120.1, "beats": 6, "unit": 8, "gradual": false }
+          ]
         },
+        "withoutClick": false,
         "sampleRate": 48000
       }
     },
     {
       "folder": { "path": "C:/show/2", "relative": "2" },
       "settings": {
+        "gain": 1.0,
         "tracks": [],
         "atEnd": "stop",
         "actions": [],
         "markers": [],
-        "click": null,
+        "tempo": null,
+        "withoutClick": false,
         "sampleRate": 0
       }
     }
   ],
+  "click": { "gain": 0.7, "muted": true, "output": { "mono": 5 } },
   "clickStrong": { "path": "C:/show/strong.wav", "relative": "strong.wav" },
   "clickWeak": null
 }

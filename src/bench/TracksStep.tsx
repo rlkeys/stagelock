@@ -1,18 +1,21 @@
 import { type EntryStatus, engine, type OutputRoute } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
+import { useDraft } from "../polling.ts";
 import { sequence, useChannels } from "../status.ts";
-import { Panel, RouteSelect, useActions } from "../ui.tsx";
-import { folderName } from "../units.ts";
+import { RouteSelect, useActions, VolumeFader } from "../ui.tsx";
+import { MAX_SONG_DB } from "../units.ts";
 import { TrackControls } from "./TrackControls.tsx";
 
-export function TracksPanel({ entry, isCurrent }: { entry: EntryStatus; isCurrent: boolean }) {
+/** Volume of the song and settings of its tracks. */
+export function TracksStep({ entry, isCurrent }: { entry: EntryStatus; isCurrent: boolean }) {
   const { t } = useI18n();
   const { tracks } = entry.settings;
   // Without the song in memory, the ones already configured.
   const names = (entry.song?.stems ?? tracks).map(({ name }) => name);
   return (
-    <Panel title={t("tracks.title", { name: folderName(entry.folder) })}>
+    <>
       {!isCurrent && <p className="text-amber-300">{t("tracks.notCurrent")}</p>}
+      <SongVolume key={entry.id} id={entry.id} gain={entry.settings.gain} />
       <ul className="flex flex-col gap-3">
         {names.map((name) => {
           const key = `${entry.id}:${name}`;
@@ -29,7 +32,27 @@ export function TracksPanel({ entry, isCurrent }: { entry: EntryStatus; isCurren
           );
         })}
       </ul>
-    </Panel>
+    </>
+  );
+}
+
+function SongVolume({ id, gain }: { id: number; gain: number }) {
+  const { t } = useI18n();
+  const { run } = useActions();
+  const [shown, change] = useDraft(gain, (gain) => engine.setSongGain(id, gain), sequence.refresh);
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="w-40 font-semibold">{t("tracks.song")}</span>
+        <VolumeFader
+          label={t("tracks.song")}
+          gain={shown}
+          maxDb={MAX_SONG_DB}
+          onChange={(gain) => run(() => change(gain))}
+        />
+      </div>
+      <p className="text-neutral-300 text-sm">{t("tracks.songHint")}</p>
+    </div>
   );
 }
 

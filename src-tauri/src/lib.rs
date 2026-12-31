@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use audio::EngineInfo;
 use audio::click::sound::ClickFiles;
+use audio::click::tempo::TempoMap;
 use audio::control::{AudioControl, OutputStatus};
 use audio::device::DeviceList;
 use audio::engine::clock::SongId;
@@ -18,7 +19,7 @@ use audio::engine::output::{OutputInfo, OutputRequest};
 use audio::engine::timeline::AtEnd;
 use audio::engine::{Engine, LifeToneStatus, LiveStatus, MixerStatus, RescueMoment};
 use audio::loader;
-use audio::sequence::{ClickEntry, EntryId, EntrySettings, Marker, Sequence, SequenceStatus};
+use audio::sequence::{EntryId, EntrySettings, Marker, Sequence, SequenceStatus, ShowClick};
 use audio::watchdog;
 use message::Message;
 use show::{ShowError, ShowKeeper, ShowStatus};
@@ -80,9 +81,7 @@ async fn open_show(
 ) -> Result<bool, Message> {
     let show = show.inner().clone();
     blocking(move || {
-        let Some(path) = show_dialog(&window, &show, &[show::EXTENSION, show::OLD_EXTENSION])
-            .blocking_pick_file()
-        else {
+        let Some(path) = show_dialog(&window, &show).blocking_pick_file() else {
             return Ok(false);
         };
         let path = path.into_path().map_err(io::Error::other);
@@ -105,7 +104,7 @@ async fn save_show(
         let path = match show.save_target().filter(|_| !choose) {
             Some(path) => path,
             None => {
-                let mut dialog = show_dialog(&window, &show, &[show::EXTENSION]);
+                let mut dialog = show_dialog(&window, &show);
                 if let Some(path) = show.path()
                     && let Some(name) = path.with_extension(show::EXTENSION).file_name()
                 {
@@ -125,13 +124,9 @@ async fn save_show(
 }
 
 /// Starts in the folder of the current show.
-fn show_dialog(
-    window: &WebviewWindow,
-    show: &ShowKeeper,
-    extensions: &[&str],
-) -> FileDialogBuilder<Wry> {
+fn show_dialog(window: &WebviewWindow, show: &ShowKeeper) -> FileDialogBuilder<Wry> {
     let dialog = window.dialog().file().set_parent(window);
-    let dialog = dialog.add_filter("StageLock", extensions);
+    let dialog = dialog.add_filter("StageLock", &[show::EXTENSION]);
     match show.path().as_deref().and_then(Path::parent) {
         Some(folder) => dialog.set_directory(folder),
         None => dialog,
@@ -201,30 +196,37 @@ fn set_song_markers(
     Ok(sequence.set_markers(id, markers)?)
 }
 
-/// Replaces the tempo map and click settings, with the song stopped or paused.
+/// Replaces the tempo map, with the song stopped or paused.
 #[tauri::command(async)]
-fn set_song_click(
+fn set_song_tempo(
     sequence: State<'_, Sequence>,
     id: EntryId,
-    click: Option<ClickEntry>,
+    tempo: Option<TempoMap>,
 ) -> Result<(), Message> {
-    Ok(sequence.set_click(id, click)?)
+    Ok(sequence.set_tempo(id, tempo)?)
+}
+
+/// Whether the song does without the click of the show, even while it is playing.
+#[tauri::command(async)]
+fn set_without_click(
+    sequence: State<'_, Sequence>,
+    id: EntryId,
+    without: bool,
+) -> Result<(), Message> {
+    Ok(sequence.set_without_click(id, without)?)
+}
+
+/// Changes volume, mute and output of the click of the whole show, even while a song is playing.
+/// May be called on every fader movement.
+#[tauri::command(async)]
+fn set_show_click(sequence: State<'_, Sequence>, click: ShowClick) -> Result<(), Message> {
+    Ok(sequence.set_show_click(click)?)
 }
 
 /// Replaces the click sounds for the whole show.
 #[tauri::command(async)]
 fn set_click_files(sequence: State<'_, Sequence>, files: ClickFiles) -> Result<(), Message> {
     Ok(sequence.set_click_files(files)?)
-}
-
-/// Changes volume, mute, solo and output of the click of a song, like `set_track`.
-#[tauri::command(async)]
-fn set_click_track(
-    sequence: State<'_, Sequence>,
-    id: EntryId,
-    settings: TrackSettings,
-) -> Result<(), Message> {
-    Ok(sequence.set_click_track(id, settings)?)
 }
 
 /// Turns the life tone on, adjusts it or turns it off (`null`).
@@ -310,6 +312,13 @@ fn set_track(
     settings: TrackSettings,
 ) -> Result<(), Message> {
     Ok(sequence.set_track(id, &name, settings)?)
+}
+
+/// Changes the volume of all the tracks of a song together, like `set_track`. The click keeps its
+/// own.
+#[tauri::command(async)]
+fn set_song_gain(sequence: State<'_, Sequence>, id: EntryId, gain: f32) -> Result<(), Message> {
+    Ok(sequence.set_gain(id, gain)?)
 }
 
 /// Changes the volume of consecutive physical outputs, from `first` on. The life tone is not
@@ -452,9 +461,10 @@ pub fn run() {
             configure_song,
             set_song_end,
             set_song_markers,
-            set_song_click,
+            set_song_tempo,
+            set_without_click,
+            set_show_click,
             set_click_files,
-            set_click_track,
             set_life_tone,
             rearm_life_tone,
             life_tone_status,
@@ -466,6 +476,7 @@ pub fn run() {
             go_to_song,
             go_to_marker,
             set_track,
+            set_song_gain,
             set_output_volumes,
             mixer_status,
             play,

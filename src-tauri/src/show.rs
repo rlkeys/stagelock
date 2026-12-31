@@ -13,17 +13,16 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::audio::click::sound::ClickFiles;
-use crate::audio::sequence::{EntrySettings, Sequence, SequenceError, Show};
+use crate::audio::sequence::{EntrySettings, Sequence, SequenceError, Show, ShowClick};
 use crate::message::{Explain, Message};
 
 pub const EXTENSION: &str = "stage";
-/// Used until 2026-12-31. These files still open, and are saved with the same name.
-pub const OLD_EXTENSION: &str = "stagelock";
 const SHOW: &str = "stagelock-show";
 const RECOVERY: &str = "stagelock-recovery";
 /// Increase it only when older versions of the app could not read the file without losing
-/// something.
-const VERSION: u32 = 1;
+/// something. Version 2 added the volume of each song and changed the click, now a single one for
+/// the whole show.
+const VERSION: u32 = 2;
 const AUTOSAVE: Duration = Duration::from_secs(1);
 
 #[derive(Debug, thiserror::Error)]
@@ -81,6 +80,8 @@ struct Document<T> {
 #[serde(rename_all = "camelCase")]
 struct StoredShow {
     songs: Vec<StoredSong>,
+    #[serde(default)]
+    click: ShowClick,
     #[serde(default)]
     click_strong: Option<StoredPath>,
     #[serde(default)]
@@ -151,6 +152,7 @@ impl StoredShow {
         });
         Self {
             songs: songs.collect(),
+            click: show.click,
             click_strong: click(&show.click_files.strong),
             click_weak: click(&show.click_files.weak),
         }
@@ -158,10 +160,10 @@ impl StoredShow {
 
     fn resolve(self, base: Option<&Path>) -> Show {
         let songs = self.songs.into_iter();
+        let songs = songs.map(|song| (song.folder.resolve(base), song.settings));
         Show {
-            songs: songs
-                .map(|song| (song.folder.resolve(base), song.settings))
-                .collect(),
+            songs: songs.collect(),
+            click: self.click,
             click_files: ClickFiles {
                 strong: self.click_strong.map(|file| file.resolve(base)),
                 weak: self.click_weak.map(|file| file.resolve(base)),
@@ -406,7 +408,7 @@ impl ShowKeeper {
     pub fn save(&self, mut path: PathBuf) -> Result<(), ShowError> {
         if path
             .extension()
-            .is_none_or(|extension| extension != EXTENSION && extension != OLD_EXTENSION)
+            .is_none_or(|extension| extension != EXTENSION)
         {
             path = with_suffix(&path, &format!(".{EXTENSION}"));
         }
@@ -507,7 +509,7 @@ mod tests {
     use crate::audio::engine::mixer::{OutputRoute, TrackSettings};
     use crate::audio::engine::timeline::{Action, AtEnd, Repeat};
     use crate::audio::loader::test_files::TempDir;
-    use crate::audio::sequence::{ClickEntry, Marker, TrackEntry};
+    use crate::audio::sequence::{Marker, TrackEntry};
 
     /// With something in every field.
     fn full(root: &Path) -> Show {
@@ -526,6 +528,7 @@ mod tests {
             gradual,
         };
         let settings = EntrySettings {
+            gain: 1.0,
             tracks: vec![
                 TrackEntry {
                     name: "Bateria é.wav".into(),
@@ -549,13 +552,11 @@ mod tests {
                 name: "Refrão".into(),
                 at: 96_000,
             }],
-            click: Some(ClickEntry {
-                map: TempoMap {
-                    first_beat: 1234,
-                    changes: vec![change(0, 98.6, true), change(8, 120.1, false)],
-                },
-                settings: track(OutputRoute::Mono(5)),
+            tempo: Some(TempoMap {
+                first_beat: 1234,
+                changes: vec![change(0, 98.6, true), change(8, 120.1, false)],
             }),
+            without_click: false,
             sample_rate: 48_000,
         };
         Show {
@@ -563,6 +564,11 @@ mod tests {
                 (root.join("songs").join("1"), settings),
                 (root.join("2"), EntrySettings::default()),
             ],
+            click: ShowClick {
+                gain: 0.7,
+                muted: true,
+                output: Some(OutputRoute::Mono(5)),
+            },
             click_files: ClickFiles {
                 strong: Some(root.join("strong.wav")),
                 weak: None,
@@ -590,15 +596,17 @@ mod tests {
     fn a_saved_show_opens_exactly_as_it_was() {
         let dir = TempDir::new();
         let path = dir.join("tour.stage");
-        let show = full(dir.path());
+        let mut show = full(dir.path());
+        show.songs[0].1.gain = 1.5;
+        show.songs[1].1.without_click = true;
         write_show(&path, &show).expect("save");
         assert_eq!(read_show(&path).expect("open"), show);
     }
 
-    /// Never change this file: it is what version 1 of the format wrote.
+    /// Never change this file: it is what version 2 of the format wrote.
     #[test]
-    fn shows_saved_by_version_1_always_open() {
-        let bytes = include_bytes!("../tests/fixtures/show_v1.stagelock");
+    fn shows_saved_by_version_2_always_open() {
+        let bytes = include_bytes!("../tests/fixtures/show_v2.stage");
         let stored: StoredShow = decode(SHOW, bytes).expect("decode");
         assert_eq!(stored.resolve(None), full(Path::new("C:/show")));
     }
@@ -626,7 +634,7 @@ mod tests {
         let keeper = keeper(&dir.join("data"));
         add_song(&keeper);
         let good = encode(SHOW, StoredShow::new(&full(dir.path()), None)).expect("encode");
-        let newer = String::from_utf8_lossy(&good).replace("\"version\": 1", "\"version\": 2");
+        let newer = String::from_utf8_lossy(&good).replace("\"version\": 2", "\"version\": 3");
         type Check = fn(&ShowError) -> bool;
         let cases: [(&[u8], Check); 5] = [
             (&good[..good.len() / 2], |e| {
@@ -717,7 +725,7 @@ mod tests {
     #[test]
     fn a_deleted_file_is_not_saved_again_without_asking() {
         let dir = TempDir::new();
-        let path = dir.join("tour.stagelock");
+        let path = dir.join("tour.stage");
         let keeper = keeper(&dir.join("data"));
         add_song(&keeper);
         keeper.save(path.clone()).expect("save");
@@ -731,21 +739,9 @@ mod tests {
         // The only copy left is not lost by accident.
         assert!(matches!(keeper.create(false), Err(ShowError::Unsaved)));
 
-        keeper.save(dir.join("tour.stage")).expect("save");
+        keeper.save(dir.join("other.stage")).expect("save");
         assert!(!keeper.status().missing);
         assert!(!path.exists());
-    }
-
-    #[test]
-    fn a_show_with_the_old_extension_keeps_its_name() {
-        let dir = TempDir::new();
-        let path = dir.join("tour.stagelock");
-        write_show(&path, &full(dir.path())).expect("save");
-        let keeper = keeper(&dir.join("data"));
-        keeper.open(path.clone(), true).expect("open");
-        keeper.save(path.clone()).expect("save");
-        assert_eq!(keeper.path(), Some(path));
-        assert!(!dir.join("tour.stagelock.stage").exists());
     }
 
     #[test]

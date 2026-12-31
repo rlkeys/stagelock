@@ -56,13 +56,39 @@ pub struct TrackEntry {
     pub settings: TrackSettings,
 }
 
-/// Click of a song.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Click of the whole show. Each song only gives it the tempo.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ClickEntry {
-    pub map: TempoMap,
-    /// Volume, mute, solo and output.
-    pub settings: TrackSettings,
+pub struct ShowClick {
+    pub gain: f32,
+    pub muted: bool,
+    /// `None`: not chosen yet, so it does not sound.
+    pub output: Option<OutputRoute>,
+}
+
+impl Default for ShowClick {
+    fn default() -> Self {
+        Self {
+            gain: 1.0,
+            muted: false,
+            output: None,
+        }
+    }
+}
+
+impl ShowClick {
+    /// No interface has it. Only for a click that is muted.
+    const NO_OUTPUT: OutputRoute = OutputRoute::Mono(u16::MAX);
+
+    /// Muted, it still gives the tempo to Live Rescue.
+    fn in_song(self, song: &EntrySettings) -> TrackSettings {
+        TrackSettings {
+            gain: self.gain,
+            muted: self.muted || song.without_click || self.output.is_none(),
+            solo: false,
+            output: self.output.unwrap_or(Self::NO_OUTPUT),
+        }
+    }
 }
 
 /// Named place in the song, to go straight to it.
@@ -73,17 +99,37 @@ pub struct Marker {
     pub at: u64,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct EntrySettings {
+    /// Volume of all the tracks together, from 0 to `MAX_SONG_GAIN`, to level the songs of the show.
+    /// The click is not affected.
+    pub gain: f32,
     pub tracks: Vec<TrackEntry>,
     pub at_end: AtEnd,
     pub actions: Vec<Action>,
     pub markers: Vec<Marker>,
-    /// `None`: no click.
-    pub click: Option<ClickEntry>,
+    /// For the click and Live Rescue.
+    pub tempo: Option<TempoMap>,
+    /// The click of the show does not sound in this song. Its tracks may already have one.
+    pub without_click: bool,
     /// Rate used to count the frames above. Zero: the output's.
     pub sample_rate: u32,
+}
+
+impl Default for EntrySettings {
+    fn default() -> Self {
+        Self {
+            gain: 1.0,
+            tracks: Vec::new(),
+            at_end: AtEnd::default(),
+            actions: Vec::new(),
+            markers: Vec::new(),
+            tempo: None,
+            without_click: false,
+            sample_rate: 0,
+        }
+    }
 }
 
 /// What is saved of a show, without anything that belongs to this computer.
@@ -91,6 +137,7 @@ pub struct EntrySettings {
 pub struct Show {
     /// Folder and settings of each song, in order.
     pub songs: Vec<(PathBuf, EntrySettings)>,
+    pub click: ShowClick,
     pub click_files: ClickFiles,
 }
 
@@ -220,6 +267,7 @@ pub struct SequenceStatus {
     /// The next song, if it cannot play yet. The engine will stop in silence at the end of the
     /// current one.
     pub blocked: Option<EntryId>,
+    pub click: ShowClick,
     pub click_files: ClickFiles,
     /// Click sounds that could not be used: the synthesized one plays instead. The UI should warn
     /// about them.
@@ -283,6 +331,7 @@ struct State {
     loading: Option<Loading>,
     /// Songs that did not fit. While there are any, only the urgent ones are tried.
     full: Vec<Full>,
+    show_click: ShowClick,
     click_files: ClickFiles,
     /// At the output rate. `None` until the loading thread prepares them.
     click: Option<LoadedClick>,
@@ -513,20 +562,21 @@ impl State {
 
         let sounds = self.click.as_ref().map(|click| &click.sounds);
         let songs = &self.songs;
+        let click = self.show_click;
         for entry in &mut self.entries {
             // The one in the engine holds the settings in use; it gets the new sounds when it
             // returns there.
             if playing.is_none_or(|(_, tag)| tag != entry.id.0) {
                 entry.drop_old_click(sounds);
             }
-            if entry.settings.click.is_some() && sounds.is_none() {
+            if entry.settings.tempo.is_some() && sounds.is_none() {
                 continue;
             }
             if entry.setup.is_none()
                 && entry.problem.is_none()
                 && let Some((_, song)) = songs.iter().find(|(path, _)| *path == entry.folder)
             {
-                match entry.prepare(song, engine, sounds) {
+                match entry.prepare(song, engine, sounds, click) {
                     Ok(setup) => entry.setup = Some(setup),
                     Err(problem) => entry.problem = Some(problem),
                 }
@@ -581,9 +631,8 @@ impl Entry {
     }
 
     fn uses_output(&self, output: u16) -> bool {
-        let tracks = self.settings.tracks.iter().map(|track| &track.settings);
-        let click = self.settings.click.iter().map(|click| &click.settings);
-        tracks.chain(click).any(|track| track.output.covers(output))
+        let mut tracks = self.settings.tracks.iter();
+        tracks.any(|track| track.settings.output.covers(output))
     }
 
     fn prepare(
@@ -591,6 +640,7 @@ impl Entry {
         song: &Arc<Song>,
         engine: &Engine,
         sounds: Option<&Arc<ClickSounds>>,
+        click: ShowClick,
     ) -> Result<Arc<SongSetup>, Problem> {
         let mut tracks = Vec::with_capacity(song.stems.len());
         let mut missing = Vec::new();
@@ -609,7 +659,7 @@ impl Entry {
         let actions = self.settings.actions.iter();
         let actions: Vec<_> = actions.map(|a| a.at_rate(from, to, frames)).collect();
         let at_end = self.settings.at_end.at_rate(from, to);
-        let click = match (&self.settings.click, sounds) {
+        let click = match (&self.settings.tempo, sounds) {
             (Some(_), None) => {
                 let reason = "the click sounds have not loaded yet; try again";
                 return Err(Problem::Settings(Message::new(
@@ -617,23 +667,27 @@ impl Entry {
                     reason,
                 )));
             }
-            (Some(click), Some(sounds)) => Some(ClickSetup {
-                grid: BeatGrid::new(&click.map, from, frames, to)
+            (Some(tempo), Some(sounds)) => Some(ClickSetup {
+                grid: BeatGrid::new(tempo, from, frames, to)
                     .map_err(|error| Problem::Settings(error.into()))?,
                 sounds: Arc::clone(sounds),
-                settings: click.settings,
+                settings: click.in_song(&self.settings),
             }),
             (None, _) => None,
         };
-        engine
-            .setup(
-                Arc::clone(song),
-                &tracks,
-                &actions,
-                at_end,
-                click,
-                self.id.0,
-            )
+        let setup = engine.setup(
+            Arc::clone(song),
+            &tracks,
+            &actions,
+            at_end,
+            click,
+            self.id.0,
+        );
+        setup
+            .and_then(|setup| {
+                engine.set_song_gain(&setup, self.settings.gain)?;
+                Ok(setup)
+            })
             .map_err(|error| Problem::Settings(error.into()))
     }
 }
@@ -720,6 +774,7 @@ impl Sequence {
         });
         Show {
             songs: songs.collect(),
+            click: state.show_click,
             click_files: state.click_files.clone(),
         }
     }
@@ -738,6 +793,7 @@ impl Sequence {
             state.cancel_loading();
             state.current = None;
             state.wanted = None;
+            state.show_click = show.click;
             if state.click_files != show.click_files {
                 state.click_files = show.click_files;
                 state.click = None;
@@ -810,8 +866,8 @@ impl Sequence {
         })
     }
 
-    /// Replaces the settings. If the song is in the engine, use `set_track`, `set_at_end`,
-    /// `set_markers`, `set_click` and `set_click_track`.
+    /// Replaces the settings. If the song is in the engine, use `set_track`, `set_gain`, `set_at_end`,
+    /// `set_markers`, `set_tempo` and `set_without_click`.
     pub fn configure(&self, id: EntryId, settings: EntrySettings) -> Result<(), SequenceError> {
         self.edit(|state, engine| {
             if engine.current().is_some_and(|(_, tag)| tag == id.0) {
@@ -848,10 +904,11 @@ impl Sequence {
         })
     }
 
-    /// Replaces the tempo map and click settings. The song in the engine must not be playing; it
+    /// Replaces the tempo map. The song in the engine must not be playing; it
     /// stays stopped at the same position.
-    pub fn set_click(&self, id: EntryId, click: Option<ClickEntry>) -> Result<(), SequenceError> {
+    pub fn set_tempo(&self, id: EntryId, tempo: Option<TempoMap>) -> Result<(), SequenceError> {
         self.edit(|state, engine| {
+            let click = state.show_click;
             let sounds = state.click.as_ref().map(|click| Arc::clone(&click.sounds));
             let status = engine.status();
             let in_engine = engine.current().is_some_and(|(_, tag)| tag == id.0);
@@ -860,7 +917,7 @@ impl Sequence {
             }
             let song = state.song(&state.entries[state.index(id)?].folder).cloned();
             let entry = state.entry(id)?;
-            let previous = std::mem::replace(&mut entry.settings.click, click);
+            let previous = std::mem::replace(&mut entry.settings.tempo, tempo);
             let Some(song) = song.filter(|_| in_engine) else {
                 entry.setup = None;
                 entry
@@ -870,7 +927,7 @@ impl Sequence {
             };
             // If refused, everything stays as it was: the sequence must not lose its link to the
             // song in the engine.
-            let result = match entry.prepare(&song, engine, sounds.as_ref()) {
+            let result = match entry.prepare(&song, engine, sounds.as_ref(), click) {
                 Ok(setup) => engine
                     .cue(&setup)
                     .map(|song| (song, setup))
@@ -887,11 +944,52 @@ impl Sequence {
                     Ok(engine.seek(song, status.position_frames)?)
                 }
                 Err(error) => {
-                    entry.settings.click = previous;
+                    entry.settings.tempo = previous;
                     Err(error)
                 }
             }
         })
+    }
+
+    /// Changes the click of the whole show, even while a song is playing. May be called on every
+    /// fader movement.
+    pub fn set_show_click(&self, click: ShowClick) -> Result<(), SequenceError> {
+        let mut state = self.state();
+        let engine = &self.0.engine;
+        if let (Some(output), Some(tone)) = (click.output, engine.life_tone_status().settings)
+            && output.covers(tone.output)
+        {
+            return Err(EngineError::ReservedOutput(tone.output).into());
+        }
+        // All of them have the same output, so none is refused after another one has changed.
+        for entry in &state.entries {
+            if let (Some(setup), Some(_)) = (&entry.setup, &entry.settings.tempo) {
+                engine.set_click(setup, click.in_song(&entry.settings))?;
+            }
+        }
+        state.show_click = click;
+        // A song refused because of the previous output may be fine now.
+        state.forget_refusals();
+        state.refresh(engine);
+        Ok(())
+    }
+
+    /// Whether the song does without the click of the show, even while it is playing.
+    pub fn set_without_click(&self, id: EntryId, without: bool) -> Result<(), SequenceError> {
+        let mut state = self.state();
+        let engine = &self.0.engine;
+        let click = state.show_click;
+        let entry = state.entry(id)?;
+        let previous = std::mem::replace(&mut entry.settings.without_click, without);
+        if let (Some(setup), Some(_)) = (&entry.setup, &entry.settings.tempo)
+            && let Err(error) = engine.set_click(setup, click.in_song(&entry.settings))
+        {
+            entry.settings.without_click = previous;
+            return Err(error.into());
+        }
+        state.forget_refusals();
+        state.refresh(engine);
+        Ok(())
     }
 
     /// Replaces the click sounds for the whole show. The song in the engine keeps the current ones
@@ -911,7 +1009,8 @@ impl Sequence {
     pub fn set_life_tone(&self, settings: Option<LifeToneSettings>) -> Result<(), SequenceError> {
         self.edit(|state, engine| {
             if let Some(tone) = settings
-                && state.entries.iter().any(|e| e.uses_output(tone.output))
+                && (state.entries.iter().any(|e| e.uses_output(tone.output))
+                    || (state.show_click.output).is_some_and(|click| click.covers(tone.output)))
             {
                 return Err(EngineError::OutputInUse(tone.output).into());
             }
@@ -1065,18 +1164,13 @@ impl Sequence {
         )
     }
 
-    /// Adjusts the click of a song, like `set_track`.
-    pub fn set_click_track(
-        &self,
-        id: EntryId,
-        settings: TrackSettings,
-    ) -> Result<(), SequenceError> {
+    /// Adjusts the volume of all the tracks of a song together, like `set_track`.
+    pub fn set_gain(&self, id: EntryId, gain: f32) -> Result<(), SequenceError> {
         self.adjust(
             id,
-            |engine, setup| engine.set_click(setup, settings),
+            |engine, setup| engine.set_song_gain(setup, gain),
             |stored| {
-                let click = stored.click.as_mut().ok_or(EngineError::NoClick)?;
-                click.settings = settings;
+                stored.gain = gain;
                 Ok(())
             },
         )
@@ -1130,6 +1224,7 @@ impl Sequence {
             blocked: next
                 .filter(|entry| entry.setup.is_none())
                 .map(|entry| entry.id),
+            click: state.show_click,
             click_files: state.click_files.clone(),
             rejected_click_files: state
                 .click
@@ -1223,8 +1318,9 @@ impl State {
         let tracks = entry.settings.tracks.iter();
         let tracks = tracks.filter(|track| self.has_file(entry, track));
         let tracks = tracks.map(|track| (Some(&track.name), track.settings.output));
-        let click = entry.settings.click.iter();
-        let click = click.map(|click| (None, click.settings.output));
+        let click = self.show_click.in_song(&entry.settings);
+        let click =
+            (entry.settings.tempo.is_some() && !click.muted).then_some((None, click.output));
         let mut missing: Vec<MissingOutput> = Vec::new();
         for (track, output) in tracks.chain(click) {
             let exists = output.exists_on(channels);
@@ -2104,6 +2200,34 @@ mod tests {
     }
 
     #[test]
+    fn each_song_plays_at_its_own_volume() {
+        let mut show = Show::new(10);
+        let ids = [show.add("1"), show.add("2")];
+        // Before it loads, the volume is only stored.
+        show.sequence.set_gain(ids[1], 2.0).expect("store");
+        show.load_all();
+        show.start(ids[0]);
+        // The files have 0.1.
+        let level = |show: &mut Show, frames| {
+            show.device.run(frames);
+            show.engine.live_status();
+            show.device.run(100);
+            show.engine.live_status().levels[0]
+        };
+        assert!((level(&mut show, 1000) - 0.1).abs() < 0.001);
+        show.sequence.set_gain(ids[0], 3.0).expect("adjust");
+        assert!((level(&mut show, 1000) - 0.3).abs() < 0.001);
+        let refused = show.sequence.set_gain(ids[0], 5.0);
+        assert_eq!(refused, Err(EngineError::SongGain.into()));
+        let gains = show.sequence.status().entries;
+        assert_eq!(gains.iter().map(|e| e.settings.gain).sum::<f32>(), 5.0);
+
+        show.device.run(FRAMES);
+        assert_eq!(show.current(), Some(ids[1]));
+        assert!((level(&mut show, 100) - 0.2).abs() < 0.001);
+    }
+
+    #[test]
     fn another_sample_rate_reloads_the_songs() {
         let mut show = Show::new(10);
         let id = show.add("1");
@@ -2121,51 +2245,48 @@ mod tests {
     }
 
     /// Bars of one eighth note at 400 BPM, 3600 frames each: they fit in the test songs.
-    fn click(output: u16) -> ClickEntry {
-        ClickEntry {
-            map: TempoMap {
-                first_beat: 0,
-                changes: vec![TempoChange {
-                    bar: 0,
-                    beat: 0,
-                    bpm: 400.0,
-                    beats: 1,
-                    unit: 8,
-                    gradual: false,
-                }],
-            },
-            settings: track("", output).settings,
+    fn tempo() -> TempoMap {
+        TempoMap {
+            first_beat: 0,
+            changes: vec![TempoChange {
+                bar: 0,
+                beat: 0,
+                bpm: 400.0,
+                beats: 1,
+                unit: 8,
+                gradual: false,
+            }],
+        }
+    }
+
+    fn click(output: u16) -> ShowClick {
+        ShowClick {
+            output: Some(OutputRoute::Mono(output)),
+            ..ShowClick::default()
         }
     }
 
     #[test]
-    fn the_click_is_stored_and_adjusted_with_the_song() {
+    fn the_tempo_can_change_while_paused_and_not_while_playing() {
         let mut show = Show::new(10);
         let id = show.add("1");
         show.sequence
-            .set_click(id, Some(click(1)))
-            .expect("set the click");
+            .set_tempo(id, Some(tempo()))
+            .expect("set the tempo");
         show.load_all();
         show.start(id);
         assert!(show.engine.mixer_status().click.is_some());
         assert_eq!(
-            show.sequence.set_click(id, None),
+            show.sequence.set_tempo(id, None),
             Err(SequenceError::Playing)
         );
-        let quieter = TrackSettings {
-            gain: 0.5,
-            ..click(1).settings
-        };
-        show.sequence.set_click_track(id, quieter).expect("adjust");
-        let stored = show.sequence.status().entries.remove(0).settings.click;
-        assert_eq!(stored.expect("click").settings, quieter);
 
         // While paused, it accepts another map without losing the position.
         show.engine.pause().expect("pause");
         show.device.run(1000);
         let position = show.engine.status().position_frames;
         assert!(position > 0);
-        show.sequence.set_click(id, None).expect("remove the click");
+        show.sequence.set_tempo(id, None).expect("remove the tempo");
         show.device.run(10);
         assert_eq!(show.engine.status().position_frames, position);
         assert_eq!(show.engine.mixer_status().click, None);
@@ -2173,29 +2294,88 @@ mod tests {
     }
 
     #[test]
+    fn one_click_serves_every_song_of_the_show() {
+        let mut show = Show::new(10);
+        let ids = [show.add("1"), show.add("2"), show.add("3")];
+        for id in [ids[0], ids[1]] {
+            show.sequence.set_tempo(id, Some(tempo())).expect("tempo");
+        }
+        show.load_all();
+        // Without an output, it is silent and does not get in the way of the songs.
+        assert_eq!(show.ready(), [true; 3]);
+        show.start(ids[0]);
+        let click_now = |show: &Show| show.engine.mixer_status().click.expect("tempo").settings;
+        assert!(click_now(&show).muted);
+
+        let quieter = ShowClick {
+            gain: 0.5,
+            ..click(1)
+        };
+        show.sequence.set_show_click(quieter).expect("choose");
+        let expected = TrackSettings {
+            gain: 0.5,
+            ..track("", 1).settings
+        };
+        assert_eq!(click_now(&show), expected);
+        let refused = show.sequence.set_show_click(click(9));
+        assert_eq!(refused, Err(EngineError::ClickRoute.into()));
+        assert_eq!(show.sequence.status().click, quieter);
+
+        // One song does without it, and only that one.
+        show.sequence
+            .set_without_click(ids[1], true)
+            .expect("without");
+        assert!(!click_now(&show).muted);
+        show.device.run(FRAMES);
+        assert_eq!(show.current(), Some(ids[1]));
+        assert!(click_now(&show).muted);
+        show.sequence
+            .set_without_click(ids[1], false)
+            .expect("with");
+        assert_eq!(click_now(&show), expected);
+        assert_eq!(show.engine.status().state, TransportState::Playing);
+    }
+
+    #[test]
+    fn a_click_without_its_output_is_solved_once_for_all_songs() {
+        let show = Show::new(10);
+        let ids = [show.add("1"), show.add("2")];
+        for id in ids {
+            show.sequence.set_tempo(id, Some(tempo())).expect("tempo");
+        }
+        show.sequence.set_show_click(click(9)).expect("store");
+        show.load_all();
+        assert_eq!(show.ready(), [false, false]);
+        show.sequence.set_without_click(ids[0], true).expect("skip");
+        assert_eq!(show.ready(), [true, false]);
+        show.sequence.set_show_click(click(1)).expect("fix");
+        assert_eq!(show.ready(), [true, true]);
+    }
+
+    #[test]
     fn a_refused_click_changes_nothing_in_the_song_being_played() {
         let mut show = Show::new(10);
         let ids = [show.add("1"), show.add("2")];
         show.sequence
-            .set_click(ids[0], Some(click(0)))
-            .expect("click");
+            .set_tempo(ids[0], Some(tempo()))
+            .expect("tempo");
         show.load_all();
         show.start(ids[0]);
         show.engine.pause().expect("pause");
         show.device.run(1000);
-        let mut bad = click(0);
-        bad.map.changes[0].gradual = true;
-        let refused = show.sequence.set_click(ids[0], Some(bad));
+        let mut bad = tempo();
+        bad.changes[0].gradual = true;
+        let refused = show.sequence.set_tempo(ids[0], Some(bad));
         assert!(matches!(refused, Err(SequenceError::Refused(_))));
         // With the sounds still loading, the song must not end up without a click.
         show.sequence
             .set_click_files(ClickFiles::default())
             .expect("change the sounds");
-        let refused = show.sequence.set_click(ids[0], Some(click(0)));
+        let refused = show.sequence.set_tempo(ids[0], Some(tempo()));
         assert!(matches!(refused, Err(SequenceError::Refused(_))));
         assert!(show.engine.mixer_status().click.is_some());
         let stored = show.sequence.status().entries.remove(0).settings;
-        assert_eq!(stored.click, Some(click(0)));
+        assert_eq!(stored.tempo, Some(tempo()));
 
         // Later changes still reach the engine.
         show.sequence
@@ -2288,12 +2468,12 @@ mod tests {
     fn a_bad_tempo_map_is_reported() {
         let show = Show::new(10);
         let id = show.add("1");
-        let mut bad = click(0);
-        bad.map.changes.clear();
-        show.sequence.set_click(id, Some(bad)).expect("store");
+        let mut bad = tempo();
+        bad.changes.clear();
+        show.sequence.set_tempo(id, Some(bad)).expect("store");
         show.load_all();
         assert!(matches!(show.states()[0], EntryState::Failed { .. }));
-        show.sequence.set_click(id, Some(click(0))).expect("fix");
+        show.sequence.set_tempo(id, Some(tempo())).expect("fix");
         assert_eq!(show.ready(), [true]);
     }
 
@@ -2302,7 +2482,7 @@ mod tests {
         let mut show = Show::new(10);
         let ids = [show.add("1"), show.add("2")];
         for id in ids {
-            show.sequence.set_click(id, Some(click(0))).expect("click");
+            show.sequence.set_tempo(id, Some(tempo())).expect("tempo");
         }
         show.load_all();
         show.start(ids[0]);
@@ -2338,7 +2518,7 @@ mod tests {
         let mut show = Show::new(10);
         let id = show.add("1");
         // 3600-frame bars. The marker was placed slightly before the downbeat.
-        show.sequence.set_click(id, Some(click(0))).expect("click");
+        show.sequence.set_tempo(id, Some(tempo())).expect("tempo");
         let marker = Marker {
             name: "Chorus".into(),
             at: 7100,
@@ -2373,7 +2553,13 @@ mod tests {
         let in_use = |output| Err(EngineError::OutputInUse(output).into());
         assert_eq!(show.sequence.set_life_tone(tone(0)), in_use(0));
         show.sequence.set_life_tone(tone(1)).expect("turn on");
-        show.sequence.set_click(id, Some(click(1))).expect("store");
+        let reserved = Err(EngineError::ReservedOutput(1).into());
+        assert_eq!(show.sequence.set_show_click(click(1)), reserved);
+        // A show prepared elsewhere may ask for the same output.
+        show.sequence.set_tempo(id, Some(tempo())).expect("store");
+        let mut saved = show.sequence.show();
+        saved.click = click(1);
+        show.sequence.replace(saved).expect("open");
         show.load_all();
         assert!(matches!(show.states()[0], EntryState::Failed { .. }));
         show.sequence.set_life_tone(None).expect("turn off");
@@ -2558,11 +2744,12 @@ mod tests {
                 track("c.wav", 900),
                 track("gone.wav", 901),
             ],
-            click: Some(click(900)),
+            tempo: Some(tempo()),
             ..EntrySettings::default()
         };
         let folder = show.folder("2", &["a.wav", "b.wav", "c.wav"]);
         show.sequence.insert(1, folder, far, false).expect("insert");
+        show.sequence.set_show_click(click(900)).expect("store");
         show.load_all();
 
         let entries = show.sequence.status().entries;

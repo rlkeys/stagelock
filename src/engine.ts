@@ -130,17 +130,29 @@ export interface TempoChange {
   gradual: boolean;
 }
 
-export interface ClickEntry {
-  map: { firstBeat: number; changes: TempoChange[] };
-  settings: TrackSettings;
+export interface TempoMap {
+  firstBeat: number;
+  changes: TempoChange[];
+}
+
+/** Click of the whole show. */
+export interface ShowClick {
+  gain: number;
+  muted: boolean;
+  /** `null`: not chosen yet, so it does not sound. */
+  output: OutputRoute | null;
 }
 
 /** What happens at the end of a song. The silence before the next one is in frames. */
 export type AtEnd = "stop" | "continue" | { continueAfter: number };
 
 export interface EntrySettings {
+  /** Volume of all the tracks together. The click keeps its own. */
+  gain: number;
   tracks: { name: string; settings: TrackSettings }[];
-  click: ClickEntry | null;
+  tempo: TempoMap | null;
+  /** The click of the show does not sound in this song. */
+  withoutClick: boolean;
   atEnd: AtEnd;
   /** Rate used to count frames. */
   sampleRate: number;
@@ -201,6 +213,7 @@ export interface SequenceStatus {
   current: number | null;
   /** The next song, if it cannot play yet. */
   blocked: number | null;
+  click: ShowClick;
   /** Click sounds replaced by the synthesized one. */
   rejectedClickFiles: { name: string; reason: Message }[];
   /** The current or the next song may leave the physical memory. */
@@ -260,9 +273,12 @@ export const engine = {
   /** Any song: what is playing only changes if it is this one. */
   setTrack: (id: number, name: string, settings: TrackSettings) =>
     invoke<void>("set_track", { id, name, settings }),
-  setSongClick: (id: number, click: ClickEntry) => invoke<void>("set_song_click", { id, click }),
-  setClickTrack: (id: number, settings: TrackSettings) =>
-    invoke<void>("set_click_track", { id, settings }),
+  setSongGain: (id: number, gain: number) => invoke<void>("set_song_gain", { id, gain }),
+  setSongTempo: (id: number, tempo: TempoMap) => invoke<void>("set_song_tempo", { id, tempo }),
+  setWithoutClick: (id: number, without: boolean) =>
+    invoke<void>("set_without_click", { id, without }),
+  /** Any time, for all the songs. */
+  setShowClick: (click: ShowClick) => invoke<void>("set_show_click", { click }),
   setSongEnd: (id: number, atEnd: AtEnd) => invoke<void>("set_song_end", { id, atEnd }),
 
   lifeToneStatus: () => invoke<LifeToneStatus>("life_tone_status"),
