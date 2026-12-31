@@ -2,6 +2,7 @@
 //! `f32`. The mix is always done in `f32`.
 
 use super::StemError;
+use super::waveform::Peaks;
 
 const FULL_SCALE: f32 = 8_388_608.0;
 const MAX_24: i32 = 8_388_607;
@@ -78,11 +79,18 @@ impl Channel for Vec<f32> {
     }
 }
 
-/// Counts the samples of a channel without keeping them.
+/// Goes through the samples of a channel without keeping them.
 #[derive(Debug, Default)]
 pub struct Measured {
     frames: usize,
     loud: bool,
+    peaks: Peaks,
+}
+
+impl AsRef<Peaks> for Measured {
+    fn as_ref(&self) -> &Peaks {
+        &self.peaks
+    }
 }
 
 impl Measured {
@@ -100,6 +108,7 @@ impl Channel for Measured {
     fn append(&mut self, samples: &[f32]) -> Result<(), StemError> {
         self.frames += samples.len();
         self.loud |= samples.iter().any(|sample| sample.abs() > 1.0);
+        self.peaks.add(samples);
         Ok(())
     }
 

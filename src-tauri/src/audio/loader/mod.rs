@@ -7,6 +7,7 @@ pub mod pcm;
 mod pin;
 pub mod priority;
 mod resample;
+mod waveform;
 
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -24,6 +25,7 @@ pub use check::FolderCheck;
 use decode::StemInfo;
 use pcm::{Channel, Pcm};
 use pin::SongPin;
+pub use waveform::PEAKS_PER_SECOND;
 
 const EXTENSIONS: [&str; 6] = ["wav", "aif", "aiff", "aifc", "flac", "mp3"];
 /// Audio formats the app does not read. Used to warn that the file was left out.

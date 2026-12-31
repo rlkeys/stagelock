@@ -5,6 +5,7 @@ use std::sync::atomic::AtomicBool;
 
 use super::memory::{self, Need};
 use super::pcm::Measured;
+use super::waveform::{Peaks, Waveform};
 use super::{
     FolderFiles, LoadError, RejectedFile, Song, StemError, StemFile, decode, guarded, inspect_all,
     list_folder,
@@ -22,6 +23,14 @@ struct CheckedFile {
     read: bool,
     /// Has peaks above 0 dBFS, so it takes more memory. Only known after reading it.
     loud: bool,
+    /// `None` until it is computed, after reading the file.
+    waveform: Option<Waveform>,
+}
+
+/// What is only known after reading a file to the end.
+pub struct Reading {
+    loud: bool,
+    waveform: Waveform,
 }
 
 impl FolderCheck {
@@ -40,6 +49,7 @@ impl FolderCheck {
             file,
             read: false,
             loud: false,
+            waveform: None,
         });
         Ok(Self {
             files: files.collect(),
@@ -67,6 +77,23 @@ impl FolderCheck {
         files.map(|file| file.name.as_str())
     }
 
+    /// Stores what `Song::waveforms` found.
+    pub fn draw(&mut self, waveforms: Vec<(String, Waveform)>) {
+        for (name, waveform) in waveforms {
+            if let Some(checked) = self.files.iter_mut().find(|c| c.file.name == name) {
+                checked.waveform = Some(waveform);
+            }
+        }
+    }
+
+    /// Name and waveform of the tracks. `None` until all of them are known.
+    pub fn waveforms(&self) -> Option<Vec<(&str, &Waveform)>> {
+        let files = self.files.iter();
+        files
+            .map(|checked| Some((checked.file.name.as_str(), checked.waveform.as_ref()?)))
+            .collect()
+    }
+
     /// First file not read to the end yet.
     pub fn next_unread(&self) -> Option<&StemFile> {
         let unread = self.files.iter().find(|checked| !checked.read);
@@ -74,16 +101,21 @@ impl FolderCheck {
     }
 
     /// Stores what `StemFile::read_through` found. Fails if no file is left.
-    pub fn record(&mut self, name: &str, result: Result<bool, StemError>) -> Result<(), LoadError> {
+    pub fn record(
+        &mut self,
+        name: &str,
+        result: Result<Reading, StemError>,
+    ) -> Result<(), LoadError> {
         let index = self.files.iter().position(|c| c.file.name == name);
         let Some(index) = index else {
             return Ok(());
         };
         match result {
-            Ok(loud) => {
+            Ok(Reading { loud, waveform }) => {
                 let checked = &mut self.files[index];
                 checked.read = true;
                 checked.loud = loud;
+                checked.waveform = Some(waveform);
             }
             Err(StemError::Cancelled) => {}
             Err(error) => {
@@ -98,12 +130,13 @@ impl FolderCheck {
     }
 
     /// Loading a song reads all of it, so there is nothing left to check. False if the folder has
-    /// changed since `look`.
+    /// changed since `look`. The waveforms are left for `draw`.
     pub fn confirm(&mut self, song: &Song) -> bool {
         self.files.retain_mut(|checked| {
             let stem = song.stems.iter().find(|s| s.name == checked.file.name);
             checked.read = true;
             checked.loud = stem.is_some_and(|stem| stem.is_loud());
+            checked.waveform = None;
             stem.is_some()
         });
         self.rejected.clone_from(&song.rejected_files);
@@ -118,11 +151,14 @@ impl FolderCheck {
 }
 
 impl StemFile {
-    /// Decodes the whole file without keeping it. Tells whether it has peaks above 0 dBFS.
-    pub fn read_through(&self, cancel: &AtomicBool) -> Result<bool, StemError> {
+    /// Decodes the whole file without keeping it.
+    pub fn read_through(&self, cancel: &AtomicBool) -> Result<Reading, StemError> {
         guarded(|| {
             let channels: Vec<Measured> = decode::decode(&self.path, &self.info, cancel, |_| {})?;
-            Ok(channels.iter().any(Measured::is_loud))
+            Ok(Reading {
+                loud: channels.iter().any(Measured::is_loud),
+                waveform: Peaks::waveform(&channels, self.info.sample_rate),
+            })
         })
     }
 }
@@ -186,6 +222,39 @@ mod tests {
         read_all(&mut check).expect("one file is left");
         assert_eq!(rejected(&check), ["b.flac", "c.wav", "d.ogg"]);
         assert_eq!(check.names().collect::<Vec<_>>(), ["a.wav"]);
+    }
+
+    #[test]
+    fn the_waveform_is_the_same_whether_the_song_is_loaded_or_only_read() {
+        let dir = TempDir::new();
+        wav(&dir.join("a.wav"), 0.5);
+        std::fs::copy(fixture("pulse.flac"), dir.join("b.flac")).expect("copy");
+        let mut check = FolderCheck::look(&dir.join(""), &NEVER).expect("usable");
+        assert_eq!(check.waveforms(), None, "nothing was read yet");
+        read_all(&mut check).expect("usable");
+
+        let song = load_folder(&dir.join(""), 44_100, || Ok(u64::MAX), &NEVER, |_| {});
+        let song = song.expect("load");
+        let loaded = song.waveforms();
+
+        let read = check.waveforms().expect("all read");
+        assert_eq!(read.len(), 2);
+        // The first one was resampled, which may change its edges.
+        assert_eq!(read[0].1.levels()[1..5], [128; 4]);
+        assert_eq!(loaded[0].1.levels()[1..5], [128; 4]);
+        assert_eq!(read[1], (loaded[1].0.as_str(), &loaded[1].1));
+        // The pulse is at 0.25 s.
+        assert_eq!(read[1].1.levels()[12], 204);
+
+        assert!(check.confirm(&song));
+        assert_eq!(check.waveforms(), None, "the files may have changed");
+        check.draw(loaded.clone());
+        let drawn = check.waveforms().expect("drawn").into_iter();
+        assert!(
+            drawn.eq(loaded
+                .iter()
+                .map(|(name, waveform)| (name.as_str(), waveform)))
+        );
     }
 
     #[test]

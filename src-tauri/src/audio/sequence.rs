@@ -23,7 +23,8 @@ use super::engine::{ClickSetup, Engine, EngineError, RescueMoment, SongSetup};
 use super::loader::memory::{Fit, Need, Room};
 use super::loader::priority::LowPriority;
 use super::loader::{
-    FolderCheck, LoadError, RejectedFile, Song, SongSummary, StemFile, load_folder, memory,
+    FolderCheck, LoadError, PEAKS_PER_SECOND, RejectedFile, Song, SongSummary, StemFile,
+    load_folder, memory,
 };
 use crate::message::{Explain, Message};
 
@@ -212,6 +213,8 @@ pub struct EntryStatus {
     /// All its files were examined to the end. What follows is what was found, even if the song is
     /// not in memory, and the UI should warn about it.
     pub checked: bool,
+    /// `Sequence::waveform` has its waveforms.
+    pub drawable: bool,
     /// The song is in memory, but could not be loaded again.
     pub unreadable: Option<Message>,
     pub rejected_files: Vec<RejectedFile>,
@@ -225,6 +228,22 @@ pub struct EntryStatus {
     pub missing_outputs: Vec<MissingOutput>,
     /// `None` until its files are examined.
     pub memory: Option<EntryMemory>,
+}
+
+/// For the screen to draw. The volumes are not included.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SongWaveform {
+    pub peaks_per_second: u32,
+    pub tracks: Vec<TrackWaveform>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackWaveform {
+    pub name: String,
+    /// From 0 to 255 (0 dBFS).
+    pub peaks: Vec<u8>,
 }
 
 /// Tracks that cannot sound because of their output.
@@ -1202,6 +1221,24 @@ impl Sequence {
         })
     }
 
+    /// Waveform of each track of a song. Empty until it is `drawable`.
+    pub fn waveform(&self, id: EntryId) -> Result<SongWaveform, SequenceError> {
+        let state = self.state();
+        let folder = &state.entries[state.index(id)?].folder;
+        let files = state.check(folder).and_then(|check| check.as_ref().ok());
+        let tracks = files.and_then(FolderCheck::waveforms).unwrap_or_default();
+        Ok(SongWaveform {
+            peaks_per_second: PEAKS_PER_SECOND,
+            tracks: tracks
+                .into_iter()
+                .map(|(name, waveform)| TrackWaveform {
+                    name: name.to_owned(),
+                    peaks: waveform.levels().to_vec(),
+                })
+                .collect(),
+        })
+    }
+
     pub fn status(&self) -> SequenceStatus {
         let mut state = self.state();
         let engine = &self.0.engine;
@@ -1286,6 +1323,7 @@ impl State {
                 Some(Err(_)) => true,
                 None => false,
             },
+            drawable: files.is_some_and(|files| files.waveforms().is_some()),
             unreadable: check
                 .filter(|_| song.is_some())
                 .and_then(|check| check.as_ref().err().cloned()),
@@ -1625,10 +1663,31 @@ impl Preloader {
                 fraction.store((progress.fraction as f32).to_bits(), Ordering::Relaxed);
             })
         };
-        let evicted = self.finish_load(folder, sample_rate, result);
+        let evicted = self.finish_load(folder.clone(), sample_rate, result);
+        self.draw(&folder);
         engine.collect_unused();
         self.wait_for_release(&evicted);
         true
+    }
+
+    /// Computes the waveforms of a song that has just loaded. It can already play meanwhile.
+    fn draw(&self, folder: &Path) {
+        let song = self.sequence.state().song(folder).cloned();
+        let Some(song) = song else {
+            return;
+        };
+        let waveforms = {
+            let _priority = LowPriority::enter();
+            song.waveforms()
+        };
+        let mut state = self.sequence.state();
+        let current = state.song(folder);
+        // It may have been replaced in the meantime.
+        if current.is_some_and(|current| Arc::ptr_eq(current, &song))
+            && let Some((_, Ok(check))) = state.checks.iter_mut().find(|(path, _)| path == folder)
+        {
+            check.draw(waveforms);
+        }
     }
 
     /// Stores the song or the reason for the failure. Returns what was discarded to make room.
@@ -2690,6 +2749,37 @@ mod tests {
         show.load_all();
         assert_eq!(checked(&show), [true; 3]);
         assert_eq!(show.ready(), [true, false, false]);
+    }
+
+    #[test]
+    fn the_waveform_does_not_need_the_song_in_memory() {
+        let mut show = Show::new(10);
+        let loaded = show.add("1");
+        let unloaded = show.add("2");
+        let levels = |show: &Show, id| {
+            let waveform = show.sequence.waveform(id).expect("waveform");
+            let tracks = waveform.tracks.into_iter();
+            tracks.map(|track| track.peaks).collect::<Vec<_>>()
+        };
+        assert!(levels(&show, loaded).is_empty());
+        while !show.ready()[0] {
+            assert!(show.preloader.step());
+        }
+        // 0.2 s at a constant level.
+        assert_eq!(levels(&show, loaded), [[26; 10]]);
+
+        // While a song plays, the disk is left alone.
+        show.free.store(0, Ordering::Relaxed);
+        show.start(loaded);
+        show.load_all();
+        assert!(levels(&show, unloaded).is_empty());
+
+        show.engine.pause().expect("pause");
+        show.device.run(1000);
+        show.load_all();
+        assert_eq!(show.ready(), [true, false]);
+        assert_eq!(levels(&show, unloaded), [[26; 10]]);
+        assert!(show.sequence.waveform(EntryId(99)).is_err());
     }
 
     #[test]

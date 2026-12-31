@@ -134,6 +134,7 @@ const good: EntryStatus = {
   },
   song: null,
   checked: true,
+  drawable: true,
   unreadable: null,
   rejectedFiles: [],
   absentTracks: [],

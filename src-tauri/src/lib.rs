@@ -20,7 +20,9 @@ use audio::engine::output::{OutputInfo, OutputRequest};
 use audio::engine::timeline::AtEnd;
 use audio::engine::{Engine, LifeToneStatus, LiveStatus, MixerStatus, RescueMoment};
 use audio::loader;
-use audio::sequence::{EntryId, EntrySettings, Marker, Sequence, SequenceStatus, ShowClick};
+use audio::sequence::{
+    EntryId, EntrySettings, Marker, Sequence, SequenceStatus, ShowClick, SongWaveform,
+};
 use audio::watchdog;
 use message::Message;
 use settings::{SavedOutput, Settings};
@@ -148,6 +150,12 @@ async fn list_tracks(folder: PathBuf) -> Result<Vec<String>, Message> {
 #[tauri::command(async)]
 fn sequence_status(sequence: State<'_, Sequence>) -> SequenceStatus {
     sequence.status()
+}
+
+/// Waveform of each track of a song, to ask for whenever it becomes `drawable`.
+#[tauri::command(async)]
+fn song_waveform(sequence: State<'_, Sequence>, id: EntryId) -> Result<SongWaveform, Message> {
+    Ok(sequence.waveform(id)?)
 }
 
 /// Inserts a folder of stems before position `index`. It is loaded in the background. A `draft` is
@@ -470,6 +478,7 @@ pub fn run() {
             open_show,
             save_show,
             sequence_status,
+            song_waveform,
             insert_song,
             move_song,
             remove_song,

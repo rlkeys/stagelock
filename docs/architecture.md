@@ -31,6 +31,7 @@ How StageLock is built and the decisions that are not obvious from the code. The
   - First the properties of the files of every song, right before loading each one. Then every file that was not loaded is decoded to the end and discarded, one at a time, since some damage only shows there. That second part waits while a song plays, to leave the disk alone.
   - It runs on the loading thread, so it never competes with a load, and any change in the sequence interrupts it.
   - A song that is in memory still plays if its files are gone: this is a warning, not a failure.
+  - The waveform of each track (`loader/waveform.rs`) comes from the same reading or, in a song that loads, is computed right after it, when it can already play: 50 peaks per second, whatever the sample rate. It stays with the examination, so a song that leaves the memory can still be drawn. The tracks are kept apart, so the screen can leave out the muted ones, the guide or a click.
   - Outputs and memory are not part of the examination: they are worked out at every status, so they follow the interface, the order and the other programs.
 - Whether a song fits is judged by its real size: what the songs can use is the free memory plus what the loaded ones take, minus 1 GB for the system. Two songs in a row must fit together. It is only a warning: the loader checks the memory again by itself.
 - Tracks are bound to outputs by **file name**, never by index: a missing file would send the guide to the audience.

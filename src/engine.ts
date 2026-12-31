@@ -186,6 +186,8 @@ export interface EntryStatus {
   } | null;
   /** All its files were read to the end. What follows is known even if it is not in memory. */
   checked: boolean;
+  /** `song_waveform` has its waveforms. */
+  drawable: boolean;
   /** It is in memory, but could not be loaded again. */
   unreadable: Message | null;
   rejectedFiles: { name: string; reason: Message }[];

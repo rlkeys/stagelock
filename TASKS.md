@@ -190,8 +190,8 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - When the app starts, that interface is already selected and, if it is available, opened. If it is not, the screen says so, and no other one takes its place: that could send the guide to the audience.
   - A show prepared on another interface opens as usual, with its missing outputs pointed out.
 
-- [ ] **2.4b Waveforms:**
-  - Compute a summary of the waveform of each song outside the audio callback, for the timeline of 2.4c.
+- [x] **2.4b Waveforms:** (Done on 2026-12-31.)
+  - Compute a summary of the waveform of each song outside the audio callback, for the timeline of 2.4c. Each track has its own, also in songs that are not in memory.
 
 - [ ] **2.4c Stage Screen:** (Design approved by the user on 2026-12-31, after nine prototypes.)
   - The final screen for running the show, in place of the audio bench. **A single screen, with no separate modes to prepare and to play:** the operator may also be playing an instrument, and must never be in the wrong mode when something has to change during the show.
