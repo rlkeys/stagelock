@@ -93,7 +93,7 @@
   - CPU: the screen used far more than the audio. It now follows the show 15 times per second instead of 30.
   - The DUO-CAPTURE EX passed the 35 min acceptance at 224 frames.
 
-- [x] **1.8 Live Rescue on the Next Beat:** (Requested and approved by ear on 2026-12-30. The 30 min soak is still pending, see below.)
+- [x] **1.8 Live Rescue on the Next Beat:** (Requested and approved by ear on 2026-12-30. The 30 min soak passed; results in `docs/manual-tests.md`.)
   - Waiting for the bar cannot fix a performance that is off by less than a bar: the vocals come in on beat 2 instead of 1, for example.
   - Let the operator choose when the existing corrections act: at the end of the **bar** (default) or on the **next beat**. The amounts are still whole bars: no buttons to move by beats, which would confuse whoever is counting.
   - On the next beat, the operator counts along with the stage and presses on its last beat or right after it, as in Ableton Live. The tracks join on beat 1, together with the stage, so the downbeat moves.
@@ -102,7 +102,7 @@
   - The joins stay without pops and with the click on time. Test tempo and time signature changes, presses slightly early or late, and fast tempos.
   - Update the rule at the top of this file and in `docs/architecture.md`, which today only allow jumps at the bar.
 
-- [x] **1.8b Outputs Chosen When Adding a Song:** (Requested and approved in the app on 2026-12-30. The 30 min soak is still pending, see below.)
+- [x] **1.8b Outputs Chosen When Adding a Song:** (Requested and approved in the app on 2026-12-30. The 30 min soak passed; results in `docs/manual-tests.md`.)
   - After choosing the folder, a panel lists the tracks right away, each with its output. For a new song, all of them come with outputs 1-2 selected: a test takes one click, and nobody adds a song without seeing where the guide goes.
   - The song loads while the operator chooses, so the panel adds no waiting. This needs a command that lists the tracks of a folder without decoding them.
   - **OK** adds the song to the sequence with those outputs. If the engine has no song, it is also placed there, ready to play; otherwise the current one is not touched. **Cancel** adds nothing and frees what was loaded.
@@ -115,11 +115,9 @@
   - Say why a song cannot be chosen while another one plays, and stop calling it "put in the engine".
   - Update the comments and texts that say no output is suggested.
 
-> **Pending: 30 min soak of 1.8 and 1.8b** on the DUO-CAPTURE EX. Task 1.8 changed the audio callback. Do not use this version in a show, nor start another change to the callback, before it passes.
-
 > **Life tone:** not yet validated with a real switcher, for lack of equipment. Before relying on it in a show, calibrate the level (suggestion: -12 dBFS) and, with it on, force-kill the process: some drivers may repeat the last buffer instead of going silent.
 
-> **Smaller buffers:** the DUO-CAPTURE EX goes down to 112 frames when its panel is set to the smallest buffer. At 112 it had 2 late callbacks in 15 minutes with the computer under load, so do not use it in a show; 224 passed the 35 min test and 320 the 2 h one.
+> **Smaller buffers:** the DUO-CAPTURE EX goes down to 112 frames when its panel is set to the smallest buffer. At 112 it had 2 late callbacks in 15 minutes with the computer under load, so do not use it in a show. At 224 it is clean without load, but with the CPU and the disk saturated it had 3 glitches in 105 minutes, both before and after task 1.8. The cause is unknown. Prefer 320, which passed 2 h and then 30 min under load, on an earlier version (`fe24a4a`).
 
 > **macOS:** keeping the screen on while the output is open only works on Windows (`audio/awake.rs`). Implement and test it when a Mac is available.
 

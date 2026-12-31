@@ -109,6 +109,10 @@ node scripts/acceptance.mjs --device "asio:<driver>" --disconnect
 | 2026-12-30 | 0.1.0 with the fix of task 1.7b | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 112 frames | 20 min, then 15 min under load | **Failed:** 2 late callbacks, both under load; no xruns reported, life tone kept, worst load 24.8%, stable memory. No failures in the 20 min without load |
 | 2026-12-30 | 0.1.0 with the fix of task 1.7b | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 112 frames | 30 min soak of the engine | Passed: 2810 songs loaded, no late callbacks or xruns, worst load 24.3%, longest stall 3.3 ms |
 | 2026-12-30 | 0.1.0 with the changes of task 1.7c | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 224 frames | 20 min, then 15 min under load | Passed: 19 song changes, no late callbacks or xruns, worst load 8.9%, stable memory. Reported latency: 9.7 ms |
+| 2026-12-30 | 0.1.0 (`eecaea3`) | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 224 frames | 30 min soak of the engine | Passed: 3211 songs loaded, no late callbacks or xruns, worst load 12.1%, longest stall 6 ms |
+| 2026-12-30 | 0.1.0 (`eecaea3`) | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 224 frames | 20 min, then 15 min under load | **Failed:** 1 late callback under load, no xruns reported. No failures in the 20 min without load |
+| 2026-12-30 | 0.1.0 (`eecaea3`) | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 224 frames | 45 min under load, twice | **Failed** once: 1 late callback and 1 that took 118% of its deadline. Passed the other time. Stable memory |
+| 2026-12-30 | 0.1.0 (`78aa08a`) | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 224 frames | 45 min under load, twice | **Failed** once: 1 late callback and 2 that took up to 139% of their deadline. Passed the other time. Same test on the version before task 1.8, alternating with it, for comparison |
 
 ### Compared with REAPER
 
