@@ -57,6 +57,8 @@ pub enum DriverError {
     Timeout(u64),
     #[error("the driver failed during the query ({0})")]
     Crashed(String),
+    #[error("the interface is off or disconnected")]
+    NotPresent,
     #[error("the driver could not be loaded: {0}")]
     Load(String),
     #[error("the driver gave an invalid reply: {0}")]
@@ -73,6 +75,7 @@ impl Explain for DriverError {
             Self::Spawn(detail) => Message::new("driver.spawn", self).with("detail", detail),
             Self::Timeout(seconds) => Message::new("driver.timeout", self).with("seconds", seconds),
             Self::Crashed(detail) => Message::new("driver.crashed", self).with("detail", detail),
+            Self::NotPresent => Message::new("driver.notPresent", self),
             Self::Load(detail) => Message::new("driver.load", self).with("detail", detail),
             Self::Reply(detail) => Message::new("driver.reply", self).with("detail", detail),
             Self::Format(format) => Message::new("driver.format", self).with("format", format),

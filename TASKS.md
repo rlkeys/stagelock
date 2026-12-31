@@ -210,11 +210,11 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
     - Markers are points, never sections: the operator only knows where each part starts. The same name has the same color, and pressing it jumps there.
     - Only the changes of tempo are drawn, attached to the waveform: the current one is already on top.
     - It has a minimum height, and scrolls vertically when the window is short.
-  - **Live Rescue:** Go back, Hold and Skip ahead, with 1, 2 or 4 bars, next to Play and Stop, always visible and always in the same place. The bar where the song will land and the held ones are outlined. When it acts (end of the bar or next beat) is in the menu.
+  - **Live Rescue:** Go back, Hold and Skip ahead, with any number of bars, next to Play and Stop, always visible and always in the same place. The bar where the song will land and the held ones are outlined. When it acts (end of the bar or next beat) is in the settings.
   - **Song settings** (tempo, time signature, first beat, end, volume, click, tracks) in their own dialog, opened from the list, which never covers the show controls.
   - **Mixer:** vertical faders with meters, mute, solo and output. The click and the masters stay fixed on the right, and the tracks scroll. It opens by default when the window is tall enough.
-  - **Choosing the interface:** the first time the app opens, a dialog asks for the interface and the sample rate. "Not now" closes it, for those who only want to prepare the show, and leaves a discreet warning that opens it again. Later it only opens from that warning or from the menu: if the saved interface is missing, the warning tells the reason, without getting in the way on stage. (Decided on 2026-12-31.)
-  - Menu for what is rarely changed: show file, interface, sample rate, Live Rescue moment, brightness and life tone.
+  - **Choosing the interface:** the first time the app opens, a dialog asks for the interface and the sample rate. "Cancel" closes it, for those who only want to prepare the show, and leaves a discreet warning that opens it again. It also opens by itself when the saved interface does not open at the start. Later it only opens from the warning or from the bar at the top: if the interface is lost during the show, the warning tells the reason, without getting in the way on stage. (Decided on 2026-12-31.)
+  - **Bar at the top,** in place of the title bar of the system, for what belongs to the app: interface and life tone, always in sight, and the settings (Live Rescue moment, brightness, language and measurements). The file of the show is in the "⋯" next to its name, over the setlist, with shortcuts (Ctrl+N, Ctrl+O, Ctrl+S). (Decided on 2026-12-31.)
   - Shortcuts: Space, Left, Right, Down (hold and release) and Esc. The pedal is in 2.6.
   - No operation may freeze the screen, and Stop, Pause and Live Rescue are always within reach.
 
@@ -229,6 +229,7 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
     - Choose per track what is muted: the operator may have the guide and the metronome as tracks, without the built-in click, and muting the metronome would leave the band without a reference.
     - Choose how the sound comes back on release: with a fade or at once.
     - Before deciding, compare with how other products do it and pick the defaults that suit the stage best.
+  - Idea to mature: a number of bars for each action (go back, hold and skip ahead), instead of one for all, and shortcuts to change it. (Requested on 2026-12-31.)
 
 - [ ] **2.7 Audio Interface Settings:**
   - Output names: show the ones given by the driver next to the number, as other programs do. ASIO has them (`ASIOGetChannelInfo`), but `asio-sys` does not expose them: read them in the helper process that queries the drivers. WASAPI has no name for each output. (Requested on 2026-12-30.)

@@ -2,7 +2,7 @@ import { createContext, type ReactNode, useContext } from "react";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { Icon } from "./icons.tsx";
 
-/** Urgent alerts, repeated on whatever covers the ones of the screen. */
+/** Urgent alerts, repeated on the dialogs, which cover the ones of the screen. */
 export const CoveredAlerts = createContext<ReactNode>(null);
 
 /** Over the song, but never over the controls of the show: they must always be at hand. */

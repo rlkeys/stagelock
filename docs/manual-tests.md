@@ -10,7 +10,7 @@ Lower the volume of the speakers before starting.
 
 Run `pnpm tauri dev --no-watch`. Without `--no-watch`, saving any file of the backend restarts the app in the middle of the song. Prepare a folder with 3 or 4 tracks of a real song, whose tempo and first beat you know, and a second folder with any other song.
 
-The menu is the "⋯" button, the settings of a song are in the button with two sliders of its row, and the mixer opens at the bottom right.
+The bar at the top has the interface, the life tone and the settings (the gear). What can be done with the file of the show is in "⋯", next to its name. The settings of a song are in the button with two sliders of its row, and the mixer opens at the bottom right.
 
 1. With a song playing, press Space, then Space again: it pauses and goes on. Press Left, Right and Down (hold, then release) and confirm by ear. While a jump waits, Esc cancels it.
 2. Press Go back with the mouse and then Space: the song pauses, and does not go back again.
@@ -25,11 +25,13 @@ The menu is the "⋯" button, the settings of a song are in the button with two 
 10. With a song playing and its settings open, press Left: the jump is scheduled. Esc cancels it, and Esc again closes the settings.
 11. Move a fader with the mouse, choose an output and type a tempo, each followed by Space: the song pauses or goes on every time.
 12. Remove a song and undo: it comes back to the same place, with the same settings.
-13. Change the brightness of the screen in the menu, close the app and open it again: it is the same.
+13. Change the brightness of the screen in the settings, close the app and open it again: it is the same.
+14. With a song playing, drag the window by the bar at the top, also to the edges of the screen, double-click the bar, minimize and restore: the sound does not change. Resize the window by its edges. The interface and the life tone in the bar follow what happens to them.
+15. With an ASIO interface connected, open the interface dialog and close the app while it still searches: the app must close within about 5 s. Do it again with the interface open and no song playing: it must close at once.
 
 ### Outputs and mixer
 
-1. The first time the app opens, it asks for the interface. Press Not now: a discreet warning opens it again. Open the interface: the latency appears in Measurements, in the menu.
+1. The first time the app opens, it asks for the interface. Press Cancel: a discreet warning opens it again. Use an interface: the latency appears in Measurements, in the settings.
 2. Add the folder. The tracks are listed at once, all with outputs 1-2. While the song loads, scroll the list: the screen must not freeze.
 3. Choose a different output for each track, as far as the interface allows, and confirm. The first song becomes the current one by itself once it loads.
 4. Play. Confirm **by ear** that each track comes out of the right connector, and that the level meter of that output moves.
@@ -40,7 +42,7 @@ The menu is the "⋯" button, the settings of a song are in the button with two 
 ### Remembered interface
 
 1. Open an ASIO interface, close the app and start it again: the same interface is selected and opens by itself, at the same sample rate, in silence. The songs load and nothing plays.
-2. Close the app, turn the interface off and start the app: the interface dialog opens by itself, with the interface still selected and the reason, and no other one is opened. Press Not now: a warning takes its place, and its button opens the dialog again. Turn the interface on and press Open: it opens.
+2. Close the app, turn the interface off and start the app: the interface dialog opens by itself, with the interface still selected and the reason, and no other one is opened. Press Cancel: a warning takes its place, and its button opens the dialog again. Turn the interface on, press Search again and then OK: it opens.
 3. Close the app, change the buffer in the driver panel and start the app: it opens with the new buffer.
 4. Save a show that uses outputs above 2, open an interface with only 2, close the app and start it again: the second interface opens, and the tracks without an output are listed.
 5. With the first app open and playing, start a second one: the sound of the first does not change, and the second one does not open the interface by itself.
@@ -80,7 +82,7 @@ The menu is the "⋯" button, the settings of a song are in the button with two 
 
 1. Save a show with 4 songs and close the app. Rename the folder of one, delete a track of another and replace a track of the third with a text file renamed to `.wav`. Open the app, **without opening the interface**: the list marks the three, with the reason in the tooltip and in the settings of each.
 2. Open the interface and play the good song: the others do not get in the way.
-3. While it plays, "Check again", in the menu, is disabled. Pause it, undo the changes of step 1 and press it: the problems disappear, and the current song stays where it was.
+3. While it plays, "Check the songs again", in the options of the show, is disabled. Pause it, undo the changes of step 1 and press it: the problems disappear, and the current song stays where it was.
 4. Open an interface with fewer outputs than the songs use: the tracks without an output are listed, with the output they need.
 5. Add a song: its memory appears in its settings, and there is a warning if it does not fit.
 6. With little free memory (many programs open), two large songs in a row show the warning. It is stronger if the first one joins the next. Change the order or close the programs: the warning follows within a few seconds.
@@ -117,7 +119,7 @@ The test of step 2 also measures, without an interface, the time to read a buffe
 
 1. Enter the BPM, the time signature and the first beat. The click must match the song until the end.
 2. While the song plays, press Hold in the middle of a bar. That bar repeats, without pops and with the click on time, until Release.
-3. Try Go back and Skip ahead with 1, 2 and 4 bars, and Esc before the bar ends.
+3. Try Go back and Skip ahead with 1, 2 and 3 bars, and Esc before the bar ends.
 4. Write down the time shown in Measurements after each one. At most, it should be about one bar, plus 100 ms of notice and the output latency.
 
 ### Live Rescue on the next beat

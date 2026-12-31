@@ -32,11 +32,22 @@ export function InterfaceDialog({ onClose }: { onClose: () => void }) {
     void search();
   }, [run, search]);
 
-  // Starts from what is open or, without it, from the interface of the last session.
-  const deviceId = chosen ?? status?.info?.deviceId ?? saved?.request.deviceId ?? "";
+  // Starts from what is in use or, without it, from the interface of the last session.
+  const inUse = isOpen ? (status?.info?.deviceId ?? null) : null;
+  const unavailable = (list?.issues ?? []).flatMap(({ host, device, message }) =>
+    device === null ? [] : [{ id: `unavailable:${host}:${device}`, host, name: device, message }],
+  );
+  const savedIssue = unavailable.find(
+    ({ host, name }) => host === saved?.host && name === saved.name,
+  );
+  const deviceId = chosen ?? inUse ?? savedIssue?.id ?? saved?.request.deviceId ?? "";
   const device = list?.devices.find(({ id }) => id === deviceId);
-  const openRate = status?.info?.deviceId === deviceId ? status.info.sampleRate : null;
+  const issue = unavailable.find(({ id }) => id === deviceId);
   const last = saved?.request.deviceId === deviceId ? saved : null;
+  // Before the list is ready, or ASIO drivers, which are not listed while one is in use.
+  const unlisted = device ? null : last;
+  const isMissing = unlisted !== null && list !== null && !searching && inUse !== deviceId;
+  const openRate = inUse === deviceId ? (status?.info?.sampleRate ?? null) : null;
   const sampleRate =
     rate ??
     openRate ??
@@ -44,9 +55,27 @@ export function InterfaceDialog({ onClose }: { onClose: () => void }) {
     device?.defaultSampleRate ??
     device?.sampleRates[0] ??
     null;
-  // It may be unplugged, or be an ASIO driver, which are not listed while one is open.
-  const unlisted = device ? null : last;
   const rates = device?.sampleRates ?? (unlisted && sampleRate ? [sampleRate] : []);
+  const host = device?.host ?? issue?.host ?? unlisted?.host;
+  const problem = issue
+    ? explain(issue.message)
+    : isMissing
+      ? t("output.missing")
+      : !isOpen && status?.state !== "opening" && status?.lastError
+        ? explain(status.lastError)
+        : null;
+  const isCurrent = inUse !== null && inUse === deviceId && openRate === sampleRate;
+  const usable = Boolean(device || (unlisted && !isMissing)) && sampleRate !== null;
+
+  // One group for each kind of driver. What cannot be used now comes last.
+  const options = [
+    ...(unlisted
+      ? [{ id: deviceId, host: unlisted.host, name: unlisted.name, off: isMissing }]
+      : []),
+    ...(list?.devices ?? []).map(({ id, host, name }) => ({ id, host, name, off: false })),
+    ...unavailable.map(({ id, host, name }) => ({ id, host, name, off: true })),
+  ];
+  const hosts = [...new Set(options.map(({ host }) => host))];
 
   async function change(action: () => Promise<unknown>) {
     setBusy(true);
@@ -77,14 +106,14 @@ export function InterfaceDialog({ onClose }: { onClose: () => void }) {
             </Button>
           )}
           <Button className="ml-auto" onClick={onClose}>
-            {t(isOpen ? "dismiss" : "output.notNow")}
+            {t("output.cancel")}
           </Button>
           <Button
             look="main"
-            disabled={busy || running || !(device || unlisted) || !sampleRate}
-            onClick={open}
+            disabled={busy || (!isCurrent && (running || !usable))}
+            onClick={isCurrent ? onClose : open}
           >
-            {t(busy ? "output.working" : "output.open")}
+            {t(busy ? "output.working" : "output.ok")}
           </Button>
         </>
       }
@@ -92,9 +121,9 @@ export function InterfaceDialog({ onClose }: { onClose: () => void }) {
       <div className="grid grid-cols-[124px_minmax(0,1fr)] items-center gap-x-3.5 gap-y-3">
         <Row label={t("output.device")}>
           <Select
-            className="w-full"
+            className={`w-full ${issue || isMissing ? "text-alert" : ""}`}
             aria-label={t("output.device")}
-            value={device || unlisted ? deviceId : ""}
+            value={options.some(({ id }) => id === deviceId) ? deviceId : ""}
             onChange={({ target }) => {
               setChosen(target.value);
               setRate(null);
@@ -103,59 +132,70 @@ export function InterfaceDialog({ onClose }: { onClose: () => void }) {
             <option value="" disabled>
               {t(searching ? "devices.searching" : "output.choose")}
             </option>
-            {unlisted && (
-              <option value={deviceId}>
-                {unlisted.name} ({unlisted.host})
-              </option>
-            )}
-            {list?.devices.map(({ id, host, name, maxOutputChannels }) => (
-              <option key={id} value={id}>
-                {t("output.option", { host, name, count: maxOutputChannels })}
-              </option>
+            {hosts.map((host) => (
+              <optgroup key={host} label={host}>
+                {options
+                  .filter((option) => option.host === host)
+                  .map(({ id, name, off }) => (
+                    <option key={id} value={id} className={off ? "text-alert" : "text-text"}>
+                      {off ? t("output.unavailable", { name }) : name}
+                    </option>
+                  ))}
+              </optgroup>
             ))}
           </Select>
         </Row>
-        <Row label={t("output.rate")}>
-          <Select
-            aria-label={t("output.rate")}
-            value={sampleRate ?? ""}
-            disabled={!device}
-            onChange={({ target }) => setRate(Number(target.value))}
-          >
-            {rates.map((rate) => (
-              <option key={rate} value={rate}>
-                {number(rate)} Hz
-              </option>
-            ))}
-          </Select>
-        </Row>
-        {status && (
-          <Row label={t("output.state")}>
-            <span className={isOpen ? "text-mint" : ""}>
-              {t(`output.state.${status.state}`)}
-              {isOpen &&
-                status.info &&
-                `: ${t("output.info", {
-                  name: status.info.name,
-                  count: status.info.channels,
-                  rate: number(status.info.sampleRate),
-                  buffer: status.info.bufferFrames ?? t("unknown"),
-                })}`}
-            </span>
+        {rates.length > 0 && (
+          <Row label={t("output.rate")}>
+            <Select
+              aria-label={t("output.rate")}
+              value={sampleRate ?? ""}
+              disabled={!device}
+              onChange={({ target }) => setRate(Number(target.value))}
+            >
+              {rates.map((rate) => (
+                <option key={rate} value={rate}>
+                  {number(rate)} Hz
+                </option>
+              ))}
+            </Select>
+          </Row>
+        )}
+        {host && (
+          <Row label={t("output.driver")}>
+            {device
+              ? t("output.info", { host, count: device.maxOutputChannels })
+              : inUse === deviceId && status?.info
+                ? t("output.info", { host, count: status.info.channels })
+                : host}
+            {inUse === deviceId &&
+              status?.info?.bufferFrames &&
+              `, ${t("output.buffer", { buffer: status.info.bufferFrames })}`}
           </Row>
         )}
       </div>
-      {status?.lastError && !isOpen && status.state !== "opening" && (
-        <p className="text-alert">{explain(status.lastError)}</p>
+      {problem && (
+        <p role="alert" className="text-alert">
+          {t("output.problem", { reason: problem })}
+        </p>
       )}
+      {(issue || isMissing) && <p className="text-soft">{t("output.connect")}</p>}
+      {(status?.state === "opening" ||
+        status?.state === "reconnecting" ||
+        status?.state === "notResponding") && <p>{t(`output.state.${status.state}`)}</p>}
       {running && <p className="text-soft">{t("output.whilePlaying")}</p>}
       {list?.devices.length === 0 && <p>{t("devices.none")}</p>}
-      {list?.issues.map(({ host, device, message }) => (
-        <p key={`${host}:${device}:${message.text}`} className="text-soft">
-          {device ?? host}: {explain(message)}
-        </p>
-      ))}
-      <p className="text-soft">{t("output.panelWarning")}</p>
+      {list?.issues.map(
+        ({ host, device, message }) =>
+          device === null && (
+            <p key={`${host}:${message.text}`} className="text-soft">
+              {host}: {explain(message)}
+            </p>
+          ),
+      )}
+      {host === "ASIO" && !issue && !isMissing && (
+        <p className="text-soft">{t("output.panelWarning")}</p>
+      )}
     </Dialog>
   );
 }

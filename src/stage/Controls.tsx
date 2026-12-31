@@ -8,7 +8,12 @@ import { Button, pressProps, useActions } from "../ui.tsx";
 import { Icon } from "./icons.tsx";
 import type { Rescue } from "./rescue.ts";
 
-const BARS = [1, 2, 4];
+const MAX_BARS = 32;
+
+/** What is used together. */
+const GROUP = "flex shrink-0 items-center rounded-full bg-panel p-1.5 compact:p-1";
+const STEP =
+  "grid size-7 place-items-center rounded-full enabled:hover:bg-key-up disabled:text-off compact:size-6";
 
 /** Always in the same place, at the bottom of the screen. */
 export function Controls({
@@ -30,7 +35,8 @@ export function Controls({
   const running = useRunning();
   const { available, bars, setBars, order } = rescue;
   const hasTempo = usePolled(mixer, ({ click }) => click !== null);
-  const hintOf = (key: TextKey) => t(song !== null && !hasTempo ? "rescue.needsMap" : key);
+  const hintOf = (name: TextKey, key: TextKey) =>
+    song !== null && !hasTempo ? t("rescue.needsMap") : `${t(name)} (${t(key)})`;
   const held = rescue.held || order?.kind === "hold";
   const change = (action: () => Promise<unknown>) => {
     void run(async () => {
@@ -76,65 +82,84 @@ export function Controls({
   }, []);
 
   return (
-    <div className="flex items-center gap-2 compact:gap-1.5">
-      <button
-        type="button"
-        className={`grid size-13 shrink-0 place-items-center rounded-full disabled:bg-panel disabled:text-off compact:size-11 ${running ? "bg-key-up" : "bg-mint text-ink"}`}
-        title={t("stage.key.play")}
-        aria-label={t(running ? "transport.pause" : "transport.play")}
-        {...pressProps(toggle, song === null)}
-      >
-        <Icon name={running ? "pause" : "play"} size={18} />
-      </button>
-      <button
-        type="button"
-        className="grid size-10 shrink-0 place-items-center rounded-full bg-key hover:bg-key-up disabled:bg-panel disabled:text-off"
-        title={t("transport.stop")}
-        aria-label={t("transport.stop")}
-        {...pressProps(() => change(engine.stop), song === null)}
-      >
-        <Icon name="stop" size={15} />
-      </button>
-      <span className="w-2.5 compact:w-0.5" />
-      <RescueButton
-        hint={hintOf("stage.key.back")}
-        look={order?.kind === "back" ? "waiting" : null}
-        disabled={!available}
-        onPress={rescue.back}
-      >
-        <Icon name="back" />
-        {t("rescue.back")}
-      </RescueButton>
-      <RescueButton
-        hint={hintOf("stage.key.hold")}
-        look={held ? "held" : null}
-        disabled={!available && !held}
-        onPress={rescue.hold}
-      >
-        <Icon name="hold" />
-        {t(held ? "rescue.release" : "rescue.hold")}
-      </RescueButton>
-      <RescueButton
-        hint={hintOf("stage.key.ahead")}
-        look={order?.kind === "ahead" ? "waiting" : null}
-        disabled={!available}
-        onPress={rescue.ahead}
-      >
-        {t("rescue.ahead")}
-        <Icon name="ahead" />
-      </RescueButton>
-      <fieldset className="flex gap-0.5" aria-label={t("rescue.bars")} title={t("rescue.bars")}>
-        {BARS.map((count) => (
+    <div className="flex items-center gap-4 compact:gap-2.5">
+      <div className={`${GROUP} gap-1.5`}>
+        <button
+          type="button"
+          className={`grid h-12 w-20 shrink-0 place-items-center rounded-full disabled:bg-key disabled:text-off compact:h-10 compact:w-16 ${running ? "bg-mint/25 text-mint hover:bg-mint/35" : "bg-mint text-ink"}`}
+          title={`${t(running ? "transport.pause" : "transport.play")} (${t("stage.key.play")})`}
+          aria-label={t(running ? "transport.pause" : "transport.play")}
+          {...pressProps(toggle, song === null)}
+        >
+          <Icon name={running ? "pause" : "play"} size={18} />
+        </button>
+        <button
+          type="button"
+          className="grid size-12 shrink-0 place-items-center rounded-full bg-key hover:bg-key-up disabled:text-off compact:size-10"
+          title={t("transport.stop")}
+          aria-label={t("transport.stop")}
+          {...pressProps(() => change(engine.stop), song === null)}
+        >
+          <Icon name="stop" size={17} />
+        </button>
+      </div>
+      <fieldset className={`${GROUP} gap-1`} aria-label={t("rescue.title")}>
+        <RescueButton
+          hint={hintOf("rescue.back", "stage.key.back")}
+          look={order?.kind === "back" ? "waiting" : null}
+          disabled={!available}
+          onPress={rescue.back}
+        >
+          <Icon name="back" />
+          {t("rescue.back")}
+        </RescueButton>
+        <RescueButton
+          hint={hintOf(held ? "rescue.release" : "rescue.hold", "stage.key.hold")}
+          look={held ? "held" : null}
+          disabled={!available && !held}
+          onPress={rescue.hold}
+        >
+          <Icon name="hold" />
+          {t(held ? "rescue.release" : "rescue.hold")}
+        </RescueButton>
+        <RescueButton
+          hint={hintOf("rescue.ahead", "stage.key.ahead")}
+          look={order?.kind === "ahead" ? "waiting" : null}
+          disabled={!available}
+          onPress={rescue.ahead}
+        >
+          {t("rescue.ahead")}
+          <Icon name="ahead" />
+        </RescueButton>
+        <span className="mx-1 h-6 w-px bg-off compact:mx-0.5" />
+        <span className="flex items-center pr-3 compact:pr-2" title={t("rescue.barsHint")}>
           <button
-            key={count}
             type="button"
-            aria-pressed={bars === count}
-            className={`h-7 min-w-7 rounded-full px-2.5 compact:px-1.5 ${bars === count ? "bg-key" : "text-soft hover:text-text"}`}
-            onClick={() => setBars(count)}
+            className={STEP}
+            aria-label={t("rescue.fewer")}
+            disabled={bars <= 1}
+            onClick={() => setBars(bars - 1)}
           >
-            {count}
+            <Icon name="minimize" size={12} />
           </button>
-        ))}
+          <output className="w-6 text-center font-semibold text-sm">{bars}</output>
+          <button
+            type="button"
+            className={STEP}
+            aria-label={t("rescue.more")}
+            disabled={bars >= MAX_BARS}
+            onClick={() => setBars(bars + 1)}
+          >
+            <Icon name="add" size={12} />
+          </button>
+          {/* Both words take the same room, so nothing moves. */}
+          <span className="ml-1.5 grid text-soft">
+            <span className="invisible col-start-1 row-start-1">{t("rescue.bars")}</span>
+            <span className="col-start-1 row-start-1">
+              {t(bars === 1 ? "rescue.bar" : "rescue.bars")}
+            </span>
+          </span>
+        </span>
       </fieldset>
       <Button
         className={`ml-auto ${mixing ? "bg-key-up" : ""}`}
@@ -163,13 +188,13 @@ function RescueButton({
   const colors = {
     waiting: "bg-text text-ink",
     held: "bg-amber text-ink",
-    none: "bg-key hover:bg-key-up disabled:bg-panel disabled:text-[#6d7386]",
+    none: "bg-key hover:bg-key-up disabled:bg-key/50 disabled:text-[#6d7386]",
   }[look ?? "none"];
   return (
     <button
       type="button"
       title={hint}
-      className={`flex h-10 w-29 items-center justify-center gap-2 rounded-full font-semibold text-sm compact:h-9 compact:w-22 compact:text-[13px] ${colors}`}
+      className={`flex h-12 w-29 items-center justify-center gap-2 rounded-full font-semibold text-sm compact:h-10 compact:w-22 compact:text-[13px] ${colors}`}
       {...pressProps(onPress, disabled)}
     >
       {children}

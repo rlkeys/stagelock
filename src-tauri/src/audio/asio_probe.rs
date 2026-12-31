@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use asio_sys::{AsioSampleType, BufferPreference};
+use asio_sys::{AsioError, AsioSampleType, BufferPreference, LoadDriverError};
 use cpal::{DeviceId, HostId};
 use serde::{Deserialize, Serialize};
 
@@ -189,9 +189,10 @@ pub fn run_if_requested() -> bool {
     };
 
     let asio = asio_sys::Asio::new();
-    let loaded = asio
-        .load_driver(&name)
-        .map_err(|error| DriverError::Load(error.to_string()));
+    let loaded = asio.load_driver(&name).map_err(|error| match error {
+        LoadDriverError::InitializationFailed(AsioError::NoDrivers) => DriverError::NotPresent,
+        error => DriverError::Load(error.to_string()),
+    });
     // Replies before unloading the driver, which may also fail at that point.
     send_reply(&loaded.as_ref().map_err(Clone::clone).and_then(inspect));
     true

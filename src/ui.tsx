@@ -68,7 +68,7 @@ const CONTROL = "h-7 min-w-0 rounded-[7px] bg-key px-2 disabled:text-soft/60";
 export function Select({ className = "", onChange, ...props }: ComponentProps<"select">) {
   return (
     <select
-      className={`${CONTROL} ${className}`}
+      className={`${CONTROL} select truncate ${className}`}
       onChange={(event) => {
         event.currentTarget.blur();
         onChange?.(event);
@@ -123,7 +123,7 @@ export function RouteSelect({
   channels,
   disabled,
   short = false,
-  className,
+  className = "",
   title,
   onChange,
 }: {
@@ -148,7 +148,7 @@ export function RouteSelect({
     <Select
       aria-label={label}
       title={title ?? label}
-      className={className}
+      className={`${short ? "short" : ""} ${className}`}
       value={route ? routeKey(route) : ""}
       disabled={disabled}
       onChange={({ target }) => {

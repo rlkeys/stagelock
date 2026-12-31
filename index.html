@@ -4,9 +4,27 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>StageLock</title>
+    <style>
+      /* Seen until the app draws its screen, which replaces it. */
+      html {
+        background: #0f1116;
+      }
+      #loading {
+        position: fixed;
+        inset: 0;
+        margin: auto;
+        width: 72px;
+        height: 72px;
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <svg id="loading" viewBox="96 96 832 832" role="img" aria-label="StageLock">
+        <rect x="128" y="224" width="768" height="128" rx="64" fill="#454b5a" /><path d="M512 224H192a64 64 0 0 0 0 128H512z" fill="#ffa726" /><rect x="128" y="448" width="768" height="128" rx="64" fill="#454b5a" /><path d="M512 448H192a64 64 0 0 0 0 128H512z" fill="#ffa726" /><rect x="128" y="672" width="768" height="128" rx="64" fill="#454b5a" /><path d="M512 672H192a64 64 0 0 0 0 128H512z" fill="#ffa726" />
+        <rect x="448" y="128" width="128" height="768" rx="40" fill="#f4f5f7" />
+      </svg>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

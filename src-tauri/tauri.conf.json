@@ -15,9 +15,13 @@
         "label": "main",
         "title": "StageLock",
         "width": 1280,
-        "height": 800,
+        "height": 832,
         "minWidth": 960,
-        "minHeight": 600
+        "minHeight": 632,
+        "preventOverflow": true,
+        "center": true,
+        "backgroundColor": "#0f1116",
+        "decorations": false
       }
     ],
     "security": {

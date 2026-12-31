@@ -19,12 +19,43 @@ const PATHS = {
   /** Hollow: something may be missing. */
   missing:
     "M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm0 1.6a5.4 5.4 0 1 1 0 10.8A5.4 5.4 0 0 1 8 2.6zM7.2 4.5V9h1.6V4.5zM7.2 10.1v1.6h1.6v-1.6z",
+  new: "M3 1h6.5l4 4V15H3zM4.6 2.6v10.8h7.3V6.2H8.3V2.6z",
+  open: "M1 2.5h5l1.5 1.8H15v9.2H1zM2.6 4.1v7.8h10.8V5.9H6.8L5.3 4.1z",
+  save: "M1.5 1.5h10l3 3v10h-13zM3.1 3.1v9.8h1.4V8.5h7v4.4h1.4V5.2l-2.1-2.1h-.5v3H4.5v-3zM6.1 3.1v1.5h2.7V3.1zM6.1 10.1v2.8h3.8v-2.8z",
+  /** A pencil: the file gets another name. */
+  saveAs:
+    "M11.3 1.3l3.4 3.4L5.4 14H2v-3.4zM11.3 3.6l-1.2 1.2 1.1 1.1 1.2-1.2zM9 5.9l-5.4 5.4v1.1h1.1l5.4-5.4z",
+  check: "M13.3 3l1.2 1.2-8.3 8.3-4.7-4.7 1.2-1.2 3.5 3.5z",
+  /** A gear. */
+  settings:
+    "M6.6 2.8L6.7 0.7L9.3 0.7L9.4 2.8L10.7 3.3L12.3 2.0L14.0 3.7L12.7 5.3L13.2 6.6L15.3 6.7L15.3 9.3L13.2 9.4L12.7 10.7L14.0 12.3L12.3 14.0L10.7 12.7L9.4 13.2L9.3 15.3L6.7 15.3L6.6 13.2L5.3 12.7L3.7 14.0L2.0 12.3L3.3 10.7L2.8 9.4L0.7 9.3L0.7 6.7L2.8 6.6L3.3 5.3L2.0 3.7L3.7 2.0L5.3 3.3zM8 4.1a3.9 3.9 0 1 0 0 7.8a3.9 3.9 0 0 0 0-7.8zM8 5.9a2.1 2.1 0 1 1 0 4.2a2.1 2.1 0 0 1 0-4.2z",
+  minimize: "M1 7.3h14v1.4H1z",
+  maximize: "M1.5 1.5h13v13h-13zM2.9 2.9v10.2h10.2V2.9z",
+  restore: "M4.5 1h10.5v10.5H12V15H1V4.5h3.5zM5.9 4.5H12v5.6h1.6V2.4H5.9zM2.4 5.9v7.7h8.2V5.9z",
+  closeWindow: "M2 1l6 6 6-6 1 1-6 6 6 6-1 1-6-6-6 6-1-1 6-6-6-6z",
 };
 
-export function Icon({ name, size = 14 }: { name: keyof typeof PATHS; size?: number }) {
+export type IconName = keyof typeof PATHS;
+
+export function Icon({ name, size = 14 }: { name: IconName; size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
       <path fillRule="evenodd" d={PATHS[name]} />
+    </svg>
+  );
+}
+
+/** The app icon, as in `src-tauri/icons/icon-small.svg`, without its background. */
+export function Logo() {
+  return (
+    <svg width={18} height={18} viewBox="96 96 832 832" aria-hidden="true">
+      {[224, 448, 672].map((y) => (
+        <g key={y}>
+          <rect x={128} y={y} width={768} height={128} rx={64} fill="#454b5a" />
+          <path d={`M512 ${y}H192a64 64 0 0 0 0 128H512z`} fill="#ffa726" />
+        </g>
+      ))}
+      <rect x={448} y={128} width={128} height={768} rx={40} fill="#f4f5f7" />
     </svg>
   );
 }

@@ -74,11 +74,15 @@ How StageLock is built and the decisions that are not obvious from the code. The
 - The timeline of the song (`stage/tape.ts`) is drawn in a canvas 30 times per second, only while something moves. At 60, the whole app used about twice the CPU. Between two reads of the status it runs by itself and is corrected little by little, and it takes the output latency into account. A jump shows up at once.
   - The waveform leaves out the silent tracks, the guide and the clicks, found by file name, and its height is relative to the loudest part of the song.
   - The callback only tells that a jump is waiting. Where it lands comes from the last order sent (`Control::last_jump`), so nothing was added to the callback.
-- Dialogs cover the song, but never the controls: Stop, Pause and Live Rescue must always be at hand. Esc first cancels a waiting jump, and only then closes what is open.
-- The warnings are between the name of the song and its markers: the markers and the timeline are the same thing at two scales, so nothing goes between them. The urgent ones, about the engine, the interface and the life tone, are repeated in whatever is open over them (`CoveredAlerts`).
+- Until the app draws its screen, `index.html` shows the logo on the background of the app (`backgroundColor` in `tauri.conf.json`): the WebView would be white.
+- Dialogs are in the middle of the window and cover the setlist and the song, but never the controls: Stop, Pause and Live Rescue must always be at hand. Esc first cancels a waiting jump, and only then closes what is open.
+- The warnings are between the name of the song and its markers: the markers and the timeline are the same thing at two scales, so nothing goes between them. The urgent ones, about the engine, the interface and the life tone, are repeated in the dialogs, which cover them (`CoveredAlerts`).
+- The app draws its own title bar (`stage/TitleBar.tsx`), except for the buttons of the window on macOS (`tauri.macos.conf.json`). It has what belongs to the app: the interface and the life tone, always in sight, and the settings. What belongs to the show stays with the setlist. The menu bar of the system was ruled out: while it is open, the shortcuts of the show would not work.
+- Pressing outside a small panel (`Popover`) closes it, and that press still counts: Stop never needs two.
 - The interface dialog opens by itself only at the start, when no interface was ever chosen or the last one does not open. If it is lost later, there is just a warning while the app reconnects: a dialog would cover the song in the middle of the show.
 - The meter of each track comes from its waveform, at the position being played and with the volumes applied: the engine only measures what leaves each output. The ones of the outputs are real.
 - Changing the tempo in the settings of a song only replaces its first change: the others stay.
+- The interface dialog also lists what cannot be used now, with the reason only when it is chosen. It must be found again before it can be used.
 - The interface dialog has no buffer: it is asked for the default of the driver, which is set in its panel.
 - The time of a Live Rescue is measured by the master clock, from the arrival of the command to the exact frame where the callback changed course, plus the latency the driver reports. The few milliseconds from the press to the backend are not counted.
 

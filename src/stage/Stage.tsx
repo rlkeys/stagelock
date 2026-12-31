@@ -4,9 +4,8 @@ import { useFirstSong } from "../firstSong.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { usePolled } from "../polling.ts";
 import { usePreference } from "../preferences.ts";
-import { live, mixer, output, sequence, show, useTransport } from "../status.ts";
+import { live, mixer, output, sequence, useTransport } from "../status.ts";
 import { useActions } from "../ui.tsx";
-import { showName } from "../units.ts";
 import { Alerts, UrgentAlerts } from "./Alerts.tsx";
 import { useBrightness } from "./brightness.ts";
 import { Controls } from "./Controls.tsx";
@@ -14,24 +13,28 @@ import { CoveredAlerts } from "./Dialog.tsx";
 import { InterfaceDialog } from "./InterfaceDialog.tsx";
 import { Icon } from "./icons.tsx";
 import { MeasurementsDialog } from "./MeasurementsDialog.tsx";
-import { Menu } from "./Menu.tsx";
 import { Mixer } from "./Mixer.tsx";
 import { NowPlaying, SongLine } from "./NowPlaying.tsx";
 import { type Draft, OutputsDialog } from "./OutputsDialog.tsx";
 import { useRescue } from "./rescue.ts";
 import { Setlist } from "./Setlist.tsx";
+import { SettingsPanel } from "./SettingsPanel.tsx";
+import { ShowHeader, type ShowPanel } from "./ShowHeader.tsx";
 import { SongDialog } from "./SongDialog.tsx";
 import { Timeline } from "./Timeline.tsx";
+import { TitleBar } from "./TitleBar.tsx";
+import { TonePanel } from "./TonePanel.tsx";
 import { useSetlist } from "./useSetlist.ts";
 import { useWaveform } from "./waveform.ts";
 
 type Open =
-  | { kind: "menu" | "interface" | "measurements" }
+  | { kind: "tone" | "settings" | "interface" | "measurements" }
+  | { kind: "show"; panel: ShowPanel }
   | { kind: "song"; id: number }
   | { kind: "outputs"; draft: Draft };
 
 /** Room for the mixer without squeezing the timeline. */
-const TALL = window.matchMedia("(height >= 700px)");
+const TALL = window.matchMedia("(height >= 732px)");
 const watchHeight = (listener: () => void) => {
   TALL.addEventListener("change", listener);
   return () => TALL.removeEventListener("change", listener);
@@ -49,8 +52,6 @@ export function Stage() {
   const index = song === null ? -1 : entries.findIndex(({ id }) => id === last);
   const entry = entries[index];
   const waveform = useWaveform(entry);
-  const path = usePolled(show, ({ path }) => path);
-  const unsaved = usePolled(show, ({ unsaved }) => unsaved);
   const rescue = useRescue();
   const setlist = useSetlist(entries);
   const { cueFirst, cueIfEmpty } = useFirstSong();
@@ -166,79 +167,100 @@ export function Stage() {
     setOpen(isNew ? { kind: "song", id } : null);
   };
 
+  /** Around the picture of the button. */
+  const [beforeAdd, afterAdd] = t("stage.emptyHint").split("+");
   const covered = (
     <UrgentAlerts
-      // The menu has its own button, and the outputs being chosen would be lost.
-      onInterface={open?.kind === "outputs" || open?.kind === "menu" ? undefined : chooseInterface}
+      // The outputs being chosen would be lost.
+      onInterface={open?.kind === "outputs" ? undefined : chooseInterface}
       hasOutput={open?.kind !== "interface"}
     />
   );
   return (
     <CoveredAlerts value={covered}>
-      <div className="grid h-screen select-none grid-cols-[310px_minmax(0,1fr)] overflow-hidden bg-desk text-[13px] text-text tabular-nums leading-[1.35] compact:grid-cols-[236px_minmax(0,1fr)]">
-        <section aria-label={t("songs.title")} className="flex min-h-0 flex-col bg-ink">
-          <header className="flex h-13.5 shrink-0 items-center gap-2 pr-3 pl-4.5">
-            <h1 className="min-w-0 truncate font-semibold text-sm" title={path ?? undefined}>
-              {path ? showName(path) : t("show.untitled")}
-            </h1>
-            {unsaved && (
-              <span
-                role="img"
-                className="size-1.5 shrink-0 rounded-full bg-soft"
-                aria-label={t("stage.unsaved")}
-                title={t("stage.unsaved")}
+      <div className="flex h-screen [--side:310px] compact:[--side:236px] select-none flex-col overflow-hidden bg-desk text-[13px] text-text tabular-nums leading-[1.35]">
+        <TitleBar
+          panel={open?.kind === "tone" || open?.kind === "settings" ? open.kind : null}
+          disabled={choosing}
+          onInterface={chooseInterface}
+          onPanel={(kind) => setOpen(open?.kind === kind ? null : { kind })}
+        />
+        <div className="grid min-h-0 flex-1 grid-cols-[var(--side)_minmax(0,1fr)]">
+          <div className="flex min-h-0 flex-col bg-ink">
+            <ShowHeader
+              entries={entries}
+              panel={open?.kind === "show" ? open.panel : null}
+              disabled={choosing}
+              onPanel={(panel) => setOpen(panel && { kind: "show", panel })}
+              onChanged={() => {
+                setlist.forget();
+                void run(cueFirst);
+              }}
+            />
+            <section aria-labelledby="songs" className="flex min-h-0 flex-1 flex-col">
+              <header className="mx-3 mb-1 flex shrink-0 items-center justify-between border-key border-t pt-1.5 pl-1.5">
+                <h2 id="songs" className="font-semibold">
+                  {t("songs.title")}
+                  {entries.length > 0 && (
+                    <span className="ml-2 font-normal text-soft">{entries.length}</span>
+                  )}
+                </h2>
+                <button
+                  type="button"
+                  className="grid size-7 place-items-center rounded-lg enabled:hover:bg-key-up disabled:text-off compact:size-6"
+                  title={`${t("songs.add")}\n${t(sampleRate ? "songs.addHint" : "songs.needsOutput")}`}
+                  aria-label={t("songs.add")}
+                  disabled={choosing}
+                  onClick={add}
+                >
+                  <Icon name="add" />
+                </button>
+              </header>
+              {all && entries.length === 0 && (
+                <div className="flex flex-col gap-1.5 px-4.5 pt-1.5">
+                  <p>{t("stage.empty")}</p>
+                  <p className="text-soft">
+                    {beforeAdd}
+                    <span className="mx-1 inline-grid size-5.5 place-items-center rounded-md bg-key align-middle text-text">
+                      <Icon name="add" size={12} />
+                    </span>
+                    {afterAdd}
+                  </p>
+                </div>
+              )}
+              <Setlist
+                setlist={setlist}
+                current={entry?.id ?? null}
+                onSetup={choosing ? null : (id) => setOpen({ kind: "song", id })}
               />
-            )}
-            <span className="ml-auto flex shrink-0 items-center gap-1">
-              <button
-                type="button"
-                className={HEADER_BUTTON}
-                title={t(sampleRate ? "songs.addHint" : "songs.needsOutput")}
-                aria-label={t("songs.add")}
-                disabled={choosing}
-                onClick={add}
-              >
-                <Icon name="add" />
-              </button>
-              <button
-                type="button"
-                className={HEADER_BUTTON}
-                title={t("menu.title")}
-                aria-label={t("menu.title")}
-                aria-expanded={open?.kind === "menu"}
-                disabled={choosing}
-                onClick={() => setOpen({ kind: "menu" })}
-              >
-                <Icon name="menu" size={16} />
-              </button>
-            </span>
-          </header>
-          {all && entries.length === 0 && <p className="px-4.5 text-soft">{t("stage.empty")}</p>}
-          <Setlist
-            setlist={setlist}
-            current={entry?.id ?? null}
-            onSetup={choosing ? null : (id) => setOpen({ kind: "song", id })}
-          />
-        </section>
-        <main className="relative flex min-h-0 min-w-0 flex-col px-6 pt-4.5 pb-5 compact:px-4 compact:pt-3 compact:pb-3.5">
-          <NowPlaying entry={entry} next={entries[index + 1]} rescue={rescue} />
-          <div className="mt-3 max-h-2/5 shrink-0 overflow-y-auto has-[>ul:empty]:hidden">
-            <Alerts entries={entries} onInterface={chooseInterface} />
+            </section>
           </div>
-          <SongLine entry={entry} rescue={rescue} />
-          {entry ? (
-            <Timeline entry={entry} waveform={waveform} rescue={rescue} />
-          ) : (
-            <div className="flex-1" />
-          )}
-          {mixing && <Mixer entry={mixed} playing={mixed === entry ? { waveform } : null} />}
-          <Controls
-            rescue={rescue}
-            mixing={mixing}
-            onMixer={() => setMixerChoice(mixing ? "closed" : "open")}
-            onEscape={close}
-          />
-          <div className="absolute inset-x-0 top-0 bottom-23 empty:hidden compact:bottom-17">
+          <main className="relative flex min-h-0 min-w-0 flex-col px-6 pt-4.5 pb-5 compact:px-4 compact:pt-3 compact:pb-3.5">
+            <NowPlaying entry={entry} next={entries[index + 1]} rescue={rescue} />
+            <div className="mt-3 max-h-2/5 shrink-0 overflow-y-auto has-[>ul:empty]:hidden">
+              <Alerts entries={entries} onInterface={chooseInterface} />
+            </div>
+            <SongLine entry={entry} rescue={rescue} />
+            {entry ? (
+              <Timeline entry={entry} waveform={waveform} rescue={rescue} />
+            ) : (
+              <div className="flex-1" />
+            )}
+            {mixing && <Mixer entry={mixed} playing={mixed === entry ? { waveform } : null} />}
+            <Controls
+              rescue={rescue}
+              mixing={mixing}
+              onMixer={() => setMixerChoice(mixing ? "closed" : "open")}
+              onEscape={close}
+            />
+          </main>
+        </div>
+        {(open?.kind === "song" ||
+          open?.kind === "outputs" ||
+          open?.kind === "interface" ||
+          open?.kind === "measurements") && (
+          <div className="fixed inset-x-0 top-8.5 bottom-23 z-10 compact:bottom-17">
+            <div className="absolute top-full left-0 h-23 w-(--side) bg-ink/75" />
             {open?.kind === "song" && (
               <SongDialog
                 key={open.id}
@@ -267,19 +289,14 @@ export function Stage() {
               <MeasurementsDialog rescue={rescue} onClose={close} />
             )}
           </div>
-        </main>
-        {open?.kind === "menu" && (
-          <Menu
-            entries={entries}
+        )}
+        {open?.kind === "tone" && <TonePanel onClose={close} />}
+        {open?.kind === "settings" && (
+          <SettingsPanel
             rescue={rescue}
             brightness={brightness}
             onBrightness={setBrightness}
-            onInterface={chooseInterface}
             onMeasurements={() => setOpen({ kind: "measurements" })}
-            onChanged={() => {
-              setlist.forget();
-              void run(cueFirst);
-            }}
             onClose={close}
           />
         )}
@@ -287,6 +304,3 @@ export function Stage() {
     </CoveredAlerts>
   );
 }
-
-const HEADER_BUTTON =
-  "grid size-6.5 place-items-center rounded-full enabled:hover:bg-key-up disabled:text-off";
