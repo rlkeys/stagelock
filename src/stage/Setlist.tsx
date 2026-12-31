@@ -1,20 +1,23 @@
 import { type PointerEvent, useEffect, useEffectEvent, useRef, useState } from "react";
-import { type EntryStatus, engine } from "../engine.ts";
+import type { EntryStatus } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { usePolled } from "../polling.ts";
-import { live, sequence, useTransport } from "../status.ts";
-import { useActions } from "../ui.tsx";
+import { live, useRunning, useTransport } from "../status.ts";
+import { Button } from "../ui.tsx";
 import { folderName, severityOf } from "../units.ts";
 import { Icon } from "./icons.tsx";
-import { moved, movesTo, swapped } from "./order.ts";
 import { useReasons } from "./reasons.ts";
 import { clock } from "./timing.ts";
+import type { SetlistActions } from "./useSetlist.ts";
 
 /** Pixels the pointer has to move before a press becomes a drag. */
 const DRAG_START = 4;
 /** Distance from the edges of the list where dragging also scrolls it, and how much per frame. */
 const EDGE = 30;
 const SCROLL_STEP = 8;
+
+const TOOL =
+  "grid size-6.5 place-items-center rounded-full enabled:hover:bg-key-up disabled:text-off";
 
 interface Drag {
   id: number;
@@ -25,71 +28,34 @@ interface Drag {
   height: number;
 }
 
-interface Undo {
-  text: string;
-  /** Order before the change. */
-  order: number[];
-}
-
-export function Setlist({ entries, current }: { entries: EntryStatus[]; current: number | null }) {
+export function Setlist({
+  setlist,
+  current,
+  onSetup,
+}: {
+  setlist: SetlistActions;
+  current: number | null;
+  /** `null` while there is another dialog that must not be lost. */
+  onSetup: ((id: number) => void) | null;
+}) {
   const { t } = useI18n();
-  const { run } = useActions();
+  const running = useRunning();
   const reasonsOf = useReasons();
-  const [selection, setSelection] = useState<number[]>([]);
-  const [undo, setUndo] = useState<Undo | null>(null);
-  /** Shown until the backend confirms it. */
-  const [wanted, setWanted] = useState<number[] | null>(null);
+  const { songs, selected, select, move } = setlist;
   const [drag, setDrag] = useState<Drag | null>(null);
   /** From here on, the release of the pointer is not a click. */
   const dragged = useRef(false);
   const pressed = useRef<Drag | null>(null);
   const list = useRef<HTMLOListElement>(null);
   const [scroll, setScroll] = useState(0);
-
-  const byId = new Map(entries.map((entry) => [entry.id, entry]));
-  const saved = entries.map(({ id }) => id);
-  const known = wanted?.length === saved.length && wanted.every((id) => byId.has(id));
-  const order = wanted && known ? wanted : saved;
-  const songs = order.flatMap((id) => byId.get(id) ?? []);
-  const selected = selection.filter((id) => byId.has(id));
+  const order = songs.map(({ id }) => id);
   const [first, second] = selected;
-  const canUndo =
-    undo !== null && undo.order.length === saved.length && undo.order.every((id) => byId.has(id));
 
   const from = drag ? order.indexOf(drag.id) : -1;
   const offset = drag ? drag.y - drag.startY + scroll - drag.startScroll : 0;
   const to = drag
     ? Math.min(Math.max(from + Math.round(offset / drag.height), 0), order.length - 1)
     : -1;
-
-  async function reorder(next: number[], text: string | null) {
-    setUndo(text === null ? null : { text, order });
-    setWanted(next);
-    await run(async () => {
-      const { entries } = await engine.sequenceStatus();
-      const all = entries.map(({ id }) => id);
-      for (const { id, index } of movesTo(all, next)) {
-        await engine.moveSong(id, index);
-      }
-    });
-    await sequence.refresh();
-    setWanted(null);
-  }
-
-  const move = (id: number, to: number) => {
-    if (to >= 0 && to < order.length && order.indexOf(id) !== to) {
-      const name = folderName(byId.get(id)?.folder ?? "");
-      void reorder(moved(order, id, to), t("stage.undo.move", { name }));
-    }
-  };
-
-  const playNow = (id: number) =>
-    run(async () => {
-      await engine.goToSong(id);
-      await engine.play();
-      setSelection([]);
-      await Promise.all([sequence, live].map((polled) => polled.refresh()));
-    });
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
@@ -161,24 +127,25 @@ export function Setlist({ entries, current }: { entries: EntryStatus[]; current:
     pressed.current = null;
     if (drag && accept) {
       move(drag.id, to);
-      setSelection([drag.id]);
+      select([drag.id]);
     }
     setDrag(null);
   };
 
-  const select = (id: number, another: boolean) => {
+  const choose = (id: number, another: boolean) => {
     if (dragged.current) {
       return;
     }
     if (!another) {
-      setSelection([id]);
+      select([id]);
     } else if (selected.includes(id)) {
-      setSelection(selected.filter((other) => other !== id));
+      select(selected.filter((other) => other !== id));
     } else {
-      setSelection([...selected, id].slice(-2));
+      select([...selected, id].slice(-2));
     }
   };
 
+  const ready = songs.find(({ id, state }) => id === first && state === "ready");
   const currentIndex = current === null ? -1 : order.indexOf(current);
   const shift = (index: number) => {
     if (index === from) {
@@ -214,35 +181,27 @@ export function Setlist({ entries, current }: { entries: EntryStatus[]; current:
             onPointerMove={follow}
             onPointerUp={() => release(true)}
             onPointerCancel={() => release(false)}
-            onSelect={(another) => select(entry.id, another)}
-            onPlay={() => playNow(entry.id)}
+            onSelect={(another) => choose(entry.id, another)}
+            onPlay={() => setlist.goTo(entry.id, true)}
+            onSetup={onSetup && (() => onSetup(entry.id))}
           />
         ))}
       </ol>
-      {(second !== undefined || canUndo) && (
-        <div className="px-3.5 pt-2.5 pb-3.5">
-          {first !== undefined && second !== undefined ? (
-            <button
-              type="button"
-              className="rounded-full bg-text px-3.5 py-1.5 text-ink"
-              onClick={() => {
-                void reorder(swapped(order, first, second), t("stage.undo.swap"));
-                setSelection([]);
-              }}
-            >
-              {t("stage.swap")}
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="max-w-full truncate rounded-full bg-key px-3.5 py-1.5 hover:bg-key-up"
-              onClick={() => undo && reorder(undo.order, null)}
-            >
-              {undo?.text}
-            </button>
-          )}
-        </div>
-      )}
+      <div className="flex flex-wrap gap-2 px-3.5 pt-2.5 pb-3.5 empty:hidden">
+        {first !== undefined && second !== undefined && (
+          <Button look="main" onClick={() => setlist.swap(first, second)}>
+            {t("stage.swap")}
+          </Button>
+        )}
+        {ready && !running && second === undefined && first !== current && (
+          <Button onClick={() => setlist.goTo(ready.id, false)}>{t("songs.cue")}</Button>
+        )}
+        {setlist.undoText && second === undefined && (
+          <Button className="max-w-full truncate" onClick={setlist.undo}>
+            {setlist.undoText}
+          </Button>
+        )}
+      </div>
     </>
   );
 }
@@ -261,6 +220,7 @@ function Song({
   offset,
   onSelect,
   onPlay,
+  onSetup,
   ...pointer
 }: {
   entry: EntryStatus;
@@ -278,6 +238,7 @@ function Song({
   offset: number;
   onSelect: (another: boolean) => void;
   onPlay: () => void;
+  onSetup: (() => void) | null;
   onPointerDown: (event: PointerEvent<HTMLLIElement>) => void;
   onPointerMove: (event: PointerEvent<HTMLLIElement>) => void;
   onPointerUp: () => void;
@@ -302,10 +263,10 @@ function Song({
   const swap = moving
     ? { length: "", tools: "hidden" }
     : showsTools
-      ? { length: "hidden", tools: "grid" }
+      ? { length: "hidden", tools: "flex" }
       : {
           length: "group-focus-within:hidden group-hover:hidden",
-          tools: "hidden group-focus-within:grid group-hover:grid",
+          tools: "hidden group-focus-within:flex group-hover:flex",
         };
   return (
     <li
@@ -347,21 +308,34 @@ function Song({
             <Icon name={severityOf(entry) === "problem" ? "error" : "missing"} size={15} />
           </span>
         )}
-        <span className={`text-soft ${faded} ${isCurrent ? "" : swap.length}`}>
+        <span className={`text-soft ${faded} ${swap.length}`}>
           {loading === null ? seconds !== null && clock(seconds) : `${Math.floor(loading * 100)}%`}
         </span>
-        {!isCurrent && (
+        <span className={`-mr-1.5 ${swap.tools}`}>
+          {!isCurrent && (
+            <button
+              type="button"
+              data-tool
+              className={TOOL}
+              title={t("stage.playNow")}
+              aria-label={t("stage.playNowOf", { name })}
+              onClick={onPlay}
+            >
+              <Icon name="play" />
+            </button>
+          )}
           <button
             type="button"
             data-tool
-            className={`size-6.5 place-items-center rounded-full hover:bg-key-up ${swap.tools}`}
-            title={t("stage.playNow")}
-            aria-label={t("stage.playNowOf", { name })}
-            onClick={onPlay}
+            className={TOOL}
+            title={t("stage.setup")}
+            aria-label={t("stage.setupOf", { name })}
+            disabled={!onSetup}
+            onClick={onSetup ?? undefined}
           >
-            <Icon name="play" />
+            <Icon name="setup" size={15} />
           </button>
-        )}
+        </span>
       </span>
       {joins && (
         <span

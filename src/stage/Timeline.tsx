@@ -1,5 +1,5 @@
-import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
-import { type EntryStatus, engine, type LiveStatus, type SongWaveform } from "../engine.ts";
+import { type MouseEvent, useEffect, useMemo, useRef } from "react";
+import type { EntryStatus, LiveStatus, SongWaveform } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { live, output } from "../status.ts";
 import { useBeats } from "./NowPlaying.tsx";
@@ -20,31 +20,16 @@ import { clock } from "./timing.ts";
 /** About 30 drawings per second. At 60, they used more than three times the CPU. */
 const FRAME_MS = 25;
 
-/** Waveform of a song. `null` while it is not known. */
-function useWaveform(entry: EntryStatus): SongWaveform | null {
-  const [found, setFound] = useState<{ key: string; waveform: SongWaveform } | null>(null);
-  const { id, drawable, seconds } = entry;
-  const key = drawable ? `${id} ${seconds}` : null;
-  useEffect(() => {
-    if (key === null) {
-      setFound(null);
-      return;
-    }
-    let wanted = true;
-    engine.songWaveform(id).then(
-      (waveform) => wanted && setFound({ key, waveform }),
-      // The song is gone.
-      () => {},
-    );
-    return () => {
-      wanted = false;
-    };
-  }, [key, id]);
-  return found && found.key === key ? found.waveform : null;
-}
-
 /** The song passing under a fixed line. Pressing the name of a marker goes to it. */
-export function Timeline({ entry, rescue }: { entry: EntryStatus; rescue: Rescue }) {
+export function Timeline({
+  entry,
+  waveform,
+  rescue,
+}: {
+  entry: EntryStatus;
+  waveform: SongWaveform | null;
+  rescue: Rescue;
+}) {
   const { t, number } = useI18n();
   const box = useRef<HTMLDivElement>(null);
   const room = useRef<HTMLDivElement>(null);
@@ -52,7 +37,6 @@ export function Timeline({ entry, rescue }: { entry: EntryStatus; rescue: Rescue
   const motion = useRef<Motion | null>(null);
   const flags = useRef<Flag[]>([]);
   const grid = useBeats(entry);
-  const waveform = useWaveform(entry);
 
   // Each status is a new object, but most of the time nothing here has changed.
   const { tracks, tempo, markers, sampleRate } = entry.settings;

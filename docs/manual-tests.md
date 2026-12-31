@@ -8,7 +8,9 @@ Lower the volume of the speakers before starting.
 
 ## Stage screen
 
-The app opens on it. "Bench" goes to the audio bench, which still has everything else.
+Run `pnpm tauri dev --no-watch`. Without `--no-watch`, saving any file of the backend restarts the app in the middle of the song. Prepare a folder with 3 or 4 tracks of a real song, whose tempo and first beat you know, and a second folder with any other song.
+
+The menu is the "⋯" button, the settings of a song are in the button with two sliders of its row, and the mixer opens at the bottom right.
 
 1. With a song playing, press Space, then Space again: it pauses and goes on. Press Left, Right and Down (hold, then release) and confirm by ear. While a jump waits, Esc cancels it.
 2. Press Go back with the mouse and then Space: the song pauses, and does not go back again.
@@ -18,26 +20,27 @@ The app opens on it. "Bench" goes to the audio bench, which still has everything
 6. Unplug the interface: the warning appears at once, with the reason.
 7. Follow the timeline of a song with a tempo: the waveform passes smoothly under the fixed line, the loud beats cross it when they are heard, and the lines of the bars match them. In a song with a tempo change, it is drawn below the waveform.
 8. Skip ahead 4 bars: the bar where it will land is outlined, or its number appears at the edge. Hold: the held bars are outlined, and the waveform goes back to their start at each turn.
-9. Mute and unmute a track on the bench: the waveform leaves it out. The guide and the recorded clicks never appear.
+9. Mute and unmute a track: the waveform leaves it out. The guide and the recorded clicks never appear.
 
-## Audio bench
-
-Run `pnpm tauri dev --no-watch`. Without `--no-watch`, saving any file of the backend restarts the app in the middle of the song. Prepare a folder with 3 or 4 tracks of a real song, whose tempo and first beat you know, and a second folder with any other song.
+10. With a song playing and its settings open, press Left: the jump is scheduled. Esc cancels it, and Esc again closes the settings.
+11. Move a fader with the mouse, choose an output and type a tempo, each followed by Space: the song pauses or goes on every time.
+12. Remove a song and undo: it comes back to the same place, with the same settings.
+13. Change the brightness of the screen in the menu, close the app and open it again: it is the same.
 
 ### Outputs and mixer
 
-1. Choose the interface and open it. The state changes to "Open" and the latency appears.
-2. Add the folder. The tracks are listed at once, all with outputs 1-2. While the song loads, scroll and use the other panels: the screen must not freeze.
+1. The first time the app opens, it asks for the interface. Press Not now: a discreet warning opens it again. Open the interface: the latency appears in Measurements, in the menu.
+2. Add the folder. The tracks are listed at once, all with outputs 1-2. While the song loads, scroll the list: the screen must not freeze.
 3. Choose a different output for each track, as far as the interface allows, and confirm. The first song becomes the current one by itself once it loads.
 4. Play. Confirm **by ear** that each track comes out of the right connector, and that the level meter of that output moves.
 5. Move the volumes quickly, and use mute and solo. There must be no pops, and the volume must stay where it was released.
 
-6. In the master, drag the volume of a pair quickly, down to silence and back: L and R move together, without pops, and the other outputs do not change. Unlink them and move only one side.
+6. Drag the volume of a pair of outputs quickly, down to silence and back: both move together, without pops, and the other outputs do not change. Separate them with the button below and move only one.
 
 ### Remembered interface
 
 1. Open an ASIO interface, close the app and start it again: the same interface is selected and opens by itself, at the same sample rate, in silence. The songs load and nothing plays.
-2. Close the app, turn the interface off and start the app: the interface is still selected, the output is closed with the reason, and no other one is opened. Turn it on and press Open: it opens.
+2. Close the app, turn the interface off and start the app: the interface is still selected, the output is closed with the reason, and no other one is opened. Turn it on, choose the interface in the warning and press Open: it opens.
 3. Close the app, change the buffer in the driver panel and start the app: it opens with the new buffer.
 4. Save a show that uses outputs above 2, open an interface with only 2, close the app and start it again: the second interface opens, and the tracks without an output are listed.
 5. With the first app open and playing, start a second one: the sound of the first does not change, and the second one does not open the interface by itself.
@@ -55,16 +58,16 @@ Run `pnpm tauri dev --no-watch`. Without `--no-watch`, saving any file of the ba
 
 1. Add a song and send each track to a different output. Then add another one whose files have the same names: each track comes with the same output, marked "Same as in the previous song". A file with a new name comes with 1-2.
 2. Close the interface, open one with fewer outputs and add the second song again: the tracks whose output does not exist come empty, never with 1-2.
-3. Click a song in the list: its steps (tracks and volume, tempo, end) open right below it.
-4. With 4 songs, enter the tempo of 3 of them, and set the first two to play the next one. The song without a tempo and the third one, which stops, are pointed out in the list and in "Check of the show". The last one may stop. Turn a solo on: it is pointed out too.
-5. While a song plays, move its volume quickly, above 0 dB too. There must be no pops, the proportion between the tracks stays the same, and the click does not change. Above 0 dB with loud stems, "Clipped" may count in the master: lower the volume.
+3. Click a song in the list: the mixer shows its tracks, and says that it is not the current one. Click the current one: the mixer goes back to it.
+4. With 4 songs, enter the tempo of 3 of them, and set the first two to play the next one. The song without a tempo and the third one, which stops, are pointed out in the list. The last one may stop. Turn a solo on: it is pointed out too.
+5. While a song plays, move its volume quickly, above 0 dB too. There must be no pops, the proportion between the tracks stays the same, and the click does not change. Above 0 dB with loud stems, the name of the output may turn red, with the number of clipped samples: lower the volume.
 6. Level two songs recorded at different volumes, save the show, close the app and open it again: the volumes are the same.
 
 ### Click of the show
 
-1. In a new show, enter the tempo of a song: a warning says that the click has no output, and the song still plays. Choose the output in "Show click": the click sounds there, and only there.
+1. In a new show, enter the tempo of a song: a warning says that the click has no output, and the song still plays. Choose the output of the click, in the mixer: the click sounds there, and only there.
 2. While a song plays, move the volume of the click and mute it: no pops, and Live Rescue still works while it is muted. When the next song plays, the click has the same settings.
-3. While the song plays, press "No show click in this song": only its click stops. The next song still has it.
+3. While the song plays, uncheck "Play it in this song", in its settings: only its click stops. The next song still has it.
 4. Press Tap on each beat of a song, 8 times or more: the BPM found must be within 1 or 2 of the real one. Wait 4 seconds and tap at another speed: the count starts again.
 5. Add a folder with a file called `Click.wav`: the app asks which click should sound. With the one in the tracks, the click of the show stays out of the song. With the click of the show, the track comes muted. Unmute it: the list warns that there are two clicks. Add another song like this one: the last answer comes selected.
 
@@ -75,17 +78,17 @@ Run `pnpm tauri dev --no-watch`. Without `--no-watch`, saving any file of the ba
 
 ### Check of the whole show
 
-1. Save a show with 4 songs and close the app. Rename the folder of one, delete a track of another and replace a track of the third with a text file renamed to `.wav`. Open the app, **without opening the interface**: "Check of the show" names the three, and the list tells the reason of each.
+1. Save a show with 4 songs and close the app. Rename the folder of one, delete a track of another and replace a track of the third with a text file renamed to `.wav`. Open the app, **without opening the interface**: the list marks the three, with the reason in the tooltip and in the settings of each.
 2. Open the interface and play the good song: the others do not get in the way.
-3. While it plays, "Check again" is disabled. Pause it, undo the changes of step 1 and press it: the problems disappear, and the current song stays where it was.
+3. While it plays, "Check again", in the menu, is disabled. Pause it, undo the changes of step 1 and press it: the problems disappear, and the current song stays where it was.
 4. Open an interface with fewer outputs than the songs use: the tracks without an output are listed, with the output they need.
-5. Add a song: its memory, and whether it fits, appear while its outputs are chosen.
+5. Add a song: its memory appears in its settings, and there is a warning if it does not fit.
 6. With little free memory (many programs open), two large songs in a row show the warning. It is stronger if the first one joins the next. Change the order or close the programs: the warning follows within a few seconds.
 
 ### Save and open the show
 
-1. With two songs, each with its own outputs, volumes, click and end, save the show. "Saved" appears. Change a volume: "Changes not saved" appears.
-2. Close the app without saving and open it again. The songs, the changed volume and the warning are still there, even before opening the interface. Open it: the songs load and the first one becomes the current one, stopped.
+1. With two songs, each with its own outputs, volumes, click and end, save the show. Change a volume: a dot appears next to the name of the show, until it is saved again.
+2. Close the app without saving and open it again. The songs, the changed volume and the dot are still there, even before opening the interface. Open it: the songs load and the first one becomes the current one, stopped.
 3. With **the output closed**, wait 2 seconds after a change and end `rl-stagelock.exe` in the Task Manager. The next start has the change.
 4. With a song playing, New and Open are disabled, and saving does not affect the sound. Pause it, open another show and press Play: only songs of the new show may sound.
 5. With changes not saved, press New: the app asks before losing them. Try the three answers.
@@ -106,7 +109,7 @@ Run `pnpm tauri dev --no-watch`. Without `--no-watch`, saving any file of the ba
 2. In `src-tauri`, run `cargo test --release --lib -- --ignored --nocapture memory_pressure`. It fills the memory of the computer for 1 minute, which gets slow. `STAGELOCK_PAUSE` changes the time, in seconds.
 3. Just before it ends, press Play: the song must resume without glitches, and there must be no new late callbacks or xruns.
 4. Pause again, wait for the test to end and go to the second song: it must start without glitches too.
-5. No warning about the physical memory may appear above the list of songs.
+5. No warning about the physical memory may appear above the timeline.
 
 The test of step 2 also measures, without an interface, the time to read a buffer of 24 channels after the pause. On 2026-12-31, on a computer with 16 GB, with 10 GB used to fill the memory and 336 MB left, the worst of 5 s of music took 0.45 ms with the song pinned and 2.43 ms without, for a deadline of 6.67 ms (320 frames at 48 kHz). One run, with the disk free.
 
@@ -114,8 +117,8 @@ The test of step 2 also measures, without an interface, the time to read a buffe
 
 1. Enter the BPM, the time signature and the first beat. The click must match the song until the end.
 2. While the song plays, press Hold in the middle of a bar. That bar repeats, without pops and with the click on time, until Release.
-3. Try Go back and Skip ahead with 1, 2 and 4 bars, and Cancel jump before the bar ends.
-4. Write down the times shown. At most, they should be about one bar, plus 100 ms of notice and the output latency.
+3. Try Go back and Skip ahead with 1, 2 and 4 bars, and Esc before the bar ends.
+4. Write down the time shown in Measurements after each one. At most, it should be about one bar, plus 100 ms of notice and the output latency.
 
 ### Live Rescue on the next beat
 
@@ -136,9 +139,9 @@ With the click on and a song whose bars you can count:
 
 With the song and the life tone playing:
 
-1. Press "Freeze the screen for 10 s" (development version only). The sound must continue, with no new xruns or late callbacks.
+1. In Measurements, press "Freeze the screen for 10 s" (development version only). The sound must continue, with no new xruns or late callbacks.
 2. Reload the screen (F5). The sound must continue, and the screen must show the same interface, songs, volumes and position.
-3. Refresh the list of interfaces and load the second song. The sound must continue.
+3. Refresh the list of interfaces and add another song. The sound must continue.
 
 ### Forced exit
 

@@ -11,28 +11,19 @@ import type { OutputRoute } from "./engine.ts";
 import { useI18n } from "./i18n/I18nProvider.tsx";
 import { dbToGain, gainToDb, MIN_DB, parseRoute, routeKey, routesOf } from "./units.ts";
 
-export function Panel({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section
-      aria-label={title}
-      className="flex flex-col gap-3 rounded border border-neutral-600 p-4"
-    >
-      <h2 className="font-bold text-xl">{title}</h2>
-      {children}
-    </section>
-  );
-}
-
 export function Button({
-  active = false,
+  look = "plain",
   className = "",
   ...props
-}: ComponentProps<"button"> & { active?: boolean }) {
-  const colors = active ? "border-amber-300 bg-amber-300 text-black" : "border-white";
+}: ComponentProps<"button"> & { look?: "plain" | "main" }) {
+  const colors =
+    look === "main"
+      ? "bg-text font-semibold text-ink disabled:bg-off disabled:text-ink"
+      : "bg-key enabled:hover:bg-key-up disabled:text-soft/60";
   return (
     <button
       type="button"
-      className={`rounded border-2 px-4 py-2 font-semibold disabled:opacity-40 ${colors} ${className}`}
+      className={`h-7 shrink-0 whitespace-nowrap rounded-full px-3.5 ${colors} ${className}`}
       {...props}
     />
   );
@@ -71,33 +62,47 @@ export function pressProps(
   };
 }
 
-export function PressButton({
-  onPress,
-  disabled,
-  ...props
-}: Omit<ComponentProps<typeof Button>, "onClick"> & { onPress: () => void }) {
-  return <Button {...props} {...pressProps(onPress, disabled)} />;
-}
+const CONTROL = "h-7 min-w-0 rounded-[7px] bg-key px-2 disabled:text-soft/60";
 
-export function Field({ label, children }: { label: string; children: ReactNode }) {
+/** Lets go of the focus after a choice, so that the shortcuts of the show work again. */
+export function Select({ className = "", onChange, ...props }: ComponentProps<"select">) {
   return (
-    // biome-ignore lint/a11y/noLabelWithoutControl: the control comes in `children`
-    <label className="flex flex-col gap-1 text-neutral-300 text-sm">
-      {label}
-      {children}
-    </label>
+    <select
+      className={`${CONTROL} ${className}`}
+      onChange={(event) => {
+        event.currentTarget.blur();
+        onChange?.(event);
+      }}
+      {...props}
+    />
   );
 }
 
-const CONTROL =
-  "rounded border-2 border-white bg-black px-2 py-1.5 text-base text-white disabled:opacity-40";
-
-export function Select(props: ComponentProps<"select">) {
-  return <select className={CONTROL} {...props} />;
+/** Enter confirms, by leaving the field. */
+export function NumberInput({ className = "", ...props }: ComponentProps<"input">) {
+  return (
+    <input
+      type="number"
+      step="any"
+      className={`${CONTROL} w-18 text-right [&::-webkit-inner-spin-button]:hidden ${className}`}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.currentTarget.blur();
+        }
+      }}
+      {...props}
+    />
+  );
 }
 
-export function NumberInput(props: ComponentProps<"input">) {
-  return <input type="number" className={`${CONTROL} w-24`} {...props} />;
+/** A name and its control, in a grid of two columns. */
+export function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <>
+      <span className="text-soft">{label}</span>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">{children}</div>
+    </>
+  );
 }
 
 export function useRouteName(): (route: OutputRoute) => string {
@@ -108,17 +113,28 @@ export function useRouteName(): (route: OutputRoute) => string {
       : t("route.mono", { output: route.mono + 1 });
 }
 
+/** `1-2` or `3` */
+const shortRoute = (route: OutputRoute) =>
+  "pair" in route ? `${route.pair + 1}-${route.pair + 2}` : String(route.mono + 1);
+
 export function RouteSelect({
   label,
   route,
   channels,
   disabled,
+  short = false,
+  className,
+  title,
   onChange,
 }: {
   label: string;
   route: OutputRoute | null;
   channels: number;
   disabled?: boolean;
+  /** Only the numbers. */
+  short?: boolean;
+  className?: string;
+  title?: string;
   onChange: (route: OutputRoute) => void;
 }) {
   const { t } = useI18n();
@@ -131,6 +147,8 @@ export function RouteSelect({
   return (
     <Select
       aria-label={label}
+      title={title ?? label}
+      className={className}
       value={route ? routeKey(route) : ""}
       disabled={disabled}
       onChange={({ target }) => {
@@ -140,10 +158,10 @@ export function RouteSelect({
         }
       }}
     >
-      {!route && <option value="">{t("route.choose")}</option>}
+      {!route && <option value="">{short ? "–" : t("route.choose")}</option>}
       {routes.map((route) => (
         <option key={routeKey(route)} value={routeKey(route)}>
-          {name(route)}
+          {short ? shortRoute(route) : name(route)}
         </option>
       ))}
     </Select>
@@ -158,38 +176,58 @@ export function useVolumeText(): (gain: number) => string {
   };
 }
 
+/** Looks in `index.css`. `value` is painted up to the handle. */
+export function Slider({
+  min,
+  max,
+  value,
+  className = "",
+  ...props
+}: Omit<ComponentProps<"input">, "min" | "max" | "value"> & {
+  min: number;
+  max: number;
+  value: number;
+}) {
+  const part = `${(100 * (value - min)) / (max - min)}%`;
+  return (
+    <input
+      type="range"
+      className={`slider ${className}`}
+      style={{ "--part": part } as ComponentProps<"input">["style"]}
+      min={min}
+      max={max}
+      value={value}
+      // Up would still move it, long after it was used.
+      onPointerUp={({ currentTarget }) => currentTarget.blur()}
+      {...props}
+    />
+  );
+}
+
 export function VolumeFader({
   label,
   gain,
   maxDb,
-  vertical = false,
+  className,
   onChange,
 }: {
   label: string;
   gain: number;
   maxDb: number;
-  vertical?: boolean;
+  className?: string;
   onChange: (gain: number) => void;
 }) {
-  const db = gainToDb(gain);
-  const volume = useVolumeText()(gain);
   return (
-    <>
-      <input
-        type="range"
-        className={vertical ? "h-40 [direction:rtl] [writing-mode:vertical-lr]" : "min-w-32 flex-1"}
-        aria-label={label}
-        aria-valuetext={volume}
-        min={MIN_DB}
-        max={maxDb}
-        step={0.5}
-        value={db}
-        onChange={({ target }) => onChange(dbToGain(target.valueAsNumber))}
-      />
-      <span className={`w-20 tabular-nums ${vertical ? "text-center text-sm" : "text-right"}`}>
-        {volume}
-      </span>
-    </>
+    <Slider
+      className={className}
+      aria-label={label}
+      aria-valuetext={useVolumeText()(gain)}
+      min={MIN_DB}
+      max={maxDb}
+      step={0.5}
+      value={gainToDb(gain)}
+      onChange={({ target }) => onChange(dbToGain(target.valueAsNumber))}
+    />
   );
 }
 
@@ -220,16 +258,12 @@ export function ActionsProvider({ children }: { children: ReactNode }) {
       {failure && (
         <div
           role="alert"
-          className="fixed inset-x-0 bottom-24 z-20 mx-auto flex w-fit max-w-[min(44rem,calc(100%-2rem))] items-center gap-4 rounded-xl bg-key-up py-2.5 pr-3 pl-5 text-alert shadow-black/60 shadow-xl"
+          className="fixed inset-x-0 bottom-24 z-40 mx-auto flex w-fit max-w-[min(44rem,calc(100%-2rem))] items-center gap-4 rounded-xl bg-key-up py-2.5 pr-3 pl-5 text-alert text-sm shadow-black/60 shadow-xl"
         >
           <p className="whitespace-pre-line">{explain(failure.cause)}</p>
-          <button
-            type="button"
-            className="shrink-0 rounded-full bg-key px-4 py-1.5 text-text"
-            onClick={() => setFailure(null)}
-          >
+          <Button className="text-text" onClick={() => setFailure(null)}>
             {t("dismiss")}
-          </button>
+          </Button>
         </div>
       )}
     </ActionsContext>

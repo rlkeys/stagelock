@@ -9,6 +9,7 @@ import {
   strokes,
   tempoLane,
 } from "./tape.ts";
+import { levelAt } from "./waveform.ts";
 
 const settings = { gain: 1, muted: false, solo: false, output: { mono: 0 } };
 const change = { bar: 0, beat: 0, bpm: 120, beats: 2, unit: 4, gradual: false };
@@ -86,4 +87,13 @@ test("the same part of the song has the same color", () => {
   expect(markerTone("Chorus")).toBe(markerTone("Refrão"));
   expect(markerTone("Voz entra")).not.toBe(markerTone("Refrão"));
   expect(markerTone("Convenção")).toBe(markerTone("8"));
+});
+
+test("the meter of a track follows its waveform", () => {
+  const waveform = { peaksPerSecond: 50, tracks: [{ name: "a.wav", peaks: [255, 0, 0, 0, 51] }] };
+  expect(levelAt(waveform, "a.wav", 0)).toBe(1);
+  expect(levelAt(waveform, "a.wav", 0.07)).toBe(1);
+  expect(levelAt(waveform, "a.wav", 0.08)).toBe(0.2);
+  expect(levelAt(waveform, "a.wav", 9)).toBe(0);
+  expect(levelAt(waveform, "b.wav", 0)).toBe(0);
 });

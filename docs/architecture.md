@@ -5,7 +5,7 @@ How StageLock is built and the decisions that are not obvious from the code. The
 ## Overview
 
 - **`src/`**: the UI, in React. It sends commands and polls the status; it never takes part in producing audio.
-  - `engine.ts`: the backend commands. `status.ts`: what is polled, and how often. `stage/`: the screen for running the show. `bench/`: the panels of the audio bench, which goes away when the stage screen does all it does.
+  - `engine.ts`: the backend commands. `status.ts`: what is polled, and how often. `stage/`: the only screen, where the show is prepared and run.
 - **`src-tauri/src/lib.rs`**: the commands the UI can call.
 - **`src-tauri/src/show.rs`**: the show file and the recovery copy.
 - **`src-tauri/src/settings.rs`**: the settings of this computer, such as the audio interface.
@@ -64,7 +64,7 @@ How StageLock is built and the decisions that are not obvious from the code. The
 
 ## Screen
 - Everything about the show comes from the backend, so reloading the screen loses nothing. Each status is only asked for again after the previous answer, and each fader sends one value at a time.
-- On the stage screen, Space, the arrows and Esc always do the same, whatever has the focus: after pressing Go back with the mouse, Space must pause, not go back again.
+- Space, the arrows and Esc always do the same, whatever has the focus, except while typing a number: after pressing Go back with the mouse, Space must pause, not go back again.
 - Bars, beats and the length of a song come from the backend (`song_beats`), so the screen never works out the tempo map differently from the click.
 - A new song comes with the outputs of the song before it, for the tracks with the same file name. If one of those outputs cannot be used now, none is suggested: falling back to 1-2 could send the guide to the audience.
 - What may have been forgotten in a song (`pendingOf`, in `units.ts`) is found by comparing it with the others, and nothing about it is saved: a show without any tempo, or that stops after every song, is that way on purpose.
@@ -74,6 +74,10 @@ How StageLock is built and the decisions that are not obvious from the code. The
 - The timeline of the song (`stage/tape.ts`) is drawn in a canvas 30 times per second, only while something moves. At 60, the whole app used about twice the CPU. Between two reads of the status it runs by itself and is corrected little by little, and it takes the output latency into account. A jump shows up at once.
   - The waveform leaves out the silent tracks, the guide and the clicks, found by file name, and its height is relative to the loudest part of the song.
   - The callback only tells that a jump is waiting. Where it lands comes from the last order sent (`Control::last_jump`), so nothing was added to the callback.
+- Dialogs cover the song, but never the controls: Stop, Pause and Live Rescue must always be at hand. Esc first cancels a waiting jump, and only then closes what is open.
+- The meter of each track comes from its waveform, at the position being played and with the volumes applied: the engine only measures what leaves each output. The ones of the outputs are real.
+- Changing the tempo in the settings of a song only replaces its first change: the others stay.
+- The interface dialog has no buffer: it is asked for the default of the driver, which is set in its panel.
 - The time of a Live Rescue is measured by the master clock, from the arrival of the command to the exact frame where the callback changed course, plus the latency the driver reports. The few milliseconds from the press to the backend are not counted.
 
 ## Tech stack

@@ -1,20 +1,36 @@
 import { type ReactNode, useEffect, useEffectEvent } from "react";
 import { engine } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
-import { live, useRunning, useTransport } from "../status.ts";
-import { pressProps, useActions } from "../ui.tsx";
+import type { TextKey } from "../i18n/translate.ts";
+import { usePolled } from "../polling.ts";
+import { live, mixer, useRunning, useTransport } from "../status.ts";
+import { Button, pressProps, useActions } from "../ui.tsx";
 import { Icon } from "./icons.tsx";
 import type { Rescue } from "./rescue.ts";
 
 const BARS = [1, 2, 4];
 
 /** Always in the same place, at the bottom of the screen. */
-export function Controls({ rescue }: { rescue: Rescue }) {
+export function Controls({
+  rescue,
+  mixing,
+  onMixer,
+  onEscape,
+}: {
+  rescue: Rescue;
+  /** The mixer is open. */
+  mixing: boolean;
+  onMixer: () => void;
+  /** Without a jump to cancel. */
+  onEscape: () => void;
+}) {
   const { t } = useI18n();
   const { run } = useActions();
   const song = useTransport("song");
   const running = useRunning();
   const { available, bars, setBars, order } = rescue;
+  const hasTempo = usePolled(mixer, ({ click }) => click !== null);
+  const hintOf = (key: TextKey) => t(song !== null && !hasTempo ? "rescue.needsMap" : key);
   const held = rescue.held || order?.kind === "hold";
   const change = (action: () => Promise<unknown>) => {
     void run(async () => {
@@ -33,7 +49,7 @@ export function Controls({ rescue }: { rescue: Rescue }) {
     const typing =
       target instanceof HTMLElement &&
       target.matches("select, textarea, input:not([type=range], [type=checkbox])");
-    if (typing || event.altKey || event.ctrlKey || event.metaKey) {
+    if ((typing && key !== "Escape") || event.altKey || event.ctrlKey || event.metaKey) {
       return;
     }
     const action = {
@@ -41,7 +57,7 @@ export function Controls({ rescue }: { rescue: Rescue }) {
       ArrowLeft: rescue.back,
       ArrowRight: rescue.ahead,
       ArrowDown: rescue.hold,
-      Escape: rescue.cancel,
+      Escape: rescue.waiting ? rescue.cancel : onEscape,
     }[key];
     if (action) {
       // Even with the focus on a button, these keys always do the same.
@@ -81,7 +97,7 @@ export function Controls({ rescue }: { rescue: Rescue }) {
       </button>
       <span className="w-2.5 compact:w-0.5" />
       <RescueButton
-        hint={t("stage.key.back")}
+        hint={hintOf("stage.key.back")}
         look={order?.kind === "back" ? "waiting" : null}
         disabled={!available}
         onPress={rescue.back}
@@ -90,7 +106,7 @@ export function Controls({ rescue }: { rescue: Rescue }) {
         {t("rescue.back")}
       </RescueButton>
       <RescueButton
-        hint={t("stage.key.hold")}
+        hint={hintOf("stage.key.hold")}
         look={held ? "held" : null}
         disabled={!available && !held}
         onPress={rescue.hold}
@@ -99,7 +115,7 @@ export function Controls({ rescue }: { rescue: Rescue }) {
         {t(held ? "rescue.release" : "rescue.hold")}
       </RescueButton>
       <RescueButton
-        hint={t("stage.key.ahead")}
+        hint={hintOf("stage.key.ahead")}
         look={order?.kind === "ahead" ? "waiting" : null}
         disabled={!available}
         onPress={rescue.ahead}
@@ -120,6 +136,13 @@ export function Controls({ rescue }: { rescue: Rescue }) {
           </button>
         ))}
       </fieldset>
+      <Button
+        className={`ml-auto ${mixing ? "bg-key-up" : ""}`}
+        aria-pressed={mixing}
+        onClick={onMixer}
+      >
+        {t("mixer.title")}
+      </Button>
     </div>
   );
 }

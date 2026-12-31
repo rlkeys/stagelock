@@ -1,5 +1,4 @@
 import type {
-  BufferSizeRange,
   EntrySettings,
   EntryStatus,
   OutputRoute,
@@ -19,14 +18,6 @@ export function gainToDb(gain: number): number {
 
 export function dbToGain(db: number): number {
   return db <= MIN_DB ? 0 : 10 ** (db / 20);
-}
-
-/** `1:02.345` */
-export function formatTime(frames: number, sampleRate: number): string {
-  const millis = Math.floor((frames * 1000) / sampleRate);
-  const minutes = Math.floor(millis / 60_000);
-  const seconds = String(Math.floor(millis / 1000) % 60).padStart(2, "0");
-  return `${minutes}:${seconds}.${String(millis % 1000).padStart(3, "0")}`;
 }
 
 /** Every stereo pair and every single output of an interface. */
@@ -96,18 +87,6 @@ export function parseRoute(key: string): OutputRoute | null {
     return null;
   }
   return kind === "pair" ? { pair: Number(output) } : { mono: Number(output) };
-}
-
-/** Buffer sizes to offer: the limits, the preferred one and the powers of two between them. */
-export function bufferSizes({ min, max, preferred, step }: BufferSizeRange): number[] {
-  const powers = Array.from({ length: 14 }, (_, exponent) => 2 ** exponent).filter(
-    (size) => size > min && size < max && (!step || (size - min) % step === 0),
-  );
-  const sizes = new Set([min, ...powers, max]);
-  if (preferred !== null) {
-    sizes.add(preferred);
-  }
-  return [...sizes].sort((a, b) => a - b);
 }
 
 /** A correction ordered by the operator and not heard yet. */

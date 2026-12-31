@@ -27,3 +27,52 @@
 :root {
   color-scheme: dark;
 }
+
+/* A thin line, painted up to the handle. `--part` is where the handle is. */
+.slider {
+  appearance: none;
+  min-width: 0;
+  height: 18px;
+  background: none;
+}
+.slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(
+    90deg,
+    var(--fill, var(--color-amber)) var(--part),
+    var(--color-off) var(--part)
+  );
+}
+.slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 4px;
+  height: 18px;
+  margin-top: -6px;
+  border-radius: 2px;
+  background: var(--color-text);
+  box-shadow: 0 0 0 2px var(--color-panel);
+}
+.slider.upright {
+  width: 26px;
+  height: 100%;
+  direction: rtl;
+  writing-mode: vertical-lr;
+}
+.slider.upright::-webkit-slider-runnable-track {
+  width: 8px;
+  height: 100%;
+  margin: 0 9px;
+  border-radius: 4px;
+  background: linear-gradient(
+    0deg,
+    var(--fill, var(--color-amber)) var(--part),
+    var(--color-off) var(--part)
+  );
+}
+.slider.upright::-webkit-slider-thumb {
+  width: 26px;
+  height: 6px;
+  margin: 0 0 0 -9px;
+  border-radius: 3px;
+}

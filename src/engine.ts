@@ -306,6 +306,9 @@ export const engine = {
   /** Only enters the show with `configureSong`. */
   draftSong: (index: number, folder: string, settings: Partial<EntrySettings>) =>
     invoke<number>("insert_song", { index, folder, settings, draft: true }),
+  /** Puts back one that was removed. */
+  restoreSong: (index: number, folder: string, settings: EntrySettings) =>
+    invoke<number>("insert_song", { index, folder, settings, draft: false }),
   removeSong: (id: number) => invoke<void>("remove_song", { id }),
   reloadSong: (id: number) => invoke<void>("reload_song", { id }),
   /** Examines the files of the whole show again. Refused while playing. */

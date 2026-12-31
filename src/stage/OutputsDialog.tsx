@@ -4,8 +4,8 @@ import { useI18n } from "../i18n/I18nProvider.tsx";
 import { sequence, useChannels, useSuggestRoute } from "../status.ts";
 import { Button, RouteSelect, useActions } from "../ui.tsx";
 import { folderName, isClickTrack, routeByName } from "../units.ts";
-import { MemoryLine } from "./MemoryLine.tsx";
-import { StateLine } from "./StateLine.tsx";
+import { Dialog } from "./Dialog.tsx";
+import { useReasons } from "./reasons.ts";
 
 /** A song whose outputs are being chosen. */
 export interface Draft {
@@ -34,18 +34,21 @@ function usualClick({ isNew, previous }: Draft, current?: EntrySettings): "file"
   return replaced && !previous?.withoutClick ? "app" : "file";
 }
 
-/** Not a modal: Stop, Pause and Live Rescue must stay at hand while another song plays. */
-export function OutputsForm({
+/** Needs a `key` with the song. */
+export function OutputsDialog({
   draft,
   entry,
-  onDone,
+  onAccepted,
+  onCancel,
 }: {
   draft: Draft;
   entry: EntryStatus | undefined;
-  onDone: (accepted: boolean) => void;
+  onAccepted: () => void;
+  onCancel: () => void;
 }) {
   const { t } = useI18n();
   const { run } = useActions();
+  const reasonsOf = useReasons();
   const channels = useChannels();
   const suggest = useSuggestRoute();
   const [chosen, setChosen] = useState<Record<string, OutputRoute>>({});
@@ -69,35 +72,18 @@ export function OutputsForm({
   const [answer, setAnswer] = useState<"file" | "app" | null>(null);
   const clickFrom = answer ?? usualClick(draft, entry?.settings);
   const complete = tracks.every(({ route }) => route !== null);
+  // The only reasons that matter now are about its files.
+  const reasons = draft.isNew && entry && isBroken(entry) ? reasonsOf([entry], 0) : [];
 
-  async function finish(accepted: boolean, action: () => Promise<unknown>) {
+  async function accept() {
     setBusy(true);
-    const done = await run(action);
-    await sequence.refresh();
-    setBusy(false);
-    if (done) {
-      onDone(accepted);
-    }
-  }
-
-  const accept = () =>
-    finish(true, async () => {
-      const routed = tracks.flatMap(({ name, settings, route }) =>
-        route
-          ? [
-              {
-                name,
-                settings: {
-                  gain: 1,
-                  muted: clickFrom === "app" && isClickTrack(name),
-                  solo: false,
-                  ...settings,
-                  output: route,
-                },
-              },
-            ]
-          : [],
-      );
+    const done = await run(async () => {
+      const routed = tracks.flatMap(({ name, settings, route }) => {
+        const muted = clickFrom === "app" && isClickTrack(name);
+        return route
+          ? [{ name, settings: { gain: 1, muted, solo: false, ...settings, output: route } }]
+          : [];
+      });
       // The settings of a missing file are kept, in case it comes back.
       const missing = saved.filter(({ name }) => !draft.names.includes(name));
       const others = entry?.settings ?? {
@@ -117,83 +103,89 @@ export function OutputsForm({
         await engine.reloadSong(draft.id);
       }
     });
-  const cancel = () =>
-    finish(false, async () => {
-      if (draft.isNew) {
-        await engine.removeSong(draft.id);
-      }
-    });
+    await sequence.refresh();
+    setBusy(false);
+    if (done) {
+      onAccepted();
+    }
+  }
 
   return (
-    <form
-      aria-label={t("outputsForm.title", { name: folderName(draft.folder) })}
-      className="flex flex-col gap-3 rounded border-2 border-amber-300 p-3"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void accept();
-      }}
+    <Dialog
+      title={t("outputsForm.title", { name: folderName(draft.folder) })}
+      hint={draft.folder}
+      onClose={onCancel}
+      footer={
+        <>
+          {!complete && <p className="min-w-0 flex-1 text-amber">{t("outputsForm.incomplete")}</p>}
+          <Button className="ml-auto" disabled={busy} onClick={onCancel}>
+            {t("outputsForm.cancel")}
+          </Button>
+          <Button look="main" disabled={busy || !complete} onClick={accept}>
+            {t(draft.isNew ? "outputsForm.add" : "outputsForm.update")}
+          </Button>
+        </>
+      }
     >
-      <h3 className="truncate font-semibold text-lg" title={draft.folder}>
-        {t("outputsForm.title", { name: folderName(draft.folder) })}
-      </h3>
-      <p className="text-neutral-300">{t("outputsForm.hint")}</p>
-      <ul className="flex flex-col gap-2">
+      <p className="text-soft">{t("outputsForm.hint")}</p>
+      {reasons.map((reason) => (
+        <p key={reason} className="whitespace-pre-line text-alert">
+          {reason}
+        </p>
+      ))}
+      <ul className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3.5 gap-y-2">
         {tracks.map(({ name, route, added, inherited }) => (
-          <li key={name} className="flex flex-wrap items-center gap-3">
-            <span className="w-60 truncate" title={name}>
-              {name}
+          <li key={name} className="contents">
+            <span className="min-w-0">
+              <span className="block truncate" title={name}>
+                {name}
+              </span>
+              {inherited && (
+                <small className="text-soft text-xs">{t("outputsForm.inherited")}</small>
+              )}
+              {added && <small className="text-amber text-xs">{t("outputsForm.added")}</small>}
             </span>
             <RouteSelect
               label={t("tracks.outputOf", { name })}
+              className="w-40"
               route={route}
               channels={channels}
               disabled={busy}
               onChange={(output) => setChosen((all) => ({ ...all, [name]: output }))}
             />
-            {inherited && <span className="text-neutral-300">{t("outputsForm.inherited")}</span>}
-            {added && (
-              <span className="font-semibold text-amber-300">{t("outputsForm.added")}</span>
-            )}
           </li>
         ))}
       </ul>
       {clicks.length > 0 && (
-        <fieldset className="flex flex-wrap items-center gap-3">
-          <legend className="mb-1">
+        <fieldset className="flex flex-col gap-1.5">
+          <legend className="mb-1.5">
             {t("outputsForm.click", { names: clicks.map(({ name }) => name).join(", ") })}
           </legend>
           {CLICKS.map((option) => (
-            <Button
-              key={option}
-              active={clickFrom === option}
-              aria-pressed={clickFrom === option}
-              disabled={busy}
-              onClick={() => setAnswer(option)}
-            >
-              {t(`outputsForm.click.${option}`)}
-            </Button>
+            <label key={option} className="flex items-baseline gap-2">
+              <input
+                type="radio"
+                name="click"
+                className="accent-amber"
+                checked={clickFrom === option}
+                disabled={busy}
+                onChange={() => setAnswer(option)}
+              />
+              <span>
+                {t(`outputsForm.click.${option}`)}
+                <small className="block text-soft text-xs">
+                  {t(`outputsForm.click.${option}Hint`)}
+                </small>
+              </span>
+            </label>
           ))}
-          <p className="basis-full text-neutral-300 text-sm">
-            {t(`outputsForm.click.${clickFrom}Hint`)}
-          </p>
         </fieldset>
       )}
-      {!complete && <p className="text-amber-300">{t("outputsForm.incomplete")}</p>}
-      {draft.isNew && entry && !isUnrouted(entry) && <StateLine state={entry.state} />}
-      {draft.isNew && entry && <MemoryLine memory={entry.memory} />}
-      <div className="flex gap-3">
-        <Button type="submit" disabled={busy || !complete}>
-          {t(draft.isNew ? "outputsForm.add" : "outputsForm.update")}
-        </Button>
-        <Button disabled={busy} onClick={cancel}>
-          {t("outputsForm.cancel")}
-        </Button>
-      </div>
-    </form>
+    </Dialog>
   );
 }
 
-/** Loaded, and only waiting for this form. */
-function isUnrouted({ state }: EntryStatus): boolean {
-  return state !== "ready" && "needsRouting" in state;
+function isBroken({ state, rejectedFiles, memory }: EntryStatus): boolean {
+  const failed = state !== "ready" && "failed" in state;
+  return failed || rejectedFiles.length > 0 || memory?.fit === "never" || memory?.fit === "notNow";
 }

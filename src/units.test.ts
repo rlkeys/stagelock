@@ -2,11 +2,9 @@ import { expect, test } from "vitest";
 import type { EntrySettings, EntryStatus, TransportStatus } from "./engine.ts";
 import {
   addTap,
-  bufferSizes,
   dbToGain,
   defaultRoute,
   formatBytes,
-  formatTime,
   gainToDb,
   isClickTrack,
   MAX_DB,
@@ -36,12 +34,6 @@ test("converts the volume both ways, with silence at the bottom", () => {
   expect(dbToGain(MAX_SONG_DB)).toBeLessThanOrEqual(4);
 });
 
-test("formats the position", () => {
-  expect(formatTime(0, 48_000)).toBe("0:00.000");
-  expect(formatTime(48_000 * 62 + 24_000, 48_000)).toBe("1:02.500");
-  expect(formatTime(47_999, 48_000)).toBe("0:00.999");
-});
-
 test("offers only outputs that exist, and recognizes each one", () => {
   expect(routesOf(3)).toEqual([{ pair: 0 }, { mono: 0 }, { mono: 1 }, { mono: 2 }]);
   for (const route of routesOf(16)) {
@@ -66,14 +58,6 @@ test("warns about outputs the interface does not have", () => {
   expect(routeExists({ mono: 2 }, 3)).toBe(true);
   expect(routeExists({ mono: 3 }, 3)).toBe(false);
   expect(routeExists({ mono: 3 }, 0)).toBe(true);
-});
-
-test("offers buffer sizes the driver accepts", () => {
-  expect(bufferSizes({ min: 64, max: 512, preferred: 256, step: null })).toEqual([
-    64, 128, 256, 512,
-  ]);
-  expect(bufferSizes({ min: 144, max: 480, preferred: 240, step: 48 })).toEqual([144, 240, 480]);
-  expect(bufferSizes({ min: 256, max: 256, preferred: null, step: null })).toEqual([256]);
 });
 
 const transport: TransportStatus = {
