@@ -241,6 +241,8 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
     - Choose how the sound comes back on release: with a fade or at once.
     - Before deciding, compare with how other products do it and pick the defaults that suit the stage best.
   - Idea to mature: a number of bars for each action (go back, hold and skip ahead), instead of one for all, and shortcuts to change it. (Requested on 2026-12-31.)
+  - Clearer buttons: even with text, "Go back" and "Skip ahead" can be read as the previous and the next song. Proposal: a visible title for the group, "Rescue" ("Resgate" or "Recuperação" in Portuguese), and buttons with only icons and tooltips. (Requested on 2026-12-31.)
+    - Without the text, the icons must not suggest another song, nor undo and redo, as the curved arrows of today do. Compare with showing the number of bars in the button itself, such as "−2" and "+2".
 
 - [ ] **2.7 Audio Interface Settings:**
   - Output names: show the ones given by the driver next to the number, as other programs do. ASIO has them (`ASIOGetChannelInfo`), but `asio-sys` does not expose them: read them in the helper process that queries the drivers. WASAPI has no name for each output. (Requested on 2026-12-30.)
