@@ -16,7 +16,9 @@ use crate::audio::click::sound::ClickFiles;
 use crate::audio::sequence::{EntrySettings, Sequence, SequenceError, Show};
 use crate::message::{Explain, Message};
 
-pub const EXTENSION: &str = "stagelock";
+pub const EXTENSION: &str = "stage";
+/// Used until 2026-12-31. These files still open, and are saved with the same name.
+pub const OLD_EXTENSION: &str = "stagelock";
 const SHOW: &str = "stagelock-show";
 const RECOVERY: &str = "stagelock-recovery";
 /// Increase it only when older versions of the app could not read the file without losing
@@ -390,7 +392,7 @@ impl ShowKeeper {
     pub fn save(&self, mut path: PathBuf) -> Result<(), ShowError> {
         if path
             .extension()
-            .is_none_or(|extension| extension != EXTENSION)
+            .is_none_or(|extension| extension != EXTENSION && extension != OLD_EXTENSION)
         {
             path = with_suffix(&path, &format!(".{EXTENSION}"));
         }
@@ -573,7 +575,7 @@ mod tests {
     #[test]
     fn a_saved_show_opens_exactly_as_it_was() {
         let dir = TempDir::new();
-        let path = dir.join("tour.stagelock");
+        let path = dir.join("tour.stage");
         let show = full(dir.path());
         write_show(&path, &show).expect("save");
         assert_eq!(read_show(&path).expect("open"), show);
@@ -593,14 +595,14 @@ mod tests {
         let (old, new) = (dir.join("old"), dir.join("new"));
         fs::create_dir_all(old.join("songs/1")).expect("create");
         fs::create_dir_all(&new).expect("create");
-        write_show(&old.join("a.stagelock"), &full(&old)).expect("save");
+        write_show(&old.join("a.stage"), &full(&old)).expect("save");
 
-        fs::copy(old.join("a.stagelock"), new.join("a.stagelock")).expect("copy");
-        let show = read_show(&new.join("a.stagelock")).expect("open");
+        fs::copy(old.join("a.stage"), new.join("a.stage")).expect("copy");
+        let show = read_show(&new.join("a.stage")).expect("open");
         assert_eq!(show.songs[0].0, old.join("songs").join("1"));
 
         fs::create_dir_all(new.join("songs/1")).expect("create");
-        let show = read_show(&new.join("a.stagelock")).expect("open");
+        let show = read_show(&new.join("a.stage")).expect("open");
         assert_eq!(show.songs[0].0, new.join("songs").join("1"));
     }
 
@@ -621,7 +623,7 @@ mod tests {
             (b"RIFF", |e| matches!(e, ShowError::NotShow)),
             (b"{\"songs\": []}", |e| matches!(e, ShowError::NotShow)),
         ];
-        let path = dir.join("bad.stagelock");
+        let path = dir.join("bad.stage");
         for (bytes, expected) in cases {
             fs::write(&path, bytes).expect("write");
             let error = keeper.open(path.clone(), true).expect_err("refused");
@@ -633,7 +635,7 @@ mod tests {
     #[test]
     fn a_failed_save_keeps_the_previous_file() {
         let dir = TempDir::new();
-        let path = dir.join("a.stagelock");
+        let path = dir.join("a.stage");
         let show = full(dir.path());
         write_show(&path, &show).expect("save");
         // The new content cannot be written.
@@ -646,7 +648,7 @@ mod tests {
     #[test]
     fn saving_keeps_the_previous_version() {
         let dir = TempDir::new();
-        let path = dir.join("a.stagelock");
+        let path = dir.join("a.stage");
         let backup = with_suffix(&path, ".bak");
         let show = full(dir.path());
         write_show(&path, &show).expect("save");
@@ -677,7 +679,7 @@ mod tests {
 
         // Without the extension, it is added.
         second.save(dir.join("tour")).expect("save");
-        let path = dir.join("tour.stagelock");
+        let path = dir.join("tour.stage");
         assert_eq!(second.path(), Some(path.clone()));
         assert!(!second.status().unsaved);
         second.keep();
@@ -696,6 +698,18 @@ mod tests {
         let fourth = keeper(dir.path());
         assert_eq!(songs(&fourth), 2);
         assert!(fourth.status().unsaved);
+    }
+
+    #[test]
+    fn a_show_with_the_old_extension_keeps_its_name() {
+        let dir = TempDir::new();
+        let path = dir.join("tour.stagelock");
+        write_show(&path, &full(dir.path())).expect("save");
+        let keeper = keeper(&dir.join("data"));
+        keeper.open(path.clone(), true).expect("open");
+        keeper.save(path.clone()).expect("save");
+        assert_eq!(keeper.path(), Some(path));
+        assert!(!dir.join("tour.stagelock.stage").exists());
     }
 
     #[test]

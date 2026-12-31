@@ -107,5 +107,5 @@ export function folderName(folder: string): string {
 }
 
 export function showName(path: string): string {
-  return folderName(path).replace(/\.stagelock$/i, "");
+  return folderName(path).replace(/\.stage(lock)?$/i, "");
 }

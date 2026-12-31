@@ -80,7 +80,9 @@ async fn open_show(
 ) -> Result<bool, Message> {
     let show = show.inner().clone();
     blocking(move || {
-        let Some(path) = show_dialog(&window, &show).blocking_pick_file() else {
+        let Some(path) = show_dialog(&window, &show, &[show::EXTENSION, show::OLD_EXTENSION])
+            .blocking_pick_file()
+        else {
             return Ok(false);
         };
         let path = path.into_path().map_err(io::Error::other);
@@ -103,9 +105,9 @@ async fn save_show(
         let path = match show.path().filter(|_| !choose) {
             Some(path) => path,
             None => {
-                let mut dialog = show_dialog(&window, &show);
+                let mut dialog = show_dialog(&window, &show, &[show::EXTENSION]);
                 if let Some(path) = show.path()
-                    && let Some(name) = path.file_name()
+                    && let Some(name) = path.with_extension(show::EXTENSION).file_name()
                 {
                     dialog = dialog.set_file_name(name.to_string_lossy());
                 }
@@ -123,9 +125,13 @@ async fn save_show(
 }
 
 /// Starts in the folder of the current show.
-fn show_dialog(window: &WebviewWindow, show: &ShowKeeper) -> FileDialogBuilder<Wry> {
+fn show_dialog(
+    window: &WebviewWindow,
+    show: &ShowKeeper,
+    extensions: &[&str],
+) -> FileDialogBuilder<Wry> {
     let dialog = window.dialog().file().set_parent(window);
-    let dialog = dialog.add_filter("StageLock", &[show::EXTENSION]);
+    let dialog = dialog.add_filter("StageLock", extensions);
     match show.path().as_deref().and_then(Path::parent) {
         Some(folder) => dialog.set_directory(folder),
         None => dialog,

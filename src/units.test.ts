@@ -105,6 +105,6 @@ test("measures a correction from the order to the speakers", () => {
 });
 
 test("a show is called by its file, on any system", () => {
-  expect(showName("C:\\shows\\Tour v1.2.stagelock")).toBe("Tour v1.2");
+  expect(showName("C:\\shows\\Tour v1.2.stage")).toBe("Tour v1.2");
   expect(showName("/shows/tour.stagelock")).toBe("tour");
 });

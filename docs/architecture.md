@@ -40,6 +40,7 @@ How StageLock is built and the decisions that are not obvious from the code. The
 ## Show file
 - The operator saves the show by hand: a mute in an emergency on stage must not change what was prepared. Even so, nothing is lost: a recovery copy, in the data folder of the app, gets every change within a second, also while a song plays, and the next start goes on from it.
 - The file has the songs and the click sounds. The interface, the master and the life tone belong to the computer and the venue, so they stay out.
+- Its extension is `.stage`. Until 2026-12-31 it was `.stagelock`: those files still open, and Save keeps their name.
 - It is JSON, with a format version. New fields are optional, and `tests/fixtures/show_v1.stagelock` must always open. The version only goes up when an older app would lose something by opening the file: it refuses to.
 - Each folder is stored twice: from the folder of the show, which comes first, and in full. It opens after moving everything together or only the show.
 - Every write goes to a temporary file that then takes the place of the old one, and saving keeps the previous version in a `.bak` file.
