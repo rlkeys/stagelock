@@ -133,6 +133,7 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - Tested on 2026-12-30 by killing the app on purpose (results in `docs/manual-tests.md`): it happens with the Roland driver of the DUO-CAPTURE EX on ASIO. On WASAPI, and with ASIO4ALL on the sound card of the laptop, the sound stops at once.
   - **Life tone:** it gets stuck too, as a buzz. A switcher may take it for a good signal, and then the backup never takes over. Do not rely on the life tone alone with an ASIO driver that has not passed this test.
   - A helper process that opens the interface again to silence it was discarded: the driver refused to load for as long as the sound was stuck, even after the dead process was gone, about 5 minutes later. Only turning the interface off and on solved it.
+  - Still to do: repeat the test with REAPER and Ableton Live, on the DUO-CAPTURE EX on ASIO at 320 frames. If their sound stops at once, it is not a limit of the driver, and this task must be reopened. (Requested on 2026-12-31.)
   - Close the output on Ctrl+C (`audio/console.rs`), which is how the app is ended during development. (Tested on the DUO-CAPTURE EX on ASIO: the tone stops at once.)
 
 ---
@@ -146,9 +147,27 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - A failure while saving must not damage the file that was already there.
   - Opening another show never interrupts a song that is playing.
 
+- [ ] **2.1b Songs Kept in Physical Memory:** (Requested on 2026-12-31.)
+  - When memory is short, Windows may move to the disk what has not been used for a while. Only the next song is protected, by reading it again every 30 s: the current one, paused for long, may cause a glitch when it resumes.
+  - Keep the current and the next song locked in physical memory, without blocking the callback. If the system refuses, warn and go on as today.
+  - Test it with the memory under pressure and a long pause.
+
+- [ ] **2.1c Track Limit:** (Requested on 2026-12-31.)
+  - Up to 32 tracks per song, mono or stereo, the same as Stage Traxx 4. A song with more is refused before loading, saying how many it has and the limit: no track is ever left out in silence.
+  - Songs stay whole in memory. 32 stereo tracks of 5 min at 48 kHz take 3.7 GB, so the current and the next one do not always fit in a computer with 16 GB. Assess storing them in 24 bits (2.8 GB) and measure what it costs in the callback.
+    - Only the storage changes: the mix stays in 32-bit float. Files in 16 or 24 bits lose nothing.
+    - A track with peaks above 0 dBFS, possible in MP3, in float files and after resampling, stays in 32-bit float: 24 bits would clip it.
+  - Prove the choice: play the same song in StageLock and in REAPER while another program writes to the disk nonstop, and compare the glitches. On 2026-12-31, reading 64 stereo tracks from a SATA SSD (Crucial BX500) was 16 times faster than needed with the disk free, but fell to 1 MB/s in that situation, in one run of 15 s.
+  - The processing is not what limits it: 128 mono tracks took 4% of a 320-frame buffer at worst, in a short test without an interface on 2026-12-31.
+  - **Postponed:** reading from the disk what does not fit in memory. Assess it again if real shows need more than 32 tracks or often run out of memory.
+
 - [ ] **2.2 Check of the Whole Show:**
   - When opening the setlist, report before going on stage: missing, corrupted or unsupported files, outputs that the interface does not have and songs that do not fit in memory.
   - A song with a problem stays in the setlist, with the reason, and does not prevent the others from being used.
+  - **Memory of this computer:** judge each song by its real size, not by its number of tracks: 20 short mono tracks weigh less than 12 long stereo ones. The limit of 32 tracks (2.1c) is the same on every computer. (Requested on 2026-12-31.)
+    - When adding a song, show how much memory it takes and whether it fits.
+    - Warn when two songs in a row do not fit together, since the second only loads after the first ends. Do not block it, and make the warning stronger if the first one should join the next.
+    - Work it out again when the show is opened on another computer, when the order changes and before the show: the free memory depends on what else is open. When little is left, suggest closing other programs.
 
 - [ ] **2.3 Song Preparation:**
   - Preparing a song has several steps (folder, outputs, click, volumes, what happens at the end), and it is easy to forget one. Rethink the flow, and show at a glance what is still missing in each song before the show, such as a song without a click or that stops at the end when the others go on. (Noted by the operator on 2026-12-30.)
