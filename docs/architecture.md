@@ -53,11 +53,11 @@ Minimum versions checked on 2026-12-27. `Cargo.lock` and `pnpm-lock.yaml` are al
 - **Available RAM:** `sysinfo` 0.40 (only the `system` feature), for the loading memory budget.
 - **Lock-free communication:** `rtrb` 0.4 (SPSC) and `std::sync::atomic`.
 - **Errors and logs:** `thiserror` 2 and `tracing` (never in the audio callback).
-- **Video (Phase 2):** `libmpv` in its own native window, outside the WebView, with hardware decoding (D3D11VA / VideoToolbox). The bindings crate will be chosen in a spike at the start of the phase.
+- **Video (Phase 3):** `libmpv` in its own native window, outside the WebView, with hardware decoding (D3D11VA / VideoToolbox). The bindings crate will be chosen in a spike at the start of the phase.
 - **Folder picker:** `tauri-plugin-dialog` 2, used only from Rust, so the UI needs no extra permission.
 - **Windows APIs:** `windows-sys` 0.61, to lower the loading priority and keep the screen on.
 - **Real-time tests:** `assert_no_alloc` 1.1 (tests only, without the default feature, which disables it in release). The allocator is in `src/test_alloc.rs`.
-- **Network / Sync (Phase 3):** `rosc` 0.11 (OSC over UDP) and `midir` 0.11 (MIDI I/O).
+- **Network / Sync (Phase 4):** `rosc` 0.11 (OSC over UDP) and `midir` 0.11 (MIDI I/O), which may come earlier if the Live Rescue pedal (task 2.6) needs MIDI.
 - **Frontend / UI:** React 19, TypeScript 7, Vite 8, Tailwind CSS 4 (`@tailwindcss/vite`), Vitest 5, pnpm 12. High-contrast interface for the stage.
 - **JS lint / formatting:** Biome 2 (`typescript-eslint` does not support TypeScript 7 yet).
 

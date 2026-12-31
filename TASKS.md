@@ -1,6 +1,6 @@
-# TASKS.md — Build Roadmap (Phase 1: Core Audio Engine)
+# TASKS.md — Build Roadmap
 
-> **What sets the product apart: Live Rescue.** Getting the tracks and the stage back together live, without breaking the band's timing, when a performance takes a different turn from the recording. It appears in several tasks (1.4d, 1.5, 1.6 and Phase 4) and deserves new ideas and tests with real songs and people.
+> **What sets the product apart: Live Rescue.** Getting the tracks and the stage back together live, without breaking the band's timing, when a performance takes a different turn from the recording. It appears in several tasks (1.4d, 1.5, 1.6, 1.8 and 2.6) and deserves new ideas and tests with real songs and people.
 > - **Hold:** the vocals have not come in yet; repeat the current bars until released.
 > - **Go back:** the stage is behind the tracks; go back some bars or to a marker.
 > - **Skip ahead:** the stage is ahead of the tracks or skipped a part; go to the marker where it is.
@@ -136,27 +136,60 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - Close the output on Ctrl+C (`audio/console.rs`), which is how the app is ended during development. (Tested on the DUO-CAPTURE EX on ASIO: the tone stops at once.)
 
 ---
-## Next phases (detailed after 1.7 is approved)
-- **Phase 2 — Video Sync:** starts with a `libmpv` spike in a native window on the second monitor, measuring the drift from the Master Clock.
-- **Phase 3 — Master/Slave Redundancy (OSC + MIDI).**
-  - The backup must notice over the network that the main computer is gone, without depending on the life tone: with some ASIO drivers it keeps sounding after the app dies (task 1.6b).
-- **Phase 4 — Setlist & Stage UI:** includes preloading the next song.
-  - The show is a setlist, not a single timeline: reordering or inserting songs is dragging an item.
-  - Save and open the sequence as a file: order, folders, track outputs and volumes, actions, markers and what happens at the end of each song. Closing the app must not lose the show.
-  - Each song has its own timeline, with action markers (stop, repeat section) and an editable tempo envelope, snapped to the bar grid.
-  - Buttons and shortcuts to jump straight to a marker (chorus, ending). While the song is playing, always at the end of the current bar (depends on the map from 1.5).
-  - Volume of each song, with room to go above 0 dB, to level songs recorded at different volumes while preparing the show. The output faders still stop at 0 dB: above it, loud stems would distort, and a bump on stage must not make anything louder than what was prepared. (Decided on 2026-12-30.)
-  - Output names: show the ones given by the driver next to the number, as other programs do. ASIO has them (`ASIOGetChannelInfo`), but `asio-sys` does not expose them: read them in the helper process that queries the drivers. WASAPI has no name for each output. (Requested on 2026-12-30.)
+## Phase 2: The Complete Audio App (Setlist and Stage Screen)
+> **Order of the phases:** the audio app comes first, ready for a whole show, then video and then redundancy. (Decided on 2026-12-30; until then, video was Phase 2, redundancy Phase 3 and this one Phase 4.)
+
+- [ ] **2.1 Save and Open the Show:**
+  - The show is a setlist, not a single timeline. Save and open it as a file: order, folders, track outputs and volumes, click and tempo map, actions, markers and what happens at the end of each song.
+  - Closing the app must not lose the show.
+  - The file has a format version, so that later phases can add to it (video, for example) and older files still open.
+  - A failure while saving must not damage the file that was already there.
+  - Opening another show never interrupts a song that is playing.
+
+- [ ] **2.2 Check of the Whole Show:**
+  - When opening the setlist, report before going on stage: missing, corrupted or unsupported files, outputs that the interface does not have and songs that do not fit in memory.
+  - A song with a problem stays in the setlist, with the reason, and does not prevent the others from being used.
+
+- [ ] **2.3 Song Preparation:**
+  - Preparing a song has several steps (folder, outputs, click, volumes, what happens at the end), and it is easy to forget one. Rethink the flow, and show at a glance what is still missing in each song before the show, such as a song without a click or that stops at the end when the others go on. (Noted by the operator on 2026-12-30.)
   - Outputs of a new song: tracks with the same file name as in the previous song come with the same output in the panel of 1.8b, before falling back to 1-2.
-  - Audio interface: on Windows, the buffer is set only in the driver, so the screen just shows the one in use and has no field for it. On ASIO the app could only ask for more than the driver panel allows, and on WASAPI Windows decides. Keep the field on macOS. (Decided on 2026-12-30.)
-    - Add a button to open the driver panel, blocked while the output is open. Run it in a helper process, like the ASIO queries: the SDK already has `ASIOControlPanel`, but `asio-sys` does not expose it. Try it with the Roland panel and ASIO4ALL.
-  - Live Rescue: final buttons, shortcuts and pedal. Assess the ideas at the top of this file and how to undo a wrong correction.
+  - Volume of each song, with room to go above 0 dB, to level songs recorded at different volumes while preparing the show. The output faders still stop at 0 dB: above it, loud stems would distort, and a bump on stage must not make anything louder than what was prepared. (Decided on 2026-12-30.)
+
+- [ ] **2.4 Stage Screen:**
+  - The final screen for running the show, in high contrast, in place of the audio bench: current song, next one, position and state.
+  - Reordering or inserting songs is dragging an item, without affecting the one playing.
+  - No operation may freeze the screen, and Stop, Pause and Live Rescue are always within reach.
+
+- [ ] **2.5 Song Timeline:**
+  - Each song has its own timeline, with markers, actions (stop, repeat section) and an editable tempo envelope, snapped to the bar grid.
+  - Buttons and shortcuts to jump straight to a marker (chorus, ending). While the song is playing, the jump follows the rule at the top of this file: at the end of the bar or, if the operator chooses, on the next beat.
+  - Uncommitted idea: an action that jumps to a marker automatically.
+
+- [ ] **2.6 Final Live Rescue:**
+  - Final buttons, shortcuts and pedal. Assess the ideas at the top of this file and how to undo a wrong correction.
   - Idea to mature: silence while holding. A held bar sounds like a stuck recording, so Hold could mute the tracks until released. (Requested on 2026-12-30.)
     - Choose per track what is muted: the operator may have the guide and the metronome as tracks, without the built-in click, and muting the metronome would leave the band without a reference.
     - Choose how the sound comes back on release: with a fade or at once.
     - Before deciding, compare with how other products do it and pick the defaults that suit the stage best.
-  - Uncommitted idea: an action that jumps to a marker automatically.
-  - The size of the show must not be limited by RAM: only the current song and the upcoming ones that fit stay in memory.
-  - Preparing a song has several steps (folder, outputs, click, volumes, what happens at the end), and it is easy to forget one. Rethink the flow, and show at a glance what is still missing in each song before the show, such as a song without a click or that stops at the end when the others go on. (Noted by the operator on 2026-12-30.)
-  - Check of the whole show when opening the setlist: missing, corrupted or unsupported files, and songs that do not fit in memory, reported before going on stage.
+
+- [ ] **2.7 Audio Interface Settings:**
+  - Output names: show the ones given by the driver next to the number, as other programs do. ASIO has them (`ASIOGetChannelInfo`), but `asio-sys` does not expose them: read them in the helper process that queries the drivers. WASAPI has no name for each output. (Requested on 2026-12-30.)
+  - On Windows, the buffer is set only in the driver, so the screen just shows the one in use and has no field for it. On ASIO the app could only ask for more than the driver panel allows, and on WASAPI Windows decides. Keep the field on macOS. (Decided on 2026-12-30.)
+  - Add a button to open the driver panel, blocked while the output is open. Run it in a helper process, like the ASIO queries: the SDK already has `ASIOControlPanel`, but `asio-sys` does not expose it. Try it with the Roland panel and ASIO4ALL.
+
+- [ ] **2.8 Large Shows and Live Changes:**
+  - The size of the show must not be limited by RAM: only the current song and the upcoming ones that fit stay in memory. Test it with a setlist much larger than the memory.
   - Live order changes: measure the time to load a song out of sequence and, if it is long, keep an already converted version on disk.
+
+- [ ] **2.9 Phase 2 Acceptance:**
+  - Rehearse a whole show from a saved setlist, with real songs and an operator: automatic joins, order changes, jumps to markers and Live Rescue.
+  - Repeat the acceptance of 1.7 on this version (2 h, then 30 min under load) with the DUO-CAPTURE EX on ASIO at 320 frames. It has not been repeated since the changes of 1.7b to 1.8b.
+  - Record the results in `docs/manual-tests.md`. Phase 3 only starts after approval.
+
+---
+## Next phases (detailed after 2.9 is approved)
+- **Phase 3 — Video:** playback on the stage screen, synchronized with the Master Clock.
+  - Starts with a `libmpv` spike in a native window on the second monitor, measuring the drift from the Master Clock.
+  - Includes its own part of the UI: choosing the video of each song and the monitor, saved with the show.
+- **Phase 4 — Master/Slave Redundancy (OSC + MIDI):**
+  - The backup must notice over the network that the main computer is gone, without depending on the life tone: with some ASIO drivers it keeps sounding after the app dies (task 1.6b).
