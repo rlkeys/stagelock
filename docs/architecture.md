@@ -16,6 +16,7 @@ How StageLock is built and the decisions that are not obvious from the code. The
   - `click/`: tempo map and click sounds.
   - `engine/`: transport, clock, mixer, timeline and life tone. `engine/render.rs` is what runs in the audio callback.
   - `watchdog.rs`: silences the life tone when the engine fails.
+  - `console.rs`: closes the output on Ctrl+C, during development.
   - `awake.rs`: keeps the screen on while the output is open.
 
 ## Sequence and timeline

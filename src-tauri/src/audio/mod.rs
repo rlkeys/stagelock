@@ -4,6 +4,8 @@
 pub mod asio_probe;
 mod awake;
 pub mod click;
+#[cfg(windows)]
+pub mod console;
 pub mod control;
 pub mod device;
 pub mod engine;

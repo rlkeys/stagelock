@@ -337,6 +337,8 @@ pub fn run() {
     let audio = AudioControl::spawn(engine.clone()).expect("failed to start audio control");
     let sequence = Sequence::spawn(engine.clone()).expect("failed to start preloading");
     watchdog::spawn(engine.clone()).expect("failed to start the audio watchdog");
+    #[cfg(windows)]
+    audio::console::close_output_on_exit(audio.clone());
     tracing::info!(info = ?audio.info(), "starting StageLock");
 
     tauri::Builder::default()

@@ -66,6 +66,25 @@ With the song and the life tone playing:
 2. Reload the screen (F5). The sound must continue, and the screen must show the same interface, songs, volumes and position.
 3. Refresh the list of interfaces and load the second song. The sound must continue.
 
+### Forced exit
+
+Checks whether the driver goes silent when the app dies. Do it with each new interface before relying on the life tone. Keep the volume very low: the sound may get stuck until the interface is turned off and on.
+
+1. Open the output and turn on only the life tone.
+2. End `rl-stagelock.exe` in the Details tab of the Task Manager. The tone must stop at once.
+3. If a sound remains, turn the interface off and on, and do not rely on the life tone with this driver.
+4. In development, with the tone on, press Ctrl+C in the terminal of `pnpm tauri dev --no-watch`. The tone must stop, with nothing stuck.
+
+Results of 2026-12-30, version 0.1.0 (`eecaea3`), at 48 kHz:
+
+| Interface and driver | Playing | Result |
+| --- | --- | --- |
+| Roland DUO-CAPTURE EX, ASIO, 320 frames | Song | **Failed:** the sound got stuck. The process took about 5 minutes to disappear, and the driver refused to load before and after that, until the interface was turned off and on |
+| Roland DUO-CAPTURE EX, ASIO, 320 frames | Life tone | **Failed:** the tone became a buzz and did not stop |
+| Roland DUO-CAPTURE EX, WASAPI | Life tone | Passed: it stopped at once |
+| Sound card of the laptop, ASIO4ALL v2, 512 frames | Life tone | Passed: it stopped at once |
+| Roland DUO-CAPTURE EX, ASIO, Ctrl+C with the change of task 1.6b | Life tone | Passed: it stopped at once |
+
 ## Stability
 
 To test only the engine, see [Tests with a real interface](../CONTRIBUTING.md#tests-with-a-real-interface).

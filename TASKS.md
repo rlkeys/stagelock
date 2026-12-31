@@ -127,19 +127,19 @@
 ## Before the first show that relies on the life tone
 Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back 1.7 or Phase 2.
 
-- [ ] **1.6b Sound Stuck After a Forced Exit:**
+- [x] **1.6b Sound Stuck After a Forced Exit:** (Closed on 2026-12-30: it is a limit of the driver, with a manual way out.)
   - If the app is killed or crashes with the output open, the driver may keep repeating the last bit of sound. Closing the app normally does not cause it.
   - **Emergency procedure:** turn the volume down and turn the interface off and on. If there is a backup computer, switch to it by hand.
-  - **Life tone:** if it gets stuck too (not tested yet), the switcher does not notice the failure and the backup never takes over. Until this is solved, do not rely on it in a show.
-  - Seen twice on the DUO-CAPTURE EX on 2026-12-29, with a song playing: once when `tauri dev` restarted the app and once by killing it on purpose. The sound only stopped when the interface was turned off. The dead process stays stuck in the driver for a while, with its files and pipes open, although Windows already reports its exit code.
-  - An attempt is in the `output-guard` branch (local, not merged): a helper process that opens the interface again and plays silence when the app dies, and closing the output on Ctrl+C. Its first version did not act on the interface; the current one has not been tried on it.
-  - When resuming, at a very low volume and with the operator present: find out whether the driver accepts being opened while the old process is stuck and whether that stops the sound. If it does not, drop the helper process and keep the procedure above.
-  - Then repeat with only the life tone, with ASIO4ALL and with WASAPI, and run the 30 min soak with the helper process on.
+  - Tested on 2026-12-30 by killing the app on purpose (results in `docs/manual-tests.md`): it happens with the Roland driver of the DUO-CAPTURE EX on ASIO. On WASAPI, and with ASIO4ALL on the sound card of the laptop, the sound stops at once.
+  - **Life tone:** it gets stuck too, as a buzz. A switcher may take it for a good signal, and then the backup never takes over. Do not rely on the life tone alone with an ASIO driver that has not passed this test.
+  - A helper process that opens the interface again to silence it was discarded: the driver refused to load for as long as the sound was stuck, even after the dead process was gone, about 5 minutes later. Only turning the interface off and on solved it.
+  - Close the output on Ctrl+C (`audio/console.rs`), which is how the app is ended during development. (Tested on the DUO-CAPTURE EX on ASIO: the tone stops at once.)
 
 ---
 ## Next phases (detailed after 1.7 is approved)
 - **Phase 2 — Video Sync:** starts with a `libmpv` spike in a native window on the second monitor, measuring the drift from the Master Clock.
 - **Phase 3 — Master/Slave Redundancy (OSC + MIDI).**
+  - The backup must notice over the network that the main computer is gone, without depending on the life tone: with some ASIO drivers it keeps sounding after the app dies (task 1.6b).
 - **Phase 4 — Setlist & Stage UI:** includes preloading the next song.
   - The show is a setlist, not a single timeline: reordering or inserting songs is dragging an item.
   - Save and open the sequence as a file: order, folders, track outputs and volumes, actions, markers and what happens at the end of each song. Closing the app must not lose the show.
