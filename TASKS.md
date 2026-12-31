@@ -218,6 +218,15 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - Shortcuts: Space, Left, Right, Down (hold and release) and Esc. The pedal is in 2.6.
   - No operation may freeze the screen, and Stop, Pause and Live Rescue are always within reach.
 
+- [ ] **2.4d Overlapping Songs:** (Requested on 2026-12-31, from a real show: the click and the guide of the first song start over the last phrase of the opening.)
+  - Another option for the end of a song: the next one starts some seconds before it ends. Choosing that point on the timeline comes with 2.5.
+  - From that point on, the next song is the current one, with its click, guide, mixer and position. The previous one goes on underneath until its end, without the click of the show.
+  - Stop and Pause act on both. Go back, Hold and Skip ahead only on the new one, and the previous one ends normally.
+  - Two songs sounding at once in the callback, under the rules of `CONTRIBUTING.md`: nothing allocated or freed there, and the ended song goes back through the queue. Measure the callback with two large songs.
+  - Decide what happens when the next song is not ready at that point, when its outputs are the same, and when the operator jumps back before it.
+  - An older app would lose this setting, so the version of the show file goes up.
+  - Tests of the engine without hardware, then the soak and a listening test on a real interface.
+
 - [ ] **2.5 Song Timeline:**
   - Each song has its own timeline, with markers, actions (stop, repeat section) and an editable tempo envelope, snapped to the bar grid.
   - Buttons and shortcuts to jump straight to a marker (chorus, ending). While the song is playing, the jump follows the rule at the top of this file: at the end of the bar or, if the operator chooses, on the next beat.

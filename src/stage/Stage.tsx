@@ -53,7 +53,14 @@ export function Stage() {
   const entry = entries[index];
   const waveform = useWaveform(entry);
   const rescue = useRescue();
-  const setlist = useSetlist(entries);
+  const setlist = useSetlist(entries, entry?.id ?? null);
+  // When the next song starts by itself, the callback is the first to know.
+  useEffect(() => {
+    if (song !== null) {
+      void sequence.refresh();
+      void mixer.refresh();
+    }
+  }, [song]);
   const { cueFirst, cueIfEmpty } = useFirstSong();
   const [brightness, setBrightness] = useBrightness();
   const [open, setOpen] = useState<Open | null>(null);

@@ -10,7 +10,8 @@ import type { Rescue } from "./rescue.ts";
 
 const MAX_BARS = 32;
 
-const DIVIDER = "h-6 w-px shrink-0 bg-off";
+/** What is used together, darker than the bar. */
+const GROUP = "flex shrink-0 items-center gap-1 rounded-panel bg-ink p-1";
 const STEP =
   "grid size-7 place-items-center rounded-control enabled:hover:bg-key-up disabled:text-off compact:size-6";
 
@@ -82,7 +83,7 @@ export function Controls({
 
   return (
     <div className="flex h-16 shrink-0 items-center gap-4 border-ink border-t bg-bar px-6 compact:h-13 compact:gap-2.5 compact:px-4">
-      <div className="flex shrink-0 gap-1.5">
+      <div className={GROUP}>
         <button
           type="button"
           className={`grid h-10 w-18 shrink-0 place-items-center rounded-control disabled:bg-key disabled:text-off compact:h-9 compact:w-14 ${running ? "bg-mint/25 text-mint hover:bg-mint/35" : "bg-mint text-ink"}`}
@@ -102,8 +103,7 @@ export function Controls({
           <Icon name="stop" />
         </button>
       </div>
-      <span className={DIVIDER} />
-      <fieldset className="flex shrink-0 items-center gap-1.5" aria-label={t("rescue.title")}>
+      <fieldset className={GROUP} aria-label={t("rescue.title")}>
         <RescueButton
           hint={hintOf("rescue.back", "stage.key.back")}
           look={order?.kind === "back" ? "waiting" : null}
@@ -131,8 +131,7 @@ export function Controls({
           {t("rescue.ahead")}
           <Icon name="ahead" />
         </RescueButton>
-        <span className={`${DIVIDER} mx-2.5 compact:mx-1`} />
-        <span className="flex items-center pr-3 compact:pr-2" title={t("rescue.barsHint")}>
+        <span className="flex items-center px-2 compact:px-1" title={t("rescue.barsHint")}>
           <button
             type="button"
             className={STEP}

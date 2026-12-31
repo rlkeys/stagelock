@@ -7,7 +7,7 @@ const WAVE = 92;
 const LANE = 56;
 const RULER = 26;
 /** On each side, only for the handle of the line of the present. */
-const EDGE = 12;
+export const EDGE = 12;
 /** Where the line of the present stays, as a part of the width: there is more to see ahead. */
 const NOW = 0.42;
 /** Further than this from the clock, the song has jumped. */
@@ -16,9 +16,9 @@ const JUMP_SECONDS = 0.12;
 const INK = "#0a0b0f";
 const TEXT = "#cfd2da";
 const SOFT = "#8b91a1";
-const AMBER = "#d8973a";
+export const AMBER = "#d8973a";
 const MINT = "#47a898";
-const COMING = "#5f667a";
+export const COMING = "#5f667a";
 /** Seconds around a peak that make the body of the sound. */
 const BODY_SECONDS = 0.06;
 /** Below 1, quiet sounds are taller, closer to how they are heard: a few hits would flatten them. */
@@ -62,7 +62,7 @@ export function advance(last: Motion | null, at: number, measured: number | null
     return { at, seconds: expected };
   }
   const gap = measured - expected;
-  return { at, seconds: Math.abs(gap) > JUMP_SECONDS ? measured : expected + gap * 0.15 };
+  return { at, seconds: Math.abs(gap) > JUMP_SECONDS ? measured : expected + gap * 0.08 };
 }
 
 /** A beat takes about the same space in every song, but the time always runs at a readable pace. */
@@ -169,6 +169,7 @@ export interface Tape {
   };
 }
 
+/** A stretch of the song, wider than the screen, which then only slides. */
 export interface View {
   width: number;
   height: number;
@@ -176,14 +177,17 @@ export interface View {
   scroll: number;
   pixelRatio: number;
   font: string;
-  seconds: number;
+  /** Pixels of the song before the left edge. */
+  start: number;
+  /** Color of the waveform. */
+  color: string;
   /** Where a waiting jump lands. */
   landing: number | null;
   /** Section that repeats. */
   section: readonly [number, number] | null;
 }
 
-/** Name of a marker on the screen, to be pressed. */
+/** Name of a marker on the stretch, to be pressed. */
 export interface Flag {
   marker: number;
   left: number;
@@ -205,19 +209,15 @@ export function tapeHeight(tape: Tape, available: number): number {
   return Math.max(available, RULER + WAVE + (tape.lane ? LANE : 0) + 2);
 }
 
-/** Draws what is visible and returns the names of the markers. */
+/** Draws a stretch and returns the names of the markers in it. */
 export function drawTape(g: CanvasRenderingContext2D, tape: Tape, view: View): Flag[] {
-  const { height, scroll, pixelRatio, font } = view;
-  const width = view.width - 2 * EDGE;
+  const { width, height, scroll, pixelRatio, font, start: hidden } = view;
   const { scale, grid, length } = tape;
-  g.setTransform(pixelRatio, 0, 0, pixelRatio, EDGE * pixelRatio, 0);
-  g.clearRect(-EDGE, 0, view.width, height);
+  g.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  g.clearRect(0, 0, width, height);
 
-  // Everything moves by whole pixels and together, so nothing shakes.
   const snap = (value: number) => Math.round(value * pixelRatio) / pixelRatio;
-  const hidden = snap(hiddenPixels(view.seconds, scale, length, width));
   const x = (seconds: number) => snap(seconds * scale) - hidden;
-  const now = x(view.seconds);
   const from = hidden / scale;
   const to = Math.min(length, (hidden + width) / scale);
 
@@ -237,7 +237,7 @@ export function drawTape(g: CanvasRenderingContext2D, tape: Tape, view: View): F
 
   g.save();
   g.beginPath();
-  g.roundRect(left, 0, Math.max(0, right - left), body, 10);
+  g.rect(left, 0, Math.max(0, right - left), body);
   g.clip();
   g.fillStyle = "#12151b";
   g.fillRect(left, 0, right - left, body);
@@ -248,7 +248,14 @@ export function drawTape(g: CanvasRenderingContext2D, tape: Tape, view: View): F
       g.fillRect(x(seconds), 0, 1, body);
     });
   }
-  drawWave(g, tape, { from, to, now, x, width, middle: wave / 2 + 10, reach: wave / 2 - 16 });
+  drawWave(g, tape, {
+    from,
+    to,
+    x,
+    color: view.color,
+    middle: wave / 2 + 10,
+    reach: wave / 2 - 16,
+  });
   if (tape.lane) {
     drawLane(g, tape, tape.lane, { x, top: wave, width, font });
   }
@@ -269,7 +276,7 @@ export function drawTape(g: CanvasRenderingContext2D, tape: Tape, view: View): F
     g.fillStyle = INK;
     g.fillText(name, start + 10, 17);
     const top = RULER - scroll;
-    flags.push({ marker, left: start + EDGE, right: start + label + EDGE, top, bottom: top + 24 });
+    flags.push({ marker, left: start, right: start + label, top, bottom: top + 24 });
   });
   g.restore();
 
@@ -287,16 +294,15 @@ export function drawTape(g: CanvasRenderingContext2D, tape: Tape, view: View): F
     outline(start, end, AMBER);
   }
   const landing = view.landing === null ? null : landingBar(grid, view.landing, length);
-  const away = landing && (x(landing.start) > width - 20 || x(landing.end) < 20);
-  if (landing && !away) {
+  if (landing) {
     outline(landing.start, landing.end, TEXT);
   }
   g.restore();
 
-  // The ruler and the line of the present do not scroll vertically.
+  // The ruler does not scroll vertically.
   g.font = `12px ${font}`;
   g.fillStyle = SOFT;
-  let free = -1;
+  let free = Number.NEGATIVE_INFINITY;
   const label = (text: string, seconds: number) => {
     if (x(seconds) >= free) {
       g.fillText(text, x(seconds) + 1, 16);
@@ -311,27 +317,6 @@ export function drawTape(g: CanvasRenderingContext2D, tape: Tape, view: View): F
       label(tape.text.time(mark), mark);
     }
   }
-  if (landing && away) {
-    const text = tape.text.bar(landing.bar + 1);
-    const box = g.measureText(text).width + 12;
-    const edge = x(landing.end) < 20 ? 0 : width - box;
-    g.fillStyle = TEXT;
-    g.beginPath();
-    g.roundRect(edge, 2, box, 20, 6);
-    g.fill();
-    g.fillStyle = INK;
-    g.fillText(text, edge + 6, 16);
-  }
-  g.fillStyle = TEXT;
-  g.fillRect(now - 1.5, 8, 3, height - 8);
-  g.beginPath();
-  g.moveTo(now - 9, 2);
-  g.lineTo(now + 9, 2);
-  g.lineTo(now + 9, 5);
-  g.lineTo(now + 1.5, 14);
-  g.lineTo(now - 1.5, 14);
-  g.lineTo(now - 9, 5);
-  g.fill();
   return flags;
 }
 
@@ -372,13 +357,12 @@ export function landingBar(
 /** The peaks and, inside them and stronger, the body of the sound. */
 function drawWave(
   g: CanvasRenderingContext2D,
-  { envelope: { perSecond, peaks, body }, length }: Tape,
+  { envelope: { perSecond, peaks, body } }: Tape,
   area: {
     from: number;
     to: number;
-    now: number;
     x: (seconds: number) => number;
-    width: number;
+    color: string;
     middle: number;
     reach: number;
   },
@@ -400,23 +384,10 @@ function drawWave(
     }
     return path;
   };
-  const [outer, inner] = [shape(peaks), shape(body)];
-  const start = Math.max(0, area.x(0));
-  const end = Math.min(area.width, area.x(length));
-  for (const [color, left, right] of [
-    [AMBER, start, area.now],
-    [COMING, area.now, end],
-  ] as const) {
-    g.save();
-    g.beginPath();
-    g.rect(left, area.middle - area.reach, Math.max(0, right - left), 2 * area.reach);
-    g.clip();
-    g.fillStyle = `${color}80`;
-    g.fill(outer);
-    g.fillStyle = color;
-    g.fill(inner);
-    g.restore();
-  }
+  g.fillStyle = `${area.color}80`;
+  g.fill(shape(peaks));
+  g.fillStyle = area.color;
+  g.fill(shape(body));
 }
 
 /** Only the changes: the current tempo is already at the top of the screen. */

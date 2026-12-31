@@ -16,10 +16,18 @@ interface Undo {
 export type SetlistActions = ReturnType<typeof useSetlist>;
 
 /** The songs of the show and everything that can be done to them. */
-export function useSetlist(entries: EntryStatus[]) {
+export function useSetlist(entries: EntryStatus[], current: number | null) {
   const { t } = useI18n();
   const { run } = useActions();
   const [selection, setSelection] = useState<number[]>([]);
+  // The screen follows the show: only a song chosen to be prepared stays selected.
+  const [followed, setFollowed] = useState(current);
+  if (current !== followed) {
+    setFollowed(current);
+    if (selection.length === 1 && selection[0] === followed) {
+      setSelection([]);
+    }
+  }
   const [undo, setUndo] = useState<Undo | null>(null);
   /** Order shown until the backend confirms it. */
   const [wanted, setWanted] = useState<number[] | null>(null);
