@@ -210,6 +210,8 @@ pub struct EntryStatus {
     pub settings: EntrySettings,
     /// `None` if it is not in memory.
     pub song: Option<SongSummary>,
+    /// Length of the song. `None` until its files are examined.
+    pub seconds: Option<f64>,
     /// All its files were examined to the end. What follows is what was found, even if the song is
     /// not in memory, and the UI should warn about it.
     pub checked: bool,
@@ -228,6 +230,16 @@ pub struct EntryStatus {
     pub missing_outputs: Vec<MissingOutput>,
     /// `None` until its files are examined.
     pub memory: Option<EntryMemory>,
+}
+
+/// Where each beat of a song is, for the screen to follow.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SongBeats {
+    /// In seconds.
+    pub beats: Vec<f64>,
+    /// First beat of each bar, as a position in `beats`.
+    pub bars: Vec<usize>,
 }
 
 /// For the screen to draw. The volumes are not included.
@@ -1221,6 +1233,26 @@ impl Sequence {
         })
     }
 
+    /// Beats of a song. None without a tempo or until its files are examined.
+    pub fn beats(&self, id: EntryId) -> Result<SongBeats, SequenceError> {
+        let state = self.state();
+        let entry = &state.entries[state.index(id)?];
+        let (Some(tempo), Some(seconds)) = (&entry.settings.tempo, state.seconds(entry)) else {
+            return Ok(SongBeats::default());
+        };
+        let frames = (seconds * f64::from(USUAL_SAMPLE_RATE)).round() as u64;
+        let grid = BeatGrid::new(tempo, entry.settings.sample_rate, frames, USUAL_SAMPLE_RATE);
+        let grid = grid.map_err(|error| SequenceError::Refused(error.into()))?;
+        let beats = grid.beats().iter();
+        let strong = beats.clone().enumerate().filter(|(_, beat)| beat.strong);
+        Ok(SongBeats {
+            bars: strong.map(|(index, _)| index).collect(),
+            beats: beats
+                .map(|beat| beat.frame as f64 / f64::from(USUAL_SAMPLE_RATE))
+                .collect(),
+        })
+    }
+
     /// Waveform of each track of a song. Empty until it is `drawable`.
     pub fn waveform(&self, id: EntryId) -> Result<SongWaveform, SequenceError> {
         let state = self.state();
@@ -1318,6 +1350,7 @@ impl State {
             state,
             settings: entry.settings.clone(),
             song: song.map(|song| song.summary()),
+            seconds: self.seconds(entry),
             checked: match check {
                 Some(Ok(check)) => check.next_unread().is_none(),
                 Some(Err(_)) => true,
@@ -1381,6 +1414,14 @@ impl State {
             }
         }
         missing
+    }
+
+    fn seconds(&self, entry: &Entry) -> Option<f64> {
+        if let Some(song) = self.song(&entry.folder) {
+            return Some(song.frames() as f64 / f64::from(song.sample_rate));
+        }
+        let check = self.check(&entry.folder)?.as_ref().ok()?;
+        Some(check.seconds())
     }
 
     fn need(&self, entry: &Entry) -> Option<Need> {
@@ -2749,6 +2790,42 @@ mod tests {
         show.load_all();
         assert_eq!(checked(&show), [true; 3]);
         assert_eq!(show.ready(), [true, false, false]);
+    }
+
+    #[test]
+    fn the_length_and_the_beats_do_not_need_the_song_in_memory() {
+        let show = Show::new(10);
+        show.free.store(0, Ordering::Relaxed);
+        let id = show.add("1");
+        let seconds = |show: &Show| show.sequence.status().entries[0].seconds;
+        assert_eq!(seconds(&show), None);
+        assert_eq!(show.sequence.beats(id), Ok(SongBeats::default()));
+        show.load_all();
+        assert_eq!(show.ready(), [false]);
+        assert_eq!(seconds(&show), Some(0.2));
+        assert_eq!(show.sequence.beats(id), Ok(SongBeats::default()));
+
+        // 0.15 s per beat, from 0.01 s on. The rate of the map is not the one of the file.
+        let tempo = TempoMap {
+            first_beat: 441,
+            changes: vec![TempoChange {
+                bar: 0,
+                beat: 0,
+                bpm: 400.0,
+                beats: 1,
+                unit: 4,
+                gradual: false,
+            }],
+        };
+        let settings = EntrySettings {
+            tempo: Some(tempo),
+            sample_rate: 44_100,
+            ..settings(AtEnd::Stop)
+        };
+        show.sequence.configure(id, settings).expect("configure");
+        let found = show.sequence.beats(id).expect("beats");
+        assert_eq!(found.beats, [0.01, 0.16]);
+        assert_eq!(found.bars, [0, 1]);
     }
 
     #[test]

@@ -1,5 +1,29 @@
 @import "tailwindcss";
 
+/* Low light, for dark stages: no pure white and few bright areas. */
+@theme {
+  --color-ink: #0a0b0f;
+  --color-desk: #0f1116;
+  --color-panel: #151820;
+  --color-key: #232733;
+  --color-key-up: #2d3241;
+  --color-off: #3d4252;
+  --color-text: #cfd2da;
+  --color-soft: #8b91a1;
+  --color-amber: #d8973a;
+  --color-alert: #dc6470;
+  --color-mint: #47a898;
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+}
+
+/* Small windows, such as the minimum one. */
+@custom-variant compact {
+  @media (width <= 1100px) or (height <= 680px) {
+    @slot;
+  }
+}
+
 :root {
   color-scheme: dark;
 }

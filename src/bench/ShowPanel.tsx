@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { useState } from "react";
 import { engine } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { usePolled } from "../polling.ts";
@@ -56,21 +56,6 @@ export function ShowPanel({
       void change(kind);
     }
   };
-
-  const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "s") {
-      // Otherwise the WebView would offer to save the page.
-      event.preventDefault();
-      if (!busy && !event.repeat) {
-        void save(event.shiftKey);
-      }
-    }
-  });
-  useEffect(() => {
-    const listener = (event: KeyboardEvent) => onKeyDown(event);
-    window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
-  }, []);
 
   return (
     <Panel title={t("show.title")}>

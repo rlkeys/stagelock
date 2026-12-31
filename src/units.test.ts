@@ -133,6 +133,7 @@ const good: EntryStatus = {
     sampleRate: 48_000,
   },
   song: null,
+  seconds: null,
   checked: true,
   drawable: true,
   unreadable: null,

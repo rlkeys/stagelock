@@ -236,6 +236,10 @@ impl BeatGrid {
         })
     }
 
+    pub fn beats(&self) -> &[Beat] {
+        &self.beats
+    }
+
     /// The beat sounding at `position` and the one before it.
     pub fn beats_at(&self, position: u64) -> (Option<Beat>, Option<Beat>) {
         let count = self.beats.partition_point(|beat| beat.frame <= position);

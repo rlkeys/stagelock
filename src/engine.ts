@@ -184,6 +184,8 @@ export interface EntryStatus {
     frames: number;
     stems: { name: string; channels: number; frames: number; unknownDelay: boolean }[];
   } | null;
+  /** Length of the song. `null` until its files are examined. */
+  seconds: number | null;
   /** All its files were read to the end. What follows is known even if it is not in memory. */
   checked: boolean;
   /** `song_waveform` has its waveforms. */
@@ -231,6 +233,14 @@ export interface SequenceStatus {
   memory: { usable: number; closePrograms: boolean } | null;
 }
 
+/** Where each beat of a song is. */
+export interface SongBeats {
+  /** In seconds. */
+  beats: number[];
+  /** First beat of each bar, as a position in `beats`. */
+  bars: number[];
+}
+
 /** Mirrors `ShowStatus` in `src-tauri/src/show.rs`. */
 export interface ShowStatus {
   path: string | null;
@@ -269,6 +279,10 @@ export const engine = {
   /** In the order a person would list them. */
   listTracks: (folder: string) => invoke<string[]>("list_tracks", { folder }),
   sequenceStatus: () => invoke<SequenceStatus>("sequence_status"),
+  /** Empty without a tempo or until its files are examined. */
+  songBeats: (id: number) => invoke<SongBeats>("song_beats", { id }),
+  /** `index` is counted without the song that moves. */
+  moveSong: (id: number, index: number) => invoke<void>("move_song", { id, index }),
   /** Only enters the show with `configureSong`. */
   draftSong: (index: number, folder: string, settings: Partial<EntrySettings>) =>
     invoke<number>("insert_song", { index, folder, settings, draft: true }),

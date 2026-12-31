@@ -42,35 +42,41 @@ export function Button({
  * Acts when pressed, not when released: for what the operator does in time with the music. `click`
  * is left for assistive technology, which has no press.
  */
+export function pressProps(
+  onPress: () => void,
+  disabled = false,
+): Pick<ComponentProps<"button">, "disabled" | "onPointerDown" | "onKeyDown" | "onClick"> {
+  return {
+    disabled,
+    onPointerDown: ({ button }) => {
+      if (button === 0 && !disabled) {
+        onPress();
+      }
+    },
+    onKeyDown: (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        // Otherwise a click would follow.
+        event.preventDefault();
+        if (!event.repeat) {
+          onPress();
+        }
+      }
+    },
+    onClick: ({ detail, nativeEvent }) => {
+      const pointer = nativeEvent instanceof PointerEvent && nativeEvent.pointerType !== "";
+      if (detail === 0 && !pointer) {
+        onPress();
+      }
+    },
+  };
+}
+
 export function PressButton({
   onPress,
+  disabled,
   ...props
 }: Omit<ComponentProps<typeof Button>, "onClick"> & { onPress: () => void }) {
-  return (
-    <Button
-      {...props}
-      onPointerDown={({ button }) => {
-        if (button === 0 && !props.disabled) {
-          onPress();
-        }
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          // Otherwise a click would follow.
-          event.preventDefault();
-          if (!event.repeat) {
-            onPress();
-          }
-        }
-      }}
-      onClick={({ detail, nativeEvent }) => {
-        const pointer = nativeEvent instanceof PointerEvent && nativeEvent.pointerType !== "";
-        if (detail === 0 && !pointer) {
-          onPress();
-        }
-      }}
-    />
-  );
+  return <Button {...props} {...pressProps(onPress, disabled)} />;
 }
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -214,10 +220,16 @@ export function ActionsProvider({ children }: { children: ReactNode }) {
       {failure && (
         <div
           role="alert"
-          className="fixed inset-x-4 bottom-4 flex items-center justify-between gap-4 rounded border-2 border-red-400 bg-red-950 p-4 text-lg"
+          className="fixed inset-x-0 bottom-24 z-20 mx-auto flex w-fit max-w-[min(44rem,calc(100%-2rem))] items-center gap-4 rounded-xl bg-key-up py-2.5 pr-3 pl-5 text-alert shadow-black/60 shadow-xl"
         >
           <p className="whitespace-pre-line">{explain(failure.cause)}</p>
-          <Button onClick={() => setFailure(null)}>{t("dismiss")}</Button>
+          <button
+            type="button"
+            className="shrink-0 rounded-full bg-key px-4 py-1.5 text-text"
+            onClick={() => setFailure(null)}
+          >
+            {t("dismiss")}
+          </button>
         </div>
       )}
     </ActionsContext>

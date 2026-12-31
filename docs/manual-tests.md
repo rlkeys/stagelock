@@ -6,6 +6,17 @@ Lower the volume of the speakers before starting.
 
 **If a sound gets stuck**, turn the volume down and turn the interface off and on. It may happen if the app is ended by force while the output is open (task 1.6b). Always close the output in the app before closing the terminal.
 
+## Stage screen
+
+The app opens on it. "Bench" goes to the audio bench, which still has everything else.
+
+1. With a song playing, press Space, then Space again: it pauses and goes on. Press Left, Right and Down (hold, then release) and confirm by ear. While a jump waits, Esc cancels it.
+2. Press Go back with the mouse and then Space: the song pauses, and does not go back again.
+3. Follow BPM, time signature, bar and beat on a song you know, including one with a tempo change.
+4. With a song playing, drag another one up and down the list, swap two (click one, Ctrl+click the other) and undo: the sound does not change, and the next song is the one on the screen.
+5. With a song playing, play another one with its Play button: the first fades out quickly and the new one starts from the beginning. Repeat with one that is not loaded yet: a warning appears and the current one goes on.
+6. Unplug the interface: the warning appears at once, with the reason.
+
 ## Audio bench
 
 Run `pnpm tauri dev --no-watch`. Without `--no-watch`, saving any file of the backend restarts the app in the middle of the song. Prepare a folder with 3 or 4 tracks of a real song, whose tempo and first beat you know, and a second folder with any other song.

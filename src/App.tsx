@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckPanel } from "./bench/CheckPanel.tsx";
 import { ClickPanel } from "./bench/ClickPanel.tsx";
 import { InterfacePanel } from "./bench/InterfacePanel.tsx";
@@ -11,31 +11,91 @@ import { ShowPanel } from "./bench/ShowPanel.tsx";
 import { SongsPanel } from "./bench/SongsPanel.tsx";
 import { TransportPanel } from "./bench/TransportPanel.tsx";
 import { type EngineInfo, engine } from "./engine.ts";
+import { dropDrafts, useFirstSong } from "./firstSong.ts";
 import { useI18n } from "./i18n/I18nProvider.tsx";
 import { isLocale, LOCALES } from "./i18n/translate.ts";
 import { usePolled } from "./polling.ts";
-import { live, mixer, sequence, useTransport } from "./status.ts";
+import { usePreference } from "./preferences.ts";
+import { Stage } from "./stage/Stage.tsx";
+import { live, sequence, show, useTransport } from "./status.ts";
 import { ActionsProvider, Button, Select, useActions } from "./ui.tsx";
 
 const FREEZE_MS = 10_000;
 
+/** The first one is the default. The bench goes away when the stage screen does all it does. */
+const VIEWS = ["stage", "bench"] as const;
+
 export function App() {
   return (
     <ActionsProvider>
-      <main className="flex min-h-screen flex-col gap-4 bg-black p-4 pb-28 text-white">
-        <Header />
-        <Bench />
-      </main>
+      <Screen />
     </ActionsProvider>
   );
 }
 
-function Bench() {
+function Screen() {
+  const { t } = useI18n();
+  const { run } = useActions();
+  const [view, setView] = usePreference("view", VIEWS);
+  const { cueFirst, cueIfEmpty } = useFirstSong();
+  useSaveShortcut();
+  if (view === "stage") {
+    return (
+      <Stage
+        tools={
+          <button
+            type="button"
+            className="rounded-full px-3 py-1 text-soft hover:bg-key hover:text-text"
+            onClick={() => setView("bench")}
+          >
+            {t("stage.bench")}
+          </button>
+        }
+      />
+    );
+  }
+  return (
+    <main className="flex min-h-screen flex-col gap-4 bg-black p-4 pb-28 text-white">
+      <Header
+        onLeave={() => {
+          void run(dropDrafts);
+          setView("stage");
+        }}
+      />
+      <Bench cueFirst={cueFirst} cueIfEmpty={cueIfEmpty} />
+    </main>
+  );
+}
+
+/** Ctrl+S saves the show and Ctrl+Shift+S asks where. */
+function useSaveShortcut() {
+  const { run } = useActions();
+  const saving = useRef(false);
+  useEffect(() => {
+    const listener = async (event: KeyboardEvent) => {
+      const { ctrlKey, metaKey, altKey, shiftKey, repeat, key } = event;
+      if (!(ctrlKey || metaKey) || altKey || key.toLowerCase() !== "s") {
+        return;
+      }
+      // Otherwise the WebView would offer to save the page.
+      event.preventDefault();
+      if (saving.current || repeat) {
+        return;
+      }
+      saving.current = true;
+      await run(() => engine.saveShow(shiftKey));
+      await show.refresh();
+      saving.current = false;
+    };
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, [run]);
+}
+
+function Bench({ cueFirst, cueIfEmpty }: ReturnType<typeof useFirstSong>) {
   const [chosen, setChosen] = useState<number | null>(null);
   const { run } = useActions();
   const [draft, setDraft] = useState<Draft | null>(null);
-  /** Placed in the empty engine as soon as it loads. */
-  const [first, setFirst] = useState<number | null>(null);
   const all = usePolled(sequence, ({ entries }) => entries) ?? [];
   const entries = all.filter(({ draft }) => !draft);
   const last = usePolled(sequence, ({ current }) => current);
@@ -46,44 +106,6 @@ function Bench() {
     entries.find(({ id }) => id === chosen) ??
     entries.find(({ id }) => id === current) ??
     entries[0];
-  const firstIsReady = all.some(({ id, state }) => id === first && state === "ready");
-
-  const state = useTransport("state");
-
-  /** The first song of the show, ready to play like one just added. */
-  const cueFirst = useCallback(async () => {
-    // Otherwise the song that has just left the engine would seem to be there.
-    await live.refresh();
-    const { entries } = await engine.sequenceStatus();
-    setFirst(entries.find(({ draft }) => !draft)?.id ?? null);
-  }, []);
-
-  useEffect(() => {
-    // The show of the last session, or the one that was already there before reloading the screen.
-    void run(async () => {
-      const { entries } = await engine.sequenceStatus();
-      // The panel where its outputs were being chosen is gone. The song may be gone too.
-      await Promise.allSettled(
-        entries.filter(({ draft }) => draft).map(({ id }) => engine.removeSong(id)),
-      );
-      await cueFirst();
-    });
-  }, [run, cueFirst]);
-
-  useEffect(() => {
-    // Until the state is known, a song may be playing.
-    if (first === null || state === null || (song === null && !firstIsReady)) {
-      return;
-    }
-    setFirst(null);
-    // Another song may have been placed there in the meantime.
-    if (song === null) {
-      void run(async () => {
-        await engine.goToSong(first);
-        await Promise.all([sequence, live, mixer].map((polled) => polled.refresh()));
-      });
-    }
-  }, [first, firstIsReady, song, state, run]);
 
   return (
     <div className="grid items-start gap-4 md:grid-cols-2">
@@ -103,7 +125,7 @@ function Bench() {
           onDraft={setDraft}
           onAdded={(id) => {
             setChosen(id);
-            setFirst(song === null ? id : null);
+            cueIfEmpty(id);
           }}
           current={current}
           selected={entry?.id ?? null}
@@ -122,7 +144,7 @@ function Bench() {
   );
 }
 
-function Header() {
+function Header({ onLeave }: { onLeave: () => void }) {
   const { t, explain, locale, setLocale } = useI18n();
   const [info, setInfo] = useState<EngineInfo | null>(null);
   const [failure, setFailure] = useState<{ cause: unknown } | null>(null);
@@ -136,6 +158,7 @@ function Header() {
   return (
     <header className="flex flex-wrap items-center gap-4">
       <h1 className="font-bold text-2xl">StageLock</h1>
+      <Button onClick={onLeave}>{t("stage.stage")}</Button>
       {info && (
         <p className="text-neutral-300 text-sm">
           {t("engine.version", { version: info.version })} · {info.audioHosts.join(", ")}

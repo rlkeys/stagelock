@@ -86,6 +86,13 @@ impl FolderCheck {
         }
     }
 
+    /// Length of the longest track.
+    pub fn seconds(&self) -> f64 {
+        let infos = self.files.iter().map(|checked| &checked.file.info);
+        let seconds = infos.map(|info| info.frames as f64 / f64::from(info.sample_rate));
+        seconds.fold(0.0, f64::max)
+    }
+
     /// Name and waveform of the tracks. `None` until all of them are known.
     pub fn waveforms(&self) -> Option<Vec<(&str, &Waveform)>> {
         let files = self.files.iter();

@@ -21,7 +21,7 @@ use audio::engine::timeline::AtEnd;
 use audio::engine::{Engine, LifeToneStatus, LiveStatus, MixerStatus, RescueMoment};
 use audio::loader;
 use audio::sequence::{
-    EntryId, EntrySettings, Marker, Sequence, SequenceStatus, ShowClick, SongWaveform,
+    EntryId, EntrySettings, Marker, Sequence, SequenceStatus, ShowClick, SongBeats, SongWaveform,
 };
 use audio::watchdog;
 use message::Message;
@@ -150,6 +150,12 @@ async fn list_tracks(folder: PathBuf) -> Result<Vec<String>, Message> {
 #[tauri::command(async)]
 fn sequence_status(sequence: State<'_, Sequence>) -> SequenceStatus {
     sequence.status()
+}
+
+/// Beats of a song, to ask for whenever its tempo or its length changes.
+#[tauri::command(async)]
+fn song_beats(sequence: State<'_, Sequence>, id: EntryId) -> Result<SongBeats, Message> {
+    Ok(sequence.beats(id)?)
 }
 
 /// Waveform of each track of a song, to ask for whenever it becomes `drawable`.
@@ -478,6 +484,7 @@ pub fn run() {
             open_show,
             save_show,
             sequence_status,
+            song_beats,
             song_waveform,
             insert_song,
             move_song,

@@ -5,7 +5,7 @@ How StageLock is built and the decisions that are not obvious from the code. The
 ## Overview
 
 - **`src/`**: the UI, in React. It sends commands and polls the status; it never takes part in producing audio.
-  - `engine.ts`: the backend commands. `status.ts`: what is polled, and how often. `bench/`: the panels of the audio bench.
+  - `engine.ts`: the backend commands. `status.ts`: what is polled, and how often. `stage/`: the screen for running the show. `bench/`: the panels of the audio bench, which goes away when the stage screen does all it does.
 - **`src-tauri/src/lib.rs`**: the commands the UI can call.
 - **`src-tauri/src/show.rs`**: the show file and the recovery copy.
 - **`src-tauri/src/settings.rs`**: the settings of this computer, such as the audio interface.
@@ -64,6 +64,8 @@ How StageLock is built and the decisions that are not obvious from the code. The
 
 ## Screen
 - Everything about the show comes from the backend, so reloading the screen loses nothing. Each status is only asked for again after the previous answer, and each fader sends one value at a time.
+- On the stage screen, Space, the arrows and Esc always do the same, whatever has the focus: after pressing Go back with the mouse, Space must pause, not go back again.
+- Bars, beats and the length of a song come from the backend (`song_beats`), so the screen never works out the tempo map differently from the click.
 - A new song comes with the outputs of the song before it, for the tracks with the same file name. If one of those outputs cannot be used now, none is suggested: falling back to 1-2 could send the guide to the audience.
 - What may have been forgotten in a song (`pendingOf`, in `units.ts`) is found by comparing it with the others, and nothing about it is saved: a show without any tempo, or that stops after every song, is that way on purpose.
 - Commands without `async` run on the window's thread. Only the short ones, such as the transport, stay there, which keeps their order; whatever uses the sequence may wait or free gigabytes.
