@@ -148,6 +148,9 @@ node scripts/acceptance.mjs --device "asio:<driver>" --disconnect
 | 2026-12-30 | 0.1.0 (`eecaea3`) | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 224 frames | 20 min, then 15 min under load | **Failed:** 1 late callback under load, no xruns reported. No failures in the 20 min without load |
 | 2026-12-30 | 0.1.0 (`eecaea3`) | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 224 frames | 45 min under load, twice | **Failed** once: 1 late callback and 1 that took 118% of its deadline. Passed the other time. Stable memory |
 | 2026-12-30 | 0.1.0 (`78aa08a`) | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 224 frames | 45 min under load, twice | **Failed** once: 1 late callback and 2 that took up to 139% of their deadline. Passed the other time. Same test on the version before task 1.8, alternating with it, for comparison |
+| 2026-12-31 | 0.1.0 (`19b9167`) | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 320 frames | Save and open the show, driven by a script | Passed: 40 saves while playing, no late callbacks or xruns, worst load 2.5%. New and Open refused while playing, only the new show sounds after a paused one, a moved folder opens, a damaged file is refused and nothing is lost on closing |
+| 2026-12-31 | 0.1.0 (`19b9167`) | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 320 frames | 30 min soak of the engine | Passed: 3298 songs loaded, no late callbacks or xruns, worst load 8.7%, longest stall 8 ms |
+| 2026-12-31 | 0.1.0 (`19b9167`) | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 320 frames | 2 h, then 30 min under load | Passed: 58 song changes and 590 actions, no late callbacks or xruns, worst load 11.8%. Memory: app 1116 to 1117 MB, WebView 189 to 192 MB |
 
 ### Compared with REAPER
 
