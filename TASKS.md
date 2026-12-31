@@ -133,7 +133,7 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - Tested on 2026-12-30 by killing the app on purpose (results in `docs/manual-tests.md`): it happens with the Roland driver of the DUO-CAPTURE EX on ASIO. On WASAPI, and with ASIO4ALL on the sound card of the laptop, the sound stops at once.
   - **Life tone:** it gets stuck too, as a buzz. A switcher may take it for a good signal, and then the backup never takes over. Do not rely on the life tone alone with an ASIO driver that has not passed this test.
   - A helper process that opens the interface again to silence it was discarded: the driver refused to load for as long as the sound was stuck, even after the dead process was gone, about 5 minutes later. Only turning the interface off and on solved it.
-  - Still to do: repeat the test with REAPER and Ableton Live, on the DUO-CAPTURE EX on ASIO at 320 frames. If their sound stops at once, it is not a limit of the driver, and this task must be reopened. (Requested on 2026-12-31.)
+  - REAPER fails in the same way with the same driver, tested on 2026-12-31 (results in `docs/manual-tests.md`), which supports that it is a limit of the driver. Ableton Live was not tested: REAPER was considered enough. (Decided on 2026-12-31.)
   - Close the output on Ctrl+C (`audio/console.rs`), which is how the app is ended during development. (Tested on the DUO-CAPTURE EX on ASIO: the tone stops at once.)
 
 ---

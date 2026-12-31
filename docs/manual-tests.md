@@ -95,6 +95,12 @@ Results of 2026-12-30, version 0.1.0 (`eecaea3`), at 48 kHz:
 | Sound card of the laptop, ASIO4ALL v2, 512 frames | Life tone | Passed: it stopped at once |
 | Roland DUO-CAPTURE EX, ASIO, Ctrl+C with the change of task 1.6b | Life tone | Passed: it stopped at once |
 
+The same test with another program, on 2026-12-31, with a very quiet 1 kHz tone:
+
+| Program | Interface and driver | Result |
+| --- | --- | --- |
+| REAPER 7.86 | Roland DUO-CAPTURE EX, ASIO, 320 frames | **The same failure:** the tone became a buzz, a little higher than ours, and the process was still there 47 s later. The sound stopped when the interface was turned off and on |
+
 ## Stability
 
 To test only the engine, see [Tests with a real interface](../CONTRIBUTING.md#tests-with-a-real-interface).
