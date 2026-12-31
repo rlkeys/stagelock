@@ -234,6 +234,8 @@ export const ptMessages: Record<string, string> = {
   "sequence.notReady": "a música ainda não está pronta para tocar",
   "sequence.playing": "a música está tocando; pause ou pare antes",
   "sequence.soundsLoading": "os sons do click ainda não carregaram; tente de novo",
+  "sequence.unpinned":
+    "o sistema não aceitou manter a música na memória física ({detail}); o som pode falhar depois de uma pausa longa, então feche outros programas",
 
   "show.anotherOpen":
     "outro StageLock está aberto ou ainda fechando; o que mudar aqui só é guardado se você salvar",

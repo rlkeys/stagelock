@@ -27,7 +27,8 @@ const TICK: Duration = Duration::from_millis(100);
 const MEMORY_RETRY: Duration = Duration::from_secs(10);
 /// Time for the callback to return a discarded song.
 const RELEASE_TIMEOUT: Duration = Duration::from_secs(2);
-/// Interval between reads of the next song, so the system does not page it out to disk.
+/// If the system refuses to keep a song in physical memory, interval between the attempts. The song
+/// is also read, so that it does not go to the disk.
 const KEEP_RESIDENT: Duration = Duration::from_secs(30);
 
 /// Identifies a sequence item for as long as the sequence exists.
@@ -165,6 +166,9 @@ pub struct SequenceStatus {
     /// Click sounds that could not be used: the synthesized one plays instead. The UI should warn
     /// about them.
     pub rejected_click_files: Vec<RejectedFile>,
+    /// The system refused to keep the current or the next song in physical memory. The UI should
+    /// warn about it.
+    pub unpinned: Option<Message>,
 }
 
 enum Problem {
@@ -222,6 +226,7 @@ struct State {
     click_files: ClickFiles,
     /// At the output rate. `None` until the loading thread prepares them.
     click: Option<LoadedClick>,
+    unpinned: Option<Message>,
     /// To be freed without holding the lock.
     unused: Vec<Arc<Song>>,
 }
@@ -968,6 +973,7 @@ impl Sequence {
                 .as_ref()
                 .map(|click| click.rejected.clone())
                 .unwrap_or_default(),
+            unpinned: state.unpinned.clone(),
         }
     }
 }
@@ -1032,14 +1038,16 @@ impl Preloader {
     }
 
     fn run(self) {
-        let mut kept_resident = Instant::now();
+        let mut last_attempt = Instant::now();
         loop {
-            if self.step() {
-                continue;
+            let loaded = self.step();
+            let again = last_attempt.elapsed() > KEEP_RESIDENT;
+            if again {
+                last_attempt = Instant::now();
             }
-            if kept_resident.elapsed() > KEEP_RESIDENT {
-                kept_resident = Instant::now();
-                self.keep_next_resident();
+            self.keep_resident(again);
+            if loaded {
+                continue;
             }
             let state = self.sequence.state();
             // A missed notification only delays the work until the next interval.
@@ -1047,14 +1055,48 @@ impl Preloader {
         }
     }
 
-    fn keep_next_resident(&self) {
-        let song = {
+    /// Keeps the current and the next song in physical memory, and only them. `again` insists on
+    /// the ones the system refused.
+    fn keep_resident(&self, again: bool) {
+        let (needed, others) = {
             let state = self.sequence.state();
-            let next = state.entries.get(state.next_index());
-            next.and_then(|entry| state.song(&entry.folder).cloned())
+            let indexes = [state.current_index(), Some(state.next_index())];
+            let entries = indexes.into_iter().flatten();
+            let entries = entries.filter_map(|index| state.entries.get(index));
+            let songs = entries.filter_map(|entry| state.song(&entry.folder).cloned());
+            let needed: Vec<_> = songs.collect();
+            let others = state.songs.iter().map(|(_, song)| song);
+            let others = others.filter(|song| needed.iter().all(|n| !Arc::ptr_eq(n, song)));
+            let others: Vec<_> = others.cloned().collect();
+            (needed, others)
         };
-        if let Some(song) = song {
-            song.touch();
+        // Without holding the lock: a song that went to the disk takes a while to come back.
+        for song in &others {
+            song.pin.unpin();
+        }
+        for song in &needed {
+            if song.pin.is_pinned() || (song.pin.was_tried() && !again) {
+                continue;
+            }
+            song.keep_in_memory();
+            if !song.pin.is_pinned() {
+                song.touch();
+            }
+        }
+        let refusal = needed.iter().find_map(|song| song.pin.refusal());
+        let unpinned = refusal.map(|detail| {
+            let text = format!(
+                "the system refused to keep the song in physical memory ({detail}); the sound may \
+                 glitch after a long pause, so close other programs"
+            );
+            Message::new("sequence.unpinned", text).with("detail", detail)
+        });
+        let mut state = self.sequence.state();
+        if state.unpinned != unpinned {
+            if let Some(reason) = &unpinned {
+                tracing::warn!(%reason);
+            }
+            state.unpinned = unpinned;
         }
     }
 
@@ -1502,6 +1544,34 @@ mod tests {
             .map(|entry| entry.id)
             .collect();
         assert_eq!(ready, [ids[1], ids[2], ids[4]]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_the_current_and_the_next_song_are_pinned() {
+        let mut show = Show::new(10);
+        let ids: Vec<_> = ["1", "2", "3", "4"].map(|name| show.add(name)).into();
+        show.load_all();
+        let pinned = |show: &Show| {
+            show.preloader.keep_resident(false);
+            let state = show.sequence.state();
+            let songs = state.entries.iter().map(|entry| state.song(&entry.folder));
+            let pinned = songs.map(|song| song.is_some_and(|song| song.pin.is_pinned()));
+            pinned.collect::<Vec<_>>()
+        };
+        // Before any song is in the engine, the next one is the first.
+        assert_eq!(pinned(&show), [true, false, false, false]);
+        show.start(ids[0]);
+        assert_eq!(pinned(&show), [true, true, false, false]);
+        show.device.run(FRAMES);
+        assert_eq!(show.current(), Some(ids[1]));
+        assert_eq!(pinned(&show), [false, true, true, false]);
+
+        show.sequence.move_to(ids[3], 2).expect("move");
+        let status = show.sequence.status();
+        assert_eq!(status.entries[2].id, ids[3]);
+        assert_eq!(pinned(&show), [false, true, true, false]);
+        assert_eq!(status.unpinned, None);
     }
 
     #[test]

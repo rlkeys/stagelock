@@ -172,6 +172,8 @@ export interface EntryStatus {
 export interface SequenceStatus {
   entries: EntryStatus[];
   current: number | null;
+  /** The current or the next song may leave the physical memory. */
+  unpinned: Message | null;
 }
 
 /** Mirrors `ShowStatus` in `src-tauri/src/show.rs`. */

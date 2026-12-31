@@ -765,6 +765,7 @@ mod tests {
                 unknown_delay: false,
             }],
             rejected_files: Vec::new(),
+            pin: Default::default(),
         };
         let track = TrackSettings {
             gain: 1.0,

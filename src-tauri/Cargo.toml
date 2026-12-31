@@ -33,11 +33,14 @@ tracing-subscriber = "0.3.24"
 [target.'cfg(windows)'.dependencies]
 asio-sys = "0.4.0" # same version used by cpal
 cpal = { version = "0.18.2", features = ["asio", "realtime"] }
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Power", "Win32_System_Threading"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Memory", "Win32_System_Power", "Win32_System_Threading"] }
 
 [dev-dependencies]
 assert_no_alloc = { version = "1.1.2", default-features = false }
 hound = "3.5.1"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_System_ProcessStatus"] }
 
 # Copy of 0.18.2 that opens an ASIO driver by name without loading the others. See vendor/README.md.
 [patch.crates-io]

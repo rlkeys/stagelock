@@ -811,6 +811,7 @@ mod tests {
                 })
                 .collect(),
             rejected_files: Vec::new(),
+            pin: Default::default(),
         })
     }
 

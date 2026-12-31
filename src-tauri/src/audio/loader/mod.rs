@@ -3,6 +3,7 @@
 
 mod decode;
 pub mod memory;
+mod pin;
 pub mod priority;
 mod resample;
 
@@ -19,6 +20,7 @@ use crate::message::{Explain, Message};
 
 use super::device::SHOW_SAMPLE_RATES;
 use decode::StemInfo;
+use pin::SongPin;
 
 const EXTENSIONS: [&str; 6] = ["wav", "aif", "aiff", "aifc", "flac", "mp3"];
 /// Audio formats the app does not read. Used to warn that the file was left out.
@@ -42,6 +44,8 @@ pub struct Stem {
 
 #[derive(Debug)]
 pub struct Song {
+    /// The first field, to be freed before the audio it refers to.
+    pub pin: SongPin,
     pub sample_rate: u32,
     /// Stems may have different lengths; after the end of each one there is silence.
     pub stems: Vec<Stem>,
@@ -87,7 +91,14 @@ impl Song {
         channels.map(|c| size_of_val(c.as_slice()) as u64).sum()
     }
 
+    /// Asks the system to keep the song in physical memory. If it refuses, `pin` tells why.
+    pub fn keep_in_memory(&self) {
+        let channels = self.stems.iter().flat_map(|stem| &stem.channels);
+        self.pin.pin(channels.map(Vec::as_slice));
+    }
+
     /// Reads one sample from each memory page, so the system does not page the song out to disk.
+    /// For when it cannot be pinned.
     pub fn touch(&self) {
         const PAGE_SAMPLES: usize = 4096 / size_of::<f32>();
         for channel in self.stems.iter().flat_map(|stem| &stem.channels) {
@@ -325,6 +336,7 @@ pub fn load_folder(
         "song loaded"
     );
     Ok(Song {
+        pin: SongPin::default(),
         sample_rate,
         stems,
         rejected_files: rejected,
@@ -851,6 +863,7 @@ mod tests {
                 name: "b.ogg".into(),
                 reason: Message::new("test.reason", "reason"),
             }],
+            pin: SongPin::default(),
         };
         let progress = LoadProgress {
             fraction: 0.5,

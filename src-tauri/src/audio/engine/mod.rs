@@ -1275,6 +1275,7 @@ mod tests {
                 unknown_delay: false,
             }],
             rejected_files: Vec::new(),
+            pin: Default::default(),
         })
     }
 
@@ -1520,6 +1521,7 @@ mod tests {
                         unknown_delay: false,
                     }],
                     rejected_files: Vec::new(),
+                    pin: Default::default(),
                 };
                 let tracks = [track(Pair(0))];
                 engine
@@ -1664,6 +1666,7 @@ mod tests {
                 unknown_delay: false,
             }],
             rejected_files: Vec::new(),
+            pin: Default::default(),
         });
         let song = engine.cue_song(long, &[track(Pair(0))]).expect("cue");
         engine.play().expect("play");
@@ -1730,6 +1733,7 @@ mod tests {
                 unknown_delay: false,
             }],
             rejected_files: Vec::new(),
+            pin: Default::default(),
         });
         let click = ClickSetup {
             grid: click.grid,
@@ -1864,6 +1868,7 @@ mod tests {
                 unknown_delay: false,
             }],
             rejected_files: Vec::new(),
+            pin: Default::default(),
         });
         let click = ClickSetup {
             grid: BeatGrid::new(&map, 0, frames, 48_000).expect("map"),

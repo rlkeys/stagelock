@@ -337,6 +337,7 @@ mod tests {
             sample_rate,
             stems: tracks.into_iter().map(stem).collect(),
             rejected_files: Vec::new(),
+            pin: Default::default(),
         })
     }
 
@@ -566,6 +567,7 @@ mod tests {
                 sample_rate: request.sample_rate,
                 stems: (0..tracks).map(tone).collect(),
                 rejected_files: Vec::new(),
+                pin: Default::default(),
             })
         };
         let songs = [tones(60), tones(45)];

@@ -28,11 +28,12 @@ export function SongsPanel({
   selected: number | null;
   onSelect: (id: number) => void;
 }) {
-  const { t } = useI18n();
+  const { t, explain } = useI18n();
   const { run } = useActions();
   const running = useRunning();
   const sampleRate = useTransport("sampleRate");
   const drafted = usePolled(sequence, ({ entries }) => entries.find(({ id }) => id === draft?.id));
+  const unpinned = usePolled(sequence, ({ unpinned }) => unpinned);
   /** Until the form opens: a second folder would take its place. */
   const [picking, setPicking] = useState(false);
 
@@ -71,6 +72,11 @@ export function SongsPanel({
         </Button>
         <p className="text-neutral-300">{t(sampleRate ? "songs.addHint" : "songs.needsOutput")}</p>
       </div>
+      {unpinned && (
+        <p role="alert" className="text-amber-300">
+          {explain(unpinned)}
+        </p>
+      )}
       {draft && (
         <OutputsForm
           key={draft.id}

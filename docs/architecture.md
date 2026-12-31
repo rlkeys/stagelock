@@ -12,7 +12,7 @@ How StageLock is built and the decisions that are not obvious from the code. The
 - **`src-tauri/src/audio/`**:
   - `control.rs`: the `audio-control` thread, which owns the devices, opens the output and recovers it when it is lost.
   - `device.rs`, `asio_probe.rs`: listing of the interfaces.
-  - `loader/`: reads, decodes and resamples the stems into memory.
+  - `loader/`: reads, decodes and resamples the stems into memory, and keeps them there.
   - `sequence.rs`: order of the show, settings of each song and preloading.
   - `click/`: tempo map and click sounds.
   - `engine/`: transport, clock, mixer, timeline and life tone. `engine/render.rs` is what runs in the audio callback.
@@ -22,6 +22,7 @@ How StageLock is built and the decisions that are not obvious from the code. The
 
 ## Sequence and timeline
 - **While a song is playing, jumps, markers and corrections wait for the bar or, if the operator chooses, for the next beat.** Only Stop and Pause are immediate.
+- The current and the next song are pinned in physical memory (`loader/pin.rs`), so a long pause cannot send them to the disk. Only them: the rest of the memory stays free for the system. If Windows refuses, the operator is warned, the songs are read every 30 s and it is asked again.
 - A song that is not ready is never skipped, and nothing starts by itself after a stop caused by it.
 - Tracks are bound to outputs by **file name**, never by index: a missing file would send the guide to the audience.
 - The callback advances through the queue by itself. The `Engine` only finds out later (`Control::sync`), so commands about a song carry its `SongId`.
@@ -66,7 +67,7 @@ Minimum versions checked on 2026-12-27. `Cargo.lock` and `pnpm-lock.yaml` are al
 - **Errors and logs:** `thiserror` 2 and `tracing` (never in the audio callback).
 - **Video (Phase 3):** `libmpv` in its own native window, outside the WebView, with hardware decoding (D3D11VA / VideoToolbox). The bindings crate will be chosen in a spike at the start of the phase.
 - **Folder picker:** `tauri-plugin-dialog` 2, used only from Rust, so the UI needs no extra permission.
-- **Windows APIs:** `windows-sys` 0.61, to lower the loading priority and keep the screen on.
+- **Windows APIs:** `windows-sys` 0.61, to lower the loading priority, keep the screen on and pin the songs in memory.
 - **Real-time tests:** `assert_no_alloc` 1.1 (tests only, without the default feature, which disables it in release). The allocator is in `src/test_alloc.rs`.
 - **Network / Sync (Phase 4):** `rosc` 0.11 (OSC over UDP) and `midir` 0.11 (MIDI I/O), which may come earlier if the Live Rescue pedal (task 2.6) needs MIDI.
 - **Frontend / UI:** React 19, TypeScript 7, Vite 8, Tailwind CSS 4 (`@tailwindcss/vite`), Vitest 5, pnpm 12. High-contrast interface for the stage.

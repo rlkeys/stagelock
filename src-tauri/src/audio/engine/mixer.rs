@@ -457,6 +457,7 @@ mod tests {
             sample_rate: RATE,
             stems: stems.collect(),
             rejected_files: Vec::new(),
+            pin: Default::default(),
         };
         let settings: Vec<_> = tracks.iter().map(|(_, settings)| *settings).collect();
         Deck::new(

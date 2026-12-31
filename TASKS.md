@@ -121,6 +121,8 @@
 
 > **macOS:** keeping the screen on while the output is open only works on Windows (`audio/awake.rs`). Implement and test it when a Mac is available.
 
+> **macOS:** pinning the songs in physical memory only works on Windows (`audio/loader/pin.rs`). On macOS they are only read every 30 s. Implement and test it when a Mac is available.
+
 > **Outputs 3-4:** the DUO-CAPTURE EX has 2 outputs. ASIO4ALL opened with 16 and ran for 1 minute without errors (2026-12-28). Still to be confirmed by ear: that each output plays on the right connector. No interface with more outputs is available, so it does not hold back 1.7, which runs on 2 outputs; confirm it before the first show that uses more.
 
 ---
@@ -147,7 +149,7 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - A failure while saving must not damage the file that was already there.
   - Opening another show never interrupts a song that is playing.
 
-- [ ] **2.1b Songs Kept in Physical Memory:** (Requested on 2026-12-31.)
+- [x] **2.1b Songs Kept in Physical Memory:** (Requested on 2026-12-31. Tested without an interface; the long pause in the app, with a real one, was left for 2.9.)
   - When memory is short, Windows may move to the disk what has not been used for a while. Only the next song is protected, by reading it again every 30 s: the current one, paused for long, may cause a glitch when it resumes.
   - Keep the current and the next song locked in physical memory, without blocking the callback. If the system refuses, warn and go on as today.
   - Test it with the memory under pressure and a long pause.
@@ -210,6 +212,7 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
 - [ ] **2.9 Phase 2 Acceptance:**
   - Rehearse a whole show from a saved setlist, with real songs and an operator: automatic joins, order changes, jumps to markers and Live Rescue.
   - Repeat the acceptance of 1.7 on this version (2 h, then 30 min under load) with the DUO-CAPTURE EX on ASIO at 320 frames. It has not been repeated since the changes of 1.7b to 1.8b.
+  - Include a long pause with little memory, on the real interface (task 2.1b; steps in `docs/manual-tests.md`).
   - Record the results in `docs/manual-tests.md`. Phase 3 only starts after approval.
 
 ---

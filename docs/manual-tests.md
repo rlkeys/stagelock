@@ -46,6 +46,16 @@ Run `pnpm tauri dev --no-watch`. Without `--no-watch`, saving any file of the ba
 3. With the song playing and the click enabled, move it again: the jump waits for the end of the bar and the click stays on time.
 4. Without a click, the bar is disabled while the song plays.
 
+### Long pause with little memory
+
+1. With two songs loaded and the click on, play the first one and pause it in the middle.
+2. In `src-tauri`, run `cargo test --release --lib -- --ignored --nocapture memory_pressure`. It fills the memory of the computer for 1 minute, which gets slow. `STAGELOCK_PAUSE` changes the time, in seconds.
+3. Just before it ends, press Play: the song must resume without glitches, and there must be no new late callbacks or xruns.
+4. Pause again, wait for the test to end and go to the second song: it must start without glitches too.
+5. No warning about the physical memory may appear above the list of songs.
+
+The test of step 2 also measures, without an interface, the time to read a buffer of 24 channels after the pause. On 2026-12-31, on a computer with 16 GB, with 10 GB used to fill the memory and 336 MB left, the worst of 5 s of music took 0.45 ms with the song pinned and 2.43 ms without, for a deadline of 6.67 ms (320 frames at 48 kHz). One run, with the disk free.
+
 ### Click and Live Rescue
 
 1. Enter the BPM, the time signature and the first beat. The click must match the song until the end.
