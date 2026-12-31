@@ -29,6 +29,16 @@ Run `pnpm tauri dev --no-watch`. Without `--no-watch`, saving any file of the ba
 5. Set the current song to play the next one right away, then after a gap of 3 seconds, and let it end each time. With "Stop", the next one is ready and only starts with Play. Each song has its own click: turn it on in both.
 6. Turn the life tone on at output 1 or 2 and add a song: no output is suggested.
 
+### Save and open the show
+
+1. With two songs, each with its own outputs, volumes, click and end, save the show. "Saved" appears. Change a volume: "Changes not saved" appears.
+2. Close the app without saving and open it again. The songs, the changed volume and the warning are still there, even before opening the interface. Open it: the songs load and the first one becomes the current one, stopped.
+3. With **the output closed**, wait 2 seconds after a change and end `rl-stagelock.exe` in the Task Manager. The next start has the change.
+4. With a song playing, New and Open are disabled, and saving does not affect the sound. Pause it, open another show and press Play: only songs of the new show may sound.
+5. With changes not saved, press New: the app asks before losing them. Try the three answers.
+6. Move the folder with the show and the songs to another place and open it from there: the songs load.
+7. While choosing the outputs of a new song, press F5: the song is gone, and the others stay.
+
 ### Transport
 
 1. Play, pause, resume and stop several times, without pops.

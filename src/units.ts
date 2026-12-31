@@ -105,3 +105,7 @@ export function rescueTime(
 export function folderName(folder: string): string {
   return folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder;
 }
+
+export function showName(path: string): string {
+  return folderName(path).replace(/\.stagelock$/i, "");
+}

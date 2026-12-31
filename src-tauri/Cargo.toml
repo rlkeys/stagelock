@@ -20,7 +20,8 @@ cpal = "0.18.2"
 rtrb = "0.4.1"
 rubato = "5.2.0"
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+# float_roundtrip: a tempo must not change by being saved and opened.
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 symphonia = { version = "0.6.1", default-features = false, features = ["wav", "aiff", "pcm", "flac", "mp3", "id3v1", "id3v2", "opt-simd"] }
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 tauri = { version = "2.13.1", features = [] }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ClickPanel } from "./bench/ClickPanel.tsx";
 import { InterfacePanel } from "./bench/InterfacePanel.tsx";
 import { LifeTonePanel } from "./bench/LifeTonePanel.tsx";
@@ -6,6 +6,7 @@ import { MetersPanel } from "./bench/MetersPanel.tsx";
 import type { Draft } from "./bench/OutputsForm.tsx";
 import { OutputsPanel } from "./bench/OutputsPanel.tsx";
 import { RescuePanel } from "./bench/RescuePanel.tsx";
+import { ShowPanel } from "./bench/ShowPanel.tsx";
 import { SongsPanel } from "./bench/SongsPanel.tsx";
 import { TracksPanel } from "./bench/TracksPanel.tsx";
 import { TransportPanel } from "./bench/TransportPanel.tsx";
@@ -33,11 +34,10 @@ function Bench() {
   const [chosen, setChosen] = useState<number | null>(null);
   const { run } = useActions();
   const [draft, setDraft] = useState<Draft | null>(null);
-  /** Added with the engine empty: goes there as soon as it loads. */
+  /** Placed in the empty engine as soon as it loads. */
   const [first, setFirst] = useState<number | null>(null);
   const all = usePolled(sequence, ({ entries }) => entries) ?? [];
-  // One that has not been confirmed yet is not part of the show.
-  const entries = all.filter(({ id }) => !draft?.isNew || id !== draft.id);
+  const entries = all.filter(({ draft }) => !draft);
   const last = usePolled(sequence, ({ current }) => current);
   const song = useTransport("song");
   // The sequence remembers the song even after the engine has let go of it.
@@ -48,8 +48,31 @@ function Bench() {
     entries[0];
   const firstIsReady = all.some(({ id, state }) => id === first && state === "ready");
 
+  const state = useTransport("state");
+
+  /** The first song of the show, ready to play like one just added. */
+  const cueFirst = useCallback(async () => {
+    // Otherwise the song that has just left the engine would seem to be there.
+    await live.refresh();
+    const { entries } = await engine.sequenceStatus();
+    setFirst(entries.find(({ draft }) => !draft)?.id ?? null);
+  }, []);
+
   useEffect(() => {
-    if (first === null || (song === null && !firstIsReady)) {
+    // The show of the last session, or the one that was already there before reloading the screen.
+    void run(async () => {
+      const { entries } = await engine.sequenceStatus();
+      // The panel where its outputs were being chosen is gone. The song may be gone too.
+      await Promise.allSettled(
+        entries.filter(({ draft }) => draft).map(({ id }) => engine.removeSong(id)),
+      );
+      await cueFirst();
+    });
+  }, [run, cueFirst]);
+
+  useEffect(() => {
+    // Until the state is known, a song may be playing.
+    if (first === null || state === null || (song === null && !firstIsReady)) {
       return;
     }
     setFirst(null);
@@ -60,13 +83,20 @@ function Bench() {
         await Promise.all([sequence, live, mixer].map((polled) => polled.refresh()));
       });
     }
-  }, [first, firstIsReady, song, run]);
+  }, [first, firstIsReady, song, state, run]);
 
   const isCurrent = entry !== undefined && entry.id === current;
 
   return (
     <div className="grid items-start gap-4 md:grid-cols-2">
       <div className="flex min-w-0 flex-col gap-4">
+        <ShowPanel
+          choosing={draft !== null}
+          onChanged={() => {
+            setChosen(null);
+            void run(cueFirst);
+          }}
+        />
         <InterfacePanel />
         <SongsPanel
           entries={entries}

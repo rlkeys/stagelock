@@ -15,6 +15,8 @@ use super::timeline::{AtEnd, Repeat, fade_frames};
 
 /// A change may return the song that was waiting for the fade and then the one that was playing.
 const RETIRED_PER_CUE: usize = 2;
+/// The same two songs, and the list of upcoming ones.
+const RETIRED_PER_UNLOAD: usize = 3;
 
 pub enum Command {
     Play,
@@ -27,6 +29,8 @@ pub enum Command {
     },
     /// Changes the song and empties the queue, which belonged to the previous sequence.
     Cue(Box<Deck>),
+    /// Leaves the engine without a song or a queue, as before the first `Cue`.
+    Unload,
     /// Replaces the upcoming songs, without affecting the current one.
     Queue(Box<Upcoming>),
     /// Leaves the repeated section at the end of the current pass.
@@ -169,6 +173,8 @@ pub struct Renderer {
     next_detours: Detours,
     /// Song change and jump waiting for the fade-out to finish.
     next_deck: Option<Box<Deck>>,
+    /// The current song leaves at the end of the fade, and no other takes its place.
+    unloading: bool,
     jump: Option<u64>,
     /// Fade gain, from 0 to `fade_frames`. An integer, so errors do not accumulate.
     gain: u32,
@@ -211,6 +217,7 @@ impl Renderer {
             detours: Detours::default(),
             next_detours: Detours::default(),
             next_deck: None,
+            unloading: false,
             jump: None,
             gain: 0,
             fade_frames: fade_frames(sample_rate),
@@ -226,8 +233,9 @@ impl Renderer {
         while let Ok(command) = self.commands.peek() {
             let retired = match command {
                 Command::Cue(_) => RETIRED_PER_CUE,
+                Command::Unload => RETIRED_PER_UNLOAD,
                 // The change in progress will return a song too.
-                Command::Queue(_) => 1 + usize::from(self.next_deck.is_some()),
+                Command::Queue(_) => 1 + usize::from(self.next_deck.is_some() || self.unloading),
                 _ => 0,
             };
             if self.retired.slots() < retired {
@@ -251,7 +259,7 @@ impl Renderer {
             Command::Play if self.state != TransportState::Playing && self.is_at_end() => {
                 self.advance(TransportState::Playing);
             }
-            Command::Play if self.deck.is_some() || self.next_deck.is_some() => {
+            Command::Play if self.target().is_some() => {
                 self.state = TransportState::Playing;
             }
             Command::Pause if self.state.is_running() => {
@@ -275,7 +283,19 @@ impl Renderer {
                     upcoming.next = upcoming.decks.len();
                     upcoming.more_pending = false;
                 }
+                self.unloading = false;
                 if let Some(unused) = self.next_deck.replace(deck) {
+                    self.retire(Retired::Deck(unused));
+                }
+            }
+            Command::Unload => {
+                self.state = TransportState::Stopped;
+                self.jump_to(0);
+                self.unloading = true;
+                if let Some(unused) = self.upcoming.take() {
+                    self.retire(Retired::Upcoming(unused));
+                }
+                if let Some(unused) = self.next_deck.take() {
                     self.retire(Retired::Deck(unused));
                 }
             }
@@ -385,6 +405,9 @@ impl Renderer {
 
     /// The current song or the one that will replace it at the end of the fade.
     fn target(&self) -> Option<&Deck> {
+        if self.unloading {
+            return None;
+        }
         self.next_deck.as_deref().or(self.deck.as_deref())
     }
 
@@ -473,6 +496,11 @@ impl Renderer {
             self.gain = 0;
         }
         if self.gain == 0 {
+            if std::mem::take(&mut self.unloading)
+                && let Some(old) = self.deck.take()
+            {
+                self.retire(Retired::Deck(old));
+            }
             if let Some(deck) = self.next_deck.take()
                 && let Some(old) = self.deck.replace(deck)
             {
@@ -1066,6 +1094,44 @@ mod tests {
         };
         assert!(Arc::ptr_eq(&retired.song, &old));
 
+        rig.send(Command::Play);
+        assert_eq!(rig.run(2), [0.5, 0.5]);
+    }
+
+    #[test]
+    fn unloading_fades_out_and_hands_back_everything() {
+        let songs: Vec<_> = (0..3).map(|_| constant(1.0, 10_000)).collect();
+        let mut rig = Rig::new(Some(Arc::clone(&songs[0])));
+        rig.send(queue(vec![deck(Arc::clone(&songs[1]))], false));
+        rig.send(Command::Play);
+        rig.run(1000);
+        // One that was still waiting for the fade goes back too.
+        rig.send(Command::Cue(deck(Arc::clone(&songs[2]))));
+        rig.send(Command::Unload);
+        // There is nothing left to play, even before the fade ends.
+        rig.send(Command::Play);
+        let out = rig.run(1000);
+
+        assert!(largest_step(&out) <= 1.01 / FADE as f32);
+        assert_eq!(out[999], 0.0);
+        assert_eq!(rig.clock.transport(), (Stopped, 0));
+        assert_eq!(rig.clock.now().song, None);
+        while rig.retired.pop().is_ok() {}
+        assert!(songs.iter().all(|song| Arc::strong_count(song) == 1));
+
+        rig.send(Command::Cue(deck(constant(0.5, 10_000))));
+        rig.send(Command::Play);
+        assert_eq!(rig.run(2), [0.5, 0.5]);
+    }
+
+    #[test]
+    fn a_song_cued_right_after_unloading_takes_its_place() {
+        let mut rig = Rig::new(Some(constant(1.0, 10_000)));
+        rig.send(Command::Play);
+        rig.run(1000);
+        rig.send(Command::Unload);
+        rig.send(Command::Cue(deck(constant(0.5, 10_000))));
+        rig.run(1000);
         rig.send(Command::Play);
         assert_eq!(rig.run(2), [0.5, 0.5]);
     }

@@ -52,7 +52,7 @@ export function SongsPanel({
     const folder = await engine.pickFolder();
     if (folder && sampleRate) {
       const names = await engine.listTracks(folder);
-      const id = await engine.insertSong(entries.length, folder, { sampleRate });
+      const id = await engine.draftSong(entries.length, folder, { sampleRate });
       onDraft({ id, folder, names, isNew: true, sampleRate });
     }
   };

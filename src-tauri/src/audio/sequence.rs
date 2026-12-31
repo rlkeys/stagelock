@@ -72,6 +72,14 @@ pub struct EntrySettings {
     pub sample_rate: u32,
 }
 
+/// What is saved of a show, without anything that belongs to this computer.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Show {
+    /// Folder and settings of each song, in order.
+    pub songs: Vec<(PathBuf, EntrySettings)>,
+    pub click_files: ClickFiles,
+}
+
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SequenceError {
     #[error("the song is no longer in the sequence")]
@@ -134,6 +142,8 @@ pub enum EntryState {
 pub struct EntryStatus {
     pub id: EntryId,
     pub folder: PathBuf,
+    /// Not in the show yet: the operator is still choosing its outputs.
+    pub draft: bool,
     pub state: EntryState,
     pub settings: EntrySettings,
     /// `None` if it is not in memory.
@@ -167,6 +177,8 @@ enum Problem {
 struct Entry {
     id: EntryId,
     folder: PathBuf,
+    /// Loads like the others, but is not saved. Ends when its settings are confirmed.
+    draft: bool,
     settings: EntrySettings,
     setup: Option<Arc<SongSetup>>,
     problem: Option<Problem>,
@@ -528,6 +540,12 @@ impl Sequence {
         Ok(sequence)
     }
 
+    /// Without the loading thread.
+    #[cfg(test)]
+    pub fn idle(engine: Engine) -> Self {
+        Self::new(engine)
+    }
+
     fn new(engine: Engine) -> Self {
         Self(Arc::new(Shared {
             engine,
@@ -563,12 +581,65 @@ impl Sequence {
         Ok(result)
     }
 
-    /// Inserts before position `index`, or at the end if it does not exist.
+    /// The show as it would be saved now.
+    pub fn show(&self) -> Show {
+        let state = self.state();
+        let songs = state.entries.iter().filter(|entry| !entry.draft);
+        let songs = songs.map(|entry| {
+            let mut settings = entry.settings.clone();
+            if settings.sample_rate == 0 {
+                // In a file, "the rate of the output" would mean nothing.
+                settings.sample_rate = state.sample_rate.unwrap_or(0);
+            }
+            (entry.folder.clone(), settings)
+        });
+        Show {
+            songs: songs.collect(),
+            click_files: state.click_files.clone(),
+        }
+    }
+
+    /// Changes the whole show. Refused while a song is playing; one that is paused leaves the
+    /// engine. The files are read again.
+    pub fn replace(&self, show: Show) -> Result<(), SequenceError> {
+        self.edit(|state, engine| {
+            engine.unload().map_err(|error| match error {
+                EngineError::Playing => SequenceError::Playing,
+                error => error.into(),
+            })?;
+            let songs = std::mem::take(&mut state.songs);
+            state.unused.extend(songs.into_iter().map(|(_, song)| song));
+            state.cancel_loading();
+            state.current = None;
+            state.wanted = None;
+            if state.click_files != show.click_files {
+                state.click_files = show.click_files;
+                state.click = None;
+            }
+            state.entries.clear();
+            for (folder, settings) in show.songs {
+                state.next_id += 1;
+                state.entries.push(Entry {
+                    id: EntryId(state.next_id),
+                    folder,
+                    draft: false,
+                    settings,
+                    setup: None,
+                    problem: None,
+                });
+            }
+            Ok(())
+        })
+    }
+
+    /// Inserts before position `index`, or at the end if it does not exist. A `draft` starts
+    /// loading, but is only part of the show once `configure` or `set_track` confirms it.
     pub fn insert(
         &self,
         index: usize,
         folder: PathBuf,
         settings: EntrySettings,
+        draft: bool,
     ) -> Result<EntryId, SequenceError> {
         self.edit(|state, _| {
             state.next_id += 1;
@@ -579,6 +650,7 @@ impl Sequence {
             let entry = Entry {
                 id,
                 folder,
+                draft,
                 settings,
                 setup: None,
                 problem: None,
@@ -621,6 +693,7 @@ impl Sequence {
             }
             let entry = state.entry(id)?;
             entry.settings = settings;
+            entry.draft = false;
             entry.setup = None;
             entry
                 .problem
@@ -870,6 +943,7 @@ impl Sequence {
         self.edit(|state, _| {
             let entry = state.entry(id)?;
             store(&mut entry.settings)?;
+            entry.draft = false;
             entry
                 .problem
                 .take_if(|problem| !matches!(problem, Problem::Load(_)));
@@ -929,6 +1003,7 @@ impl State {
         EntryStatus {
             id: entry.id,
             folder: entry.folder.clone(),
+            draft: entry.draft,
             state,
             settings: entry.settings.clone(),
             song: song.map(|song| song.summary()),
@@ -1225,7 +1300,7 @@ mod tests {
             let folder = self.folder(name, &["a.wav"]);
             let added = self
                 .sequence
-                .insert(usize::MAX, folder, settings(AtEnd::Continue));
+                .insert(usize::MAX, folder, settings(AtEnd::Continue), false);
             added.expect("insert")
         }
 
@@ -1282,7 +1357,12 @@ mod tests {
         assert_eq!(show.sequence.remove(ids[0]), Err(SequenceError::InUse));
         let new = show
             .sequence
-            .insert(2, show.folder("5", &["a.wav"]), settings(AtEnd::Stop))
+            .insert(
+                2,
+                show.folder("5", &["a.wav"]),
+                settings(AtEnd::Stop),
+                false,
+            )
             .expect("insert");
         show.load_all();
         let mut order = Vec::new();
@@ -1315,7 +1395,7 @@ mod tests {
         let folder = show.folder("2", &["a.wav", "guide.wav"]);
         let second = show
             .sequence
-            .insert(1, folder, settings(AtEnd::Stop))
+            .insert(1, folder, settings(AtEnd::Stop), false)
             .expect("insert");
         show.load_all();
         let missing = EntryState::NeedsRouting {
@@ -1358,7 +1438,10 @@ mod tests {
             tracks: vec![track("a.wav", 0), track("b.wav", 1)],
             ..EntrySettings::default()
         };
-        let id = show.sequence.insert(0, folder, configured).expect("insert");
+        let id = show
+            .sequence
+            .insert(0, folder, configured, false)
+            .expect("insert");
         show.load_all();
         assert_eq!(show.sequence.status().entries[0].absent_tracks, ["a.wav"]);
         show.sequence.go_to(id).expect("cue in the engine");
@@ -1373,7 +1456,7 @@ mod tests {
         let broken = show.root.join("2");
         let id = show
             .sequence
-            .insert(1, broken, settings(AtEnd::Stop))
+            .insert(1, broken, settings(AtEnd::Stop), false)
             .expect("insert");
         show.add("3");
         show.load_all();
@@ -1699,7 +1782,7 @@ mod tests {
             level_db: -12.0,
         };
         show.engine.set_life_tone(Some(tone)).expect("turn on");
-        show.sequence.insert(0, folder, far).expect("insert");
+        show.sequence.insert(0, folder, far, false).expect("insert");
         show.load_all();
         assert!(matches!(show.states()[0], EntryState::Failed { .. }));
         show.engine.set_life_tone(None).expect("turn off");
@@ -1715,7 +1798,7 @@ mod tests {
         let first = show.add("1");
         let big = show.folder("2", &["a.wav", "b.wav"]);
         show.sequence
-            .insert(1, big, settings(AtEnd::Stop))
+            .insert(1, big, settings(AtEnd::Stop), false)
             .expect("insert");
         let last = show.add("3");
         show.free.store(SONG_BYTES, Ordering::Relaxed);
@@ -1752,7 +1835,7 @@ mod tests {
         let insert = || {
             let added = show
                 .sequence
-                .insert(0, folder.clone(), settings(AtEnd::Stop));
+                .insert(0, folder.clone(), settings(AtEnd::Stop), false);
             added.expect("insert");
             show.load_all();
         };
@@ -1858,5 +1941,68 @@ mod tests {
         show.sequence.set_life_tone(None).expect("turn off");
         assert_eq!(show.ready(), [true]);
         assert_eq!(show.sequence.set_life_tone(tone(1)), in_use(1));
+    }
+
+    #[test]
+    fn opening_another_show_waits_for_the_song_to_stop() {
+        let mut show = Show::new(10);
+        let first = show.add("1");
+        show.add("2");
+        show.load_all();
+        show.start(first);
+        let next = super::Show {
+            songs: vec![(
+                show.folder("3", &["a.wav"]),
+                EntrySettings {
+                    sample_rate: RATE,
+                    ..settings(AtEnd::Stop)
+                },
+            )],
+            ..super::Show::default()
+        };
+        let before = show.sequence.show();
+        assert_eq!(
+            show.sequence.replace(next.clone()),
+            Err(SequenceError::Playing)
+        );
+        assert_eq!(show.sequence.show(), before);
+        assert_eq!(show.engine.status().state, TransportState::Playing);
+
+        show.engine.pause().expect("pause");
+        show.device.run(1000);
+        show.sequence.replace(next.clone()).expect("replace");
+        show.device.run(1000);
+        show.load_all();
+        assert_eq!(show.sequence.show(), next);
+        assert_eq!(show.ready(), [true]);
+        assert_eq!(show.current(), None);
+        // The song of the previous show can no longer play.
+        assert_eq!(show.engine.play(), Err(EngineError::NoSong));
+        let id = show.sequence.status().entries[0].id;
+        show.start(id);
+        assert_eq!(show.current(), Some(id));
+    }
+
+    #[test]
+    fn a_song_whose_outputs_are_being_chosen_is_not_part_of_the_show() {
+        let show = Show::new(10);
+        let folder = show.folder("1", &["a.wav"]);
+        let id = show
+            .sequence
+            .insert(0, folder.clone(), EntrySettings::default(), true)
+            .expect("insert");
+        show.load_all();
+        assert_eq!(show.sequence.show(), super::Show::default());
+
+        let chosen = settings(AtEnd::Stop);
+        show.sequence
+            .configure(id, chosen.clone())
+            .expect("configure");
+        // The rate is stored even if it was not given: the frames depend on it.
+        let saved = EntrySettings {
+            sample_rate: RATE,
+            ..chosen
+        };
+        assert_eq!(show.sequence.show().songs, [(folder, saved)]);
     }
 }

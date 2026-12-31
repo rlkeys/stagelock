@@ -670,6 +670,25 @@ impl Engine {
         Ok(id)
     }
 
+    /// Takes the song and the queue out of the engine. Refused while playing.
+    pub fn unload(&self) -> Result<(), EngineError> {
+        let (mut control, now) = self.synced();
+        if now.state.is_running() {
+            return Err(EngineError::Playing);
+        }
+        match &mut control.output {
+            Some(output) => output.send(Command::Unload)?,
+            // There is no callback to update the transport.
+            None => self.rewind_to(None),
+        }
+        control.current = None;
+        control.queue.clear();
+        control.more_pending = false;
+        control.queue_changed = false;
+        control.sent.clear();
+        Ok(())
+    }
+
     /// Sets the songs that come after the current one, without affecting it. `more_pending` tells
     /// that others follow them but are not loaded yet.
     ///
@@ -1316,6 +1335,34 @@ mod tests {
         assert_eq!(engine.status().sample_rate, Some(48_000));
         assert_eq!(engine.disconnect(true), Ok(()));
         assert_eq!(engine.play(), Err(EngineError::NoOutput));
+    }
+
+    #[test]
+    fn unloading_never_interrupts_a_song_and_also_works_without_an_output() {
+        let engine = Engine::default();
+        let (mut renderer, commands) = engine.prepare(48_000);
+        engine.connect(commands, 48_000, stats(2));
+        let mut run = || {
+            renderer.take_commands();
+            renderer.process(&mut [0.0; 200], 2);
+        };
+        let cue = || engine.cue_song(song(48_000), &[track(Pair(0))]);
+        cue().expect("cue");
+        engine.play().expect("play");
+        run();
+        assert_eq!(engine.unload(), Err(EngineError::Playing));
+        engine.stop().expect("stop");
+        run();
+        assert_eq!(engine.unload(), Ok(()));
+        run();
+        assert_eq!(engine.current(), None);
+        assert_eq!(engine.play(), Err(EngineError::NoSong));
+
+        cue().expect("cue");
+        engine.disconnect(false).expect("disconnect");
+        assert_eq!(engine.unload(), Ok(()));
+        assert_eq!(engine.current(), None);
+        assert_eq!(engine.status().song, None);
     }
 
     #[test]

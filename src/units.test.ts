@@ -14,6 +14,7 @@ import {
   routeExists,
   routeKey,
   routesOf,
+  showName,
 } from "./units.ts";
 
 test("converts the volume both ways, with silence at the bottom", () => {
@@ -101,4 +102,9 @@ test("measures a correction from the order to the speakers", () => {
   expect(time({ correctedFrames: 72_000, jumpScheduled: true }, onBeat)).toBeNull();
   expect(time({ correctedFrames: 72_000, song: 2 })).toBe("lost");
   expect(time({ state: "paused" })).toBe("lost");
+});
+
+test("a show is called by its file, on any system", () => {
+  expect(showName("C:\\shows\\Tour v1.2.stagelock")).toBe("Tour v1.2");
+  expect(showName("/shows/tour.stagelock")).toBe("tour");
 });

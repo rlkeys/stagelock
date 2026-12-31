@@ -186,6 +186,8 @@ class App {
 
   static async start(path) {
     const app = new App();
+    const data = join(WORK, "data");
+    rmSync(data, { recursive: true, force: true });
     // Detached, so that Ctrl+C here never ends it with the output open.
     app.#process = spawn(path, [], {
       detached: true,
@@ -195,6 +197,8 @@ class App {
         WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`,
         // Its own profile: an app already open would keep the port closed.
         WEBVIEW2_USER_DATA_FOLDER: join(WORK, "webview"),
+        // Never the show of the operator, nor the one left by the previous test.
+        STAGELOCK_DATA_DIR: data,
       },
     });
     await app.#connect();
@@ -468,6 +472,7 @@ class Show {
         },
         sampleRate: this.#rate,
       },
+      draft: false,
     });
   }
 

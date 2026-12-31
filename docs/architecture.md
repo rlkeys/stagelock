@@ -7,6 +7,7 @@ How StageLock is built and the decisions that are not obvious from the code. The
 - **`src/`**: the UI, in React. It sends commands and polls the status; it never takes part in producing audio.
   - `engine.ts`: the backend commands. `status.ts`: what is polled, and how often. `bench/`: the panels of the audio bench.
 - **`src-tauri/src/lib.rs`**: the commands the UI can call.
+- **`src-tauri/src/show.rs`**: the show file and the recovery copy.
 - **`src-tauri/src/message.rs`**: errors and warnings for the operator, as codes the UI translates.
 - **`src-tauri/src/audio/`**:
   - `control.rs`: the `audio-control` thread, which owns the devices, opens the output and recovers it when it is lost.
@@ -33,7 +34,17 @@ How StageLock is built and the decisions that are not obvious from the code. The
   - Holding goes to the start of the current bar and repeats from there.
   - In a repeating section, a jump that falls after its end happens in the next pass.
 - The master (`engine/master.rs`) is the volume of each physical output, after the mix and before the clipping limit. It only attenuates, and the life tone does not go through it. The volumes belong to the output number and survive a change of song or interface.
-- Lock order: sequence, then engine. Never the reverse.
+- Lock order: show, sequence, then engine. Never the reverse.
+
+## Show file
+- The operator saves the show by hand: a mute in an emergency on stage must not change what was prepared. Even so, nothing is lost: a recovery copy, in the data folder of the app, gets every change within a second, also while a song plays, and the next start goes on from it.
+- The file has the songs and the click sounds. The interface, the master and the life tone belong to the computer and the venue, so they stay out.
+- It is JSON, with a format version. New fields are optional, and `tests/fixtures/show_v1.stagelock` must always open. The version only goes up when an older app would lose something by opening the file: it refuses to.
+- Each folder is stored twice: from the folder of the show, which comes first, and in full. It opens after moving everything together or only the show.
+- Every write goes to a temporary file that then takes the place of the old one, and saving keeps the previous version in a `.bak` file.
+- Opening another show is refused while a song plays. One that is paused leaves the engine (`Engine::unload`), so Play can never sound a song of the previous show.
+- A song whose outputs are still being chosen is a `draft`: it loads, but is not part of the show.
+- Only one app at a time keeps the recovery copy. `STAGELOCK_DATA_DIR` changes its folder, for the tests.
 
 ## Screen
 - Everything about the show comes from the backend, so reloading the screen loses nothing. Each status is only asked for again after the previous answer, and each fader sends one value at a time.

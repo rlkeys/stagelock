@@ -1,9 +1,11 @@
 mod audio;
 mod message;
+mod show;
 #[cfg(test)]
 mod test_alloc;
 
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use audio::EngineInfo;
 use audio::click::sound::ClickFiles;
@@ -19,8 +21,9 @@ use audio::loader;
 use audio::sequence::{ClickEntry, EntryId, EntrySettings, Marker, Sequence, SequenceStatus};
 use audio::watchdog;
 use message::Message;
-use tauri::{RunEvent, State, WebviewWindow};
-use tauri_plugin_dialog::DialogExt;
+use show::{ShowError, ShowKeeper, ShowStatus};
+use tauri::{Manager, RunEvent, State, WebviewWindow, Wry};
+use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 
 /// Runs something that may take a while without holding up the UI.
 async fn blocking<T, E>(task: impl FnOnce() -> Result<T, E> + Send + 'static) -> Result<T, Message>
@@ -56,6 +59,79 @@ async fn pick_folder(window: WebviewWindow) -> Result<Option<PathBuf>, Message> 
     .await
 }
 
+#[tauri::command(async)]
+fn show_status(show: State<'_, ShowKeeper>) -> ShowStatus {
+    show.status()
+}
+
+/// Starts an empty show. Without `discard`, refused if there are unsaved changes.
+#[tauri::command(async)]
+fn new_show(show: State<'_, ShowKeeper>, discard: bool) -> Result<(), Message> {
+    Ok(show.create(discard)?)
+}
+
+/// Asks for a show and opens it. Without `discard`, refused if there are unsaved changes. False if
+/// the operator gave up.
+#[tauri::command]
+async fn open_show(
+    window: WebviewWindow,
+    show: State<'_, ShowKeeper>,
+    discard: bool,
+) -> Result<bool, Message> {
+    let show = show.inner().clone();
+    blocking(move || {
+        let Some(path) = show_dialog(&window, &show).blocking_pick_file() else {
+            return Ok(false);
+        };
+        let path = path.into_path().map_err(io::Error::other);
+        show.open(path.map_err(ShowError::Read)?, discard)?;
+        Ok::<_, ShowError>(true)
+    })
+    .await
+}
+
+/// Saves the show, asking where if it has no file yet or with `choose`. False if the operator gave
+/// up.
+#[tauri::command]
+async fn save_show(
+    window: WebviewWindow,
+    show: State<'_, ShowKeeper>,
+    choose: bool,
+) -> Result<bool, Message> {
+    let show = show.inner().clone();
+    blocking(move || {
+        let path = match show.path().filter(|_| !choose) {
+            Some(path) => path,
+            None => {
+                let mut dialog = show_dialog(&window, &show);
+                if let Some(path) = show.path()
+                    && let Some(name) = path.file_name()
+                {
+                    dialog = dialog.set_file_name(name.to_string_lossy());
+                }
+                let Some(path) = dialog.blocking_save_file() else {
+                    return Ok(false);
+                };
+                let path = path.into_path().map_err(io::Error::other);
+                path.map_err(ShowError::Write)?
+            }
+        };
+        show.save(path)?;
+        Ok::<_, ShowError>(true)
+    })
+    .await
+}
+
+/// Starts in the folder of the current show.
+fn show_dialog(window: &WebviewWindow, show: &ShowKeeper) -> FileDialogBuilder<Wry> {
+    let dialog = window.dialog().file().set_parent(window);
+    let dialog = dialog.add_filter("StageLock", &[show::EXTENSION]);
+    match show.path().as_deref().and_then(Path::parent) {
+        Some(folder) => dialog.set_directory(folder),
+        None => dialog,
+    }
+}
+
 /// Names of the tracks in a folder, to choose their outputs before the song loads.
 #[tauri::command]
 async fn list_tracks(folder: PathBuf) -> Result<Vec<String>, Message> {
@@ -71,15 +147,17 @@ fn sequence_status(sequence: State<'_, Sequence>) -> SequenceStatus {
     sequence.status()
 }
 
-/// Inserts a folder of stems before position `index`. It is loaded in the background.
+/// Inserts a folder of stems before position `index`. It is loaded in the background. A `draft` is
+/// only part of the show after `configure_song`.
 #[tauri::command(async)]
 fn insert_song(
     sequence: State<'_, Sequence>,
     index: usize,
     folder: PathBuf,
     settings: EntrySettings,
+    draft: bool,
 ) -> Result<EntryId, Message> {
-    Ok(sequence.insert(index, folder, settings)?)
+    Ok(sequence.insert(index, folder, settings, draft)?)
 }
 
 #[tauri::command(async)]
@@ -341,16 +419,20 @@ pub fn run() {
     audio::console::close_output_on_exit(audio.clone());
     tracing::info!(info = ?audio.info(), "starting StageLock");
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(audio.clone())
         .manage(engine)
-        .manage(sequence)
+        .manage(sequence.clone())
         .invoke_handler(tauri::generate_handler![
             engine_info,
             list_audio_devices,
             pick_folder,
             list_tracks,
+            show_status,
+            new_show,
+            open_show,
+            save_show,
             sequence_status,
             insert_song,
             move_song,
@@ -387,10 +469,23 @@ pub fn run() {
             live_status
         ])
         .build(tauri::generate_context!())
-        .expect("failed to start the Tauri application")
-        .run(move |_, event| {
-            if matches!(event, RunEvent::Exit) {
-                audio.shutdown();
-            }
-        });
+        .expect("failed to start the Tauri application");
+
+    // The tests use a folder of their own, so they never touch the show of the operator.
+    let data = match std::env::var_os("STAGELOCK_DATA_DIR") {
+        Some(folder) => folder.into(),
+        None => app
+            .path()
+            .app_data_dir()
+            .expect("failed to find the data folder"),
+    };
+    let show = ShowKeeper::spawn(sequence, &data).expect("failed to start keeping the show");
+    // The windows only exist once the app runs, so no command arrives before this.
+    app.manage(show.clone());
+    app.run(move |_, event| {
+        if matches!(event, RunEvent::Exit) {
+            audio.shutdown();
+            show.keep();
+        }
+    });
 }

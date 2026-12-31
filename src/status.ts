@@ -6,6 +6,7 @@ import { defaultRoute } from "./units.ts";
 /** Reading and drawing this uses more CPU than the audio. At 33 ms, much more than at 66. */
 export const live = createPolled(engine.liveStatus, 66);
 export const sequence = createPolled(engine.sequenceStatus, 300);
+export const show = createPolled(engine.showStatus, 500);
 export const output = createPolled(engine.outputStatus, 500);
 export const mixer = createPolled(engine.mixerStatus, 500);
 export const lifeTone = createPolled(engine.lifeToneStatus, 500);

@@ -156,6 +156,8 @@ export type EntryState =
 export interface EntryStatus {
   id: number;
   folder: string;
+  /** Not in the show yet: its outputs are still being chosen. */
+  draft: boolean;
   state: EntryState;
   settings: EntrySettings;
   song: {
@@ -170,6 +172,13 @@ export interface EntryStatus {
 export interface SequenceStatus {
   entries: EntryStatus[];
   current: number | null;
+}
+
+/** Mirrors `ShowStatus` in `src-tauri/src/show.rs`. */
+export interface ShowStatus {
+  path: string | null;
+  unsaved: boolean;
+  problem: Message | null;
 }
 
 /** When a correction takes effect: at the end of the bar or on the next beat. */
@@ -188,12 +197,21 @@ export const engine = {
   setOutputVolumes: (first: number, gains: number[]) =>
     invoke<void>("set_output_volumes", { first, gains }),
 
+  showStatus: () => invoke<ShowStatus>("show_status"),
+  /** Unsaved changes are only lost with `discard`. */
+  newShow: (discard: boolean) => invoke<void>("new_show", { discard }),
+  /** Like `saveShow`, false if the operator gave up choosing the file. */
+  openShow: (discard: boolean) => invoke<boolean>("open_show", { discard }),
+  /** Asks for the file if there is none yet, or with `choose`. */
+  saveShow: (choose: boolean) => invoke<boolean>("save_show", { choose }),
+
   pickFolder: () => invoke<string | null>("pick_folder"),
   /** In the order a person would list them. */
   listTracks: (folder: string) => invoke<string[]>("list_tracks", { folder }),
   sequenceStatus: () => invoke<SequenceStatus>("sequence_status"),
-  insertSong: (index: number, folder: string, settings: Partial<EntrySettings>) =>
-    invoke<number>("insert_song", { index, folder, settings }),
+  /** Only enters the show with `configureSong`. */
+  draftSong: (index: number, folder: string, settings: Partial<EntrySettings>) =>
+    invoke<number>("insert_song", { index, folder, settings, draft: true }),
   removeSong: (id: number) => invoke<void>("remove_song", { id }),
   reloadSong: (id: number) => invoke<void>("reload_song", { id }),
   configureSong: (id: number, settings: EntrySettings) =>
