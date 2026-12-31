@@ -71,6 +71,9 @@ How StageLock is built and the decisions that are not obvious from the code. The
 - Commands without `async` run on the window's thread. Only the short ones, such as the transport, stay there, which keeps their order; whatever uses the sequence may wait or free gigabytes.
 - The level meters are cleared when read (`live_status`), so no peak is lost between two reads. They must have a single reader.
 - While the song plays, moving the position bar waits for the bar too (`jump_to_bar_of`). `seek` acts at once and is only for a stopped or paused song.
+- The timeline of the song (`stage/tape.ts`) is drawn in a canvas 30 times per second, only while something moves. At 60, the whole app used about twice the CPU. Between two reads of the status it runs by itself and is corrected little by little, and it takes the output latency into account. A jump shows up at once.
+  - The waveform leaves out the silent tracks, the guide and the clicks, found by file name, and its height is relative to the loudest part of the song.
+  - The callback only tells that a jump is waiting. Where it lands comes from the last order sent (`Control::last_jump`), so nothing was added to the callback.
 - The time of a Live Rescue is measured by the master clock, from the arrival of the command to the exact frame where the callback changed course, plus the latency the driver reports. The few milliseconds from the press to the backend are not counted.
 
 ## Tech stack

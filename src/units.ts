@@ -169,6 +169,11 @@ export function isClickTrack(name: string): boolean {
   return /(^|[^a-z])(click|clique|metronom|(clic|clk)([^a-z]|$))/.test(plain);
 }
 
+/** Whether the name of a file says that it is the guide, which only the band hears. */
+export function isGuideTrack(name: string): boolean {
+  return /(^|[^a-z])(guias?|guides?|cues?)([^a-z]|$)/.test(name.toLowerCase());
+}
+
 /** Taps further apart than this start another count. */
 const TAP_LIMIT_MS = 3000;
 const KEPT_TAPS = 16;

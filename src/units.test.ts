@@ -86,6 +86,8 @@ const transport: TransportStatus = {
   waitFrames: 0,
   repeating: false,
   jumpScheduled: false,
+  section: null,
+  jumpTo: null,
   correctedFrames: null,
 };
 const jump: PendingRescue = {
@@ -129,6 +131,7 @@ const good: EntryStatus = {
     tracks: [],
     tempo: null,
     withoutClick: false,
+    markers: [],
     atEnd: "stop",
     sampleRate: 48_000,
   },

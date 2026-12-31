@@ -8,6 +8,7 @@ import { Controls } from "./Controls.tsx";
 import { NowPlaying, SongLine } from "./NowPlaying.tsx";
 import { useRescue } from "./rescue.ts";
 import { Setlist } from "./Setlist.tsx";
+import { Timeline } from "./Timeline.tsx";
 
 /** The screen for running the show. `tools` go next to the name of the show. */
 export function Stage({ tools }: { tools: ReactNode }) {
@@ -56,10 +57,11 @@ export function Stage({ tools }: { tools: ReactNode }) {
       </section>
       <main className="flex min-h-0 min-w-0 flex-col px-6 pt-4.5 pb-5 compact:px-4 compact:pt-3 compact:pb-3.5">
         <NowPlaying entry={entry} next={entries[index + 1]} rescue={rescue} />
-        <SongLine rescue={rescue} />
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <SongLine entry={entry} rescue={rescue} />
+        <div className="max-h-2/5 shrink-0 overflow-y-auto">
           <Alerts entries={entries} />
         </div>
+        {entry ? <Timeline entry={entry} rescue={rescue} /> : <div className="flex-1" />}
         <Controls rescue={rescue} />
       </main>
     </div>

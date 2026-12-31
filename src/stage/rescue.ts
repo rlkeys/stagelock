@@ -7,12 +7,14 @@ import { useActions } from "../ui.tsx";
 
 const MOMENTS = ["bar", "beat"] as const;
 
-export type OrderKind = "back" | "hold" | "ahead" | "position";
+export type OrderKind = "back" | "hold" | "ahead" | "position" | "marker";
 
 export interface Order {
   kind: OrderKind;
   bars: number;
   moment: RescueMoment;
+  /** Of the marker. */
+  name?: string;
 }
 
 export interface Rescue {
@@ -31,6 +33,9 @@ export interface Rescue {
   /** Holds, or releases what is held. */
   hold: () => void;
   goTo: (frame: number) => Promise<unknown>;
+  /** While playing, a song without a tempo has no bar to wait for. */
+  canGoToMarker: boolean;
+  goToMarker: (marker: number, name: string) => void;
   cancel: () => void;
 }
 
@@ -46,6 +51,7 @@ export function useRescue(): Rescue {
   const [last, setLast] = useState<Order | null>(null);
   const available = song !== null && state === "playing" && hasTempo;
   const order = waiting ? last : null;
+  const canGoToMarker = available || state === "stopped" || state === "paused";
 
   const change = (action: () => Promise<unknown>) =>
     run(async () => {
@@ -87,6 +93,13 @@ export function useRescue(): Rescue {
         send("position", (song) => engine.jumpToBarOf(song, frame), "bar");
       } else if (song !== null) {
         await change(() => engine.seek(song, frame));
+      }
+    },
+    canGoToMarker,
+    goToMarker: (marker, name) => {
+      if (song !== null && canGoToMarker) {
+        setLast({ kind: "marker", bars, moment, name });
+        void change(() => engine.goToMarker(song, marker, moment));
       }
     },
     cancel: () => {

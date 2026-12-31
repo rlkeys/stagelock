@@ -89,7 +89,11 @@ export interface TransportStatus {
   songFrames: number | null;
   waitFrames: number;
   repeating: boolean;
+  /** Start and end of what repeats, also while the jump that starts it waits. */
+  section: [number, number] | null;
   jumpScheduled: boolean;
+  /** Where the scheduled jump lands. */
+  jumpTo: number | null;
   correctedFrames: number | null;
 }
 
@@ -153,6 +157,12 @@ export interface ShowClick {
 /** What happens at the end of a song. The silence before the next one is in frames. */
 export type AtEnd = "stop" | "continue" | { continueAfter: number };
 
+/** Named place in a song. `at` is in frames. */
+export interface Marker {
+  name: string;
+  at: number;
+}
+
 export interface EntrySettings {
   /** Volume of all the tracks together. The click keeps its own. */
   gain: number;
@@ -160,6 +170,7 @@ export interface EntrySettings {
   tempo: TempoMap | null;
   /** The click of the show does not sound in this song. */
   withoutClick: boolean;
+  markers: Marker[];
   atEnd: AtEnd;
   /** Rate used to count frames. */
   sampleRate: number;
@@ -241,6 +252,13 @@ export interface SongBeats {
   bars: number[];
 }
 
+/** Loudness of each track along the song. */
+export interface SongWaveform {
+  peaksPerSecond: number;
+  /** From 0 to 255. */
+  tracks: { name: string; peaks: number[] }[];
+}
+
 /** Mirrors `ShowStatus` in `src-tauri/src/show.rs`. */
 export interface ShowStatus {
   path: string | null;
@@ -281,6 +299,8 @@ export const engine = {
   sequenceStatus: () => invoke<SequenceStatus>("sequence_status"),
   /** Empty without a tempo or until its files are examined. */
   songBeats: (id: number) => invoke<SongBeats>("song_beats", { id }),
+  /** Without tracks until the song is `drawable`. */
+  songWaveform: (id: number) => invoke<SongWaveform>("song_waveform", { id }),
   /** `index` is counted without the song that moves. */
   moveSong: (id: number, index: number) => invoke<void>("move_song", { id, index }),
   /** Only enters the show with `configureSong`. */
@@ -314,6 +334,9 @@ export const engine = {
   stop: () => invoke<void>("stop"),
   seek: (song: number, frame: number) => invoke<void>("seek", { song, frame }),
   jumpToBarOf: (song: number, frame: number) => invoke<void>("jump_to_bar_of", { song, frame }),
+  /** While playing, waits for `moment`. */
+  goToMarker: (song: number, marker: number, moment: RescueMoment) =>
+    invoke<void>("go_to_marker", { song, marker, at: null, moment }),
   /** Like `holdBars`, returns the master clock when the order arrived. */
   jumpBars: (song: number, bars: number, moment: RescueMoment) =>
     invoke<number>("jump_bars", { song, bars, moment }),

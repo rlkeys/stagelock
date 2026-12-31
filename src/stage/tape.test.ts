@@ -1,0 +1,89 @@
+import { expect, test } from "vitest";
+import type { SongBeats, TempoMap } from "../engine.ts";
+import {
+  advance,
+  landingBar,
+  markerTone,
+  pixelsPerSecond,
+  STEP,
+  strokes,
+  tempoLane,
+} from "./tape.ts";
+
+const settings = { gain: 1, muted: false, solo: false, output: { mono: 0 } };
+const change = { bar: 0, beat: 0, bpm: 120, beats: 2, unit: 4, gradual: false };
+
+test("runs by itself between two reads and corrects itself little by little", () => {
+  const start = advance(null, 1000, 10);
+  expect(advance(start, 1500, null).seconds).toBeCloseTo(10.5);
+  const corrected = advance(start, 1500, 10.52).seconds;
+  expect(corrected).toBeGreaterThan(10.5);
+  expect(corrected).toBeLessThan(10.51);
+  // A jump is shown at once.
+  expect(advance(start, 1500, 4).seconds).toBe(4);
+});
+
+test("a beat takes the same space, within limits", () => {
+  const every = (seconds: number): SongBeats => ({ beats: [0, seconds, 2 * seconds], bars: [0] });
+  expect(pixelsPerSecond(every(0.5)) * 0.5).toBeCloseTo(42);
+  expect(pixelsPerSecond(every(0.2))).toBe(110);
+  expect(pixelsPerSecond(every(3))).toBe(40);
+  expect(pixelsPerSecond(null)).toBe(60);
+  expect(pixelsPerSecond({ beats: [1], bars: [0] })).toBe(60);
+});
+
+test("draws only what the audience hears", () => {
+  const track = (name: string, peaks: number[]) => ({ name, peaks });
+  const waveform = {
+    peaksPerSecond: 1,
+    tracks: [track("Drums.wav", [100, 50]), track("Guia.wav", [255, 255]), track("Bass.wav", [0])],
+  };
+  const named = (name: string, change = {}) => ({ name, settings: { ...settings, ...change } });
+  // One stroke per peak.
+  expect(strokes(waveform, [named("drums.wav"), named("Bass.wav")], STEP)).toEqual([1, 0.5]);
+  expect(strokes(waveform, [named("Drums.wav", { muted: true })], STEP)).toEqual([0]);
+  expect(strokes(waveform, [named("Drums.wav"), named("Bass.wav", { solo: true })], STEP)).toEqual([
+    0,
+  ]);
+  expect(strokes({ peaksPerSecond: 50, tracks: [] }, [], 60)).toEqual([]);
+});
+
+test("shows the tempo only when it changes", () => {
+  const grid: SongBeats = { beats: [0, 1, 2, 3, 4, 5], bars: [0, 2, 4] };
+  const map = (...changes: TempoMap["changes"]) => tempoLane({ firstBeat: 0, changes }, grid);
+
+  expect(map(change)).toBeNull();
+  expect(map(change, { ...change, bar: 1, beats: 3 })).toBeNull();
+  // After the end of the song.
+  expect(map(change, { ...change, bar: 9, bpm: 90 })).toBeNull();
+  expect(map(change, { ...change, bar: 1, bpm: 90 })).toEqual({
+    low: 90,
+    high: 120,
+    points: [
+      { seconds: 0, bpm: 120 },
+      { seconds: 2, bpm: 120 },
+      { seconds: 2, bpm: 90 },
+    ],
+    changes: [{ seconds: 2, kind: "sudden", bpm: 90 }],
+  });
+  const ramp = map({ ...change, gradual: true }, { ...change, bar: 1, beat: 1, bpm: 140 });
+  expect(ramp?.points).toEqual([
+    { seconds: 0, bpm: 120 },
+    { seconds: 3, bpm: 140 },
+  ]);
+  expect(ramp?.changes).toEqual([{ seconds: 0, kind: "faster", bpm: 140 }]);
+});
+
+test("finds the bar where a jump lands", () => {
+  const grid: SongBeats = { beats: [0, 1, 2, 3], bars: [0, 2] };
+  expect(landingBar(grid, 1.9999, 3.5)).toEqual({ bar: 1, start: 2, end: 3.5 });
+  expect(landingBar(grid, 1, 3.5)).toEqual({ bar: 0, start: 0, end: 2 });
+  expect(landingBar(null, 1, 3.5)).toBeNull();
+});
+
+test("the same part of the song has the same color", () => {
+  expect(markerTone("Refrão 2")).toBe(markerTone("REFRAO"));
+  expect(markerTone("Chorus")).toBe(markerTone("Refrão"));
+  expect(markerTone("Voz entra")).not.toBe(markerTone("Refrão"));
+  expect(markerTone("Convenção")).toBe(markerTone("8"));
+});

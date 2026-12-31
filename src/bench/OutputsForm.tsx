@@ -104,6 +104,7 @@ export function OutputsForm({
         gain: 1,
         tempo: null,
         withoutClick: false,
+        markers: [],
         atEnd: "stop" as const,
         sampleRate: draft.sampleRate,
       };

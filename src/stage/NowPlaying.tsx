@@ -5,6 +5,7 @@ import { usePolled } from "../polling.ts";
 import { live, useTransport } from "../status.ts";
 import { folderName } from "../units.ts";
 import type { Rescue } from "./rescue.ts";
+import { markerTone } from "./tape.ts";
 import { clock, placeAt, tempoAt } from "./timing.ts";
 
 /** Beats of a song. `null` without a tempo or while they are not known. */
@@ -79,10 +80,10 @@ function Next({
     return t("stage.waiting", { seconds: gap });
   }
   if (waiting) {
-    const { kind, bars, moment } = order ?? { kind: "position", bars: 0, moment: "bar" };
+    const { kind, bars, moment, name = "" } = order ?? { kind: "position", bars: 0, moment: "bar" };
     return (
       <span className="text-text">
-        {t(`stage.jump.${kind}`, { bars, when: t(`stage.when.${moment}`) })}
+        {t(`stage.jump.${kind}`, { bars, name, when: t(`stage.when.${moment}`) })}
       </span>
     );
   }
@@ -153,7 +154,7 @@ function Remaining() {
 }
 
 /** The whole song. Pressing it goes there: while playing, at the end of the bar. */
-export function SongLine({ rescue }: { rescue: Rescue }) {
+export function SongLine({ entry, rescue }: { entry: EntryStatus | undefined; rescue: Rescue }) {
   const { t } = useI18n();
   const position = useTransport("positionFrames") ?? 0;
   const total = useTransport("songFrames") ?? 0;
@@ -172,34 +173,74 @@ export function SongLine({ rescue }: { rescue: Rescue }) {
 
   const part = (frame: number) => `${(100 * frame) / Math.max(total, 1)}%`;
   return (
-    <div
-      className="relative mt-5 h-5 compact:mt-3"
-      title={t(rescue.available ? "transport.seekHint" : "transport.seekNeedsMap")}
-    >
-      <div className="absolute inset-x-0 top-2 h-1 rounded-full bg-key">
-        <div className="h-full rounded-full bg-amber" style={{ width: part(position) }} />
-      </div>
-      {target !== null && (
-        <span
-          className="absolute top-0.5 h-4 w-0.5 rounded-full bg-text"
-          style={{ left: part(target) }}
+    <div className="mt-5 compact:mt-3">
+      {entry && <Markers entry={entry} rescue={rescue} />}
+      <div
+        className="relative h-5"
+        title={t(rescue.available ? "transport.seekHint" : "transport.seekNeedsMap")}
+      >
+        <div className="absolute inset-x-0 top-2 h-1 rounded-full bg-key">
+          <div className="h-full rounded-full bg-amber" style={{ width: part(position) }} />
+        </div>
+        {target !== null && (
+          <span
+            className="absolute top-0.5 h-4 w-0.5 rounded-full bg-text"
+            style={{ left: part(target) }}
+          />
+        )}
+        <input
+          type="range"
+          className="absolute inset-0 w-full cursor-pointer opacity-0 disabled:cursor-default"
+          aria-label={t("transport.seek")}
+          aria-valuetext={clock((target ?? position) / rate)}
+          min={0}
+          max={Math.max(total, 1)}
+          step={Math.round(rate / 10)}
+          value={target ?? position}
+          disabled={!allowed}
+          onChange={(event) => setTarget(event.target.valueAsNumber)}
+          onPointerUp={commit}
+          onKeyUp={commit}
+          onBlur={commit}
         />
-      )}
-      <input
-        type="range"
-        className="absolute inset-0 w-full cursor-pointer opacity-0 disabled:cursor-default"
-        aria-label={t("transport.seek")}
-        aria-valuetext={clock((target ?? position) / rate)}
-        min={0}
-        max={Math.max(total, 1)}
-        step={Math.round(rate / 10)}
-        value={target ?? position}
-        disabled={!allowed}
-        onChange={(event) => setTarget(event.target.valueAsNumber)}
-        onPointerUp={commit}
-        onKeyUp={commit}
-        onBlur={commit}
-      />
+      </div>
+    </div>
+  );
+}
+
+/** Names of the markers, over the line of the whole song. */
+function Markers({ entry, rescue }: { entry: EntryStatus; rescue: Rescue }) {
+  const { settings, seconds } = entry;
+  const total = (seconds ?? 0) * settings.sampleRate;
+  const markers = settings.markers
+    .map((marker, index) => ({ ...marker, index }))
+    .filter(({ at }) => at < total)
+    .sort((a, b) => a.at - b.at);
+  if (markers.length === 0) {
+    return null;
+  }
+  const part = (at: number) => (100 * at) / total;
+  return (
+    <div className="relative -mb-2 h-5.5 text-xs leading-4">
+      {markers.map(({ name, at, index }, order) => (
+        <button
+          key={index}
+          type="button"
+          title={name}
+          disabled={!rescue.canGoToMarker}
+          className="absolute top-0 h-full truncate pr-1.5 pb-1 text-left hover:brightness-125 disabled:opacity-60"
+          style={{
+            left: `${part(at)}%`,
+            // Up to the next one: names never cover each other.
+            width: `${part(markers[order + 1]?.at ?? total) - part(at)}%`,
+            color: markerTone(name),
+          }}
+          onClick={() => rescue.goToMarker(index, name)}
+        >
+          {name}
+          <span className="absolute bottom-0 left-0 h-1.5 w-0.5 bg-current" />
+        </button>
+      ))}
     </div>
   );
 }

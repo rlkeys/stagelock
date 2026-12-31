@@ -196,7 +196,7 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
 - [ ] **2.4c Stage Screen:** (Design approved by the user on 2026-12-31, after nine prototypes.)
   - **Built in stages, for the user to see each one.** The bench stays one press away until the new screen does all it does.
     - [x] Setlist, song on stage, transport, Live Rescue, shortcuts and warnings (2026-12-31).
-    - [ ] Timeline of the song.
+    - [x] Timeline of the song (2026-12-31).
     - [ ] Mixer, song settings, menu and choice of the interface. Adding and removing songs too.
   - The final screen for running the show, in place of the audio bench. **A single screen, with no separate modes to prepare and to play:** the operator may also be playing an instrument, and must never be in the wrong mode when something has to change during the show.
   - Made for laptops, with a mouse and shortcuts, not for touch: compact controls. Flat look, from the app icon, without copying Apple's programs, fonts or symbols. Low-light palette for dark stages, readable without glare, and a brightness setting that belongs to the app.

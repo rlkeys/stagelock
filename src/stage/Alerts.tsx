@@ -52,9 +52,9 @@ export function Alerts({ entries }: { entries: EntryStatus[] }) {
     alerts.push(t("click.noOutput"));
   }
   return (
-    <ul role="alert" className="mt-4 flex flex-col gap-1.5 text-alert">
+    <ul role="alert" className="flex flex-col gap-1.5 text-alert">
       {alerts.map((text) => (
-        <li key={text} className="flex items-start gap-2">
+        <li key={text} className="flex first:mt-3 items-start gap-2">
           <span className="mt-0.5 shrink-0">
             <Icon name="error" />
           </span>

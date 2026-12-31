@@ -148,7 +148,11 @@ pub struct TransportStatus {
     pub wait_frames: u64,
     /// Inside a section that will repeat.
     pub repeating: bool,
+    /// Its start and end, also while the jump that starts it waits.
+    pub section: Option<(u64, u64)>,
     pub jump_scheduled: bool,
+    /// Where the scheduled jump lands.
+    pub jump_to: Option<u64>,
     /// Master clock when the operator's last jump or repeat took effect.
     pub corrected_frames: Option<u64>,
 }
@@ -317,6 +321,8 @@ struct Control {
     next_id: SongId,
     life_tone: Option<LifeToneSettings>,
     outputs_opened: u64,
+    /// Last jump sent to the callback, which only tells whether it is still waiting.
+    last_jump: Option<(SongId, Jump)>,
 }
 
 impl Default for Control {
@@ -334,11 +340,19 @@ impl Default for Control {
             next_id: SongId::FIRST,
             life_tone: None,
             outputs_opened: 0,
+            last_jump: None,
         }
     }
 }
 
 impl Control {
+    fn schedule(&mut self, song: SongId, jump: Jump) -> Result<(), EngineError> {
+        let output = self.output.as_mut().ok_or(EngineError::NoOutput)?;
+        output.send(Command::ScheduleJump { song, jump })?;
+        self.last_jump = Some((song, jump));
+        Ok(())
+    }
+
     fn plays_at(&self, sample_rate: u32) -> bool {
         let song = self.current.as_ref().map(|item| &item.setup.song);
         song.is_some_and(|song| song.sample_rate == sample_rate)
@@ -954,7 +968,7 @@ impl Engine {
         check_notice(now, song, at, output.sample_rate)?;
         let hold = None;
         let jump = Jump { at, to, hold };
-        output.send(Command::ScheduleJump { song, jump })
+        control.schedule(song, jump)
     }
 
     /// Moves `bars` bars forward (or back, if negative).
@@ -1026,7 +1040,7 @@ impl Engine {
         }
         let hold = hold.map(|section| (section.start, section.end));
         let jump = Jump { at, to, hold };
-        output.send(Command::ScheduleJump { song, jump })
+        control.schedule(song, jump)
     }
 
     /// Schedules a jump for the end of the current bar. `target` receives the bar that would start
@@ -1046,7 +1060,7 @@ impl Engine {
         }
         let hold = None;
         let jump = Jump { at, to, hold };
-        output.send(Command::ScheduleJump { song, jump })
+        control.schedule(song, jump)
     }
 
     /// Repeats the last `bars` bars, including the current one, until `release_repeat`.
@@ -1159,6 +1173,11 @@ impl Engine {
         // A change requested just now has not reached the callback yet.
         let now = Some(now).filter(|now| now.song == song);
         let activity = now.map(|_| self.0.clock.activity()).unwrap_or_default();
+        let jump = control
+            .last_jump
+            .filter(|(target, _)| activity.jump_scheduled && Some(*target) == song)
+            .map(|(_, jump)| jump);
+        let section = self.0.clock.repeating().or(jump.and_then(|jump| jump.hold));
         TransportStatus {
             state: now.map_or(TransportState::Stopped, |now| now.state),
             song,
@@ -1171,7 +1190,9 @@ impl Engine {
                 .map(|item| item.setup.song.frames() as u64),
             wait_frames: activity.wait,
             repeating: activity.repeating,
+            section: section.filter(|_| activity.repeating),
             jump_scheduled: activity.jump_scheduled,
+            jump_to: jump.map(|jump| jump.to),
             corrected_frames: self.0.clock.corrected(),
         }
     }
@@ -1720,12 +1741,17 @@ mod tests {
         renderer.process(&mut [0.0; 20], 2);
         let status = engine.status();
         assert!(status.repeating && status.jump_scheduled);
+        assert_eq!(
+            (status.section, status.jump_to),
+            (Some((5000, 20_000)), Some(0))
+        );
         engine.cancel_jump().expect("cancel");
         engine.release_repeat().expect("release");
         renderer.take_commands();
         renderer.process(&mut [0.0; 20], 2);
         let status = engine.status();
         assert!(!status.repeating && !status.jump_scheduled);
+        assert_eq!((status.section, status.jump_to), (None, None));
     }
 
     #[test]

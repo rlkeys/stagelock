@@ -16,6 +16,9 @@ The app opens on it. "Bench" goes to the audio bench, which still has everything
 4. With a song playing, drag another one up and down the list, swap two (click one, Ctrl+click the other) and undo: the sound does not change, and the next song is the one on the screen.
 5. With a song playing, play another one with its Play button: the first fades out quickly and the new one starts from the beginning. Repeat with one that is not loaded yet: a warning appears and the current one goes on.
 6. Unplug the interface: the warning appears at once, with the reason.
+7. Follow the timeline of a song with a tempo: the waveform passes smoothly under the fixed line, the loud beats cross it when they are heard, and the lines of the bars match them. In a song with a tempo change, it is drawn below the waveform.
+8. Skip ahead 4 bars: the bar where it will land is outlined, or its number appears at the edge. Hold: the held bars are outlined, and the waveform goes back to their start at each turn.
+9. Mute and unmute a track on the bench: the waveform leaves it out. The guide and the recorded clicks never appear.
 
 ## Audio bench
 
