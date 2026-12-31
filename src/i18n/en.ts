@@ -20,6 +20,7 @@ export const en = {
   "output.close": "Close",
   "output.working": "Please wait…",
   "output.state.closed": "Closed",
+  "output.state.opening": "Opening…",
   "output.state.open": "Open",
   "output.state.reconnecting": "Interface lost: trying to reconnect…",
   "output.state.notResponding": "The driver is not responding",

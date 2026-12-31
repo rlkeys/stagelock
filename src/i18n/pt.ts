@@ -22,6 +22,7 @@ export const pt: Record<keyof typeof en, string> = {
   "output.close": "Fechar",
   "output.working": "Aguarde…",
   "output.state.closed": "Fechada",
+  "output.state.opening": "Abrindo…",
   "output.state.open": "Aberta",
   "output.state.reconnecting": "Interface perdida: tentando reconectar…",
   "output.state.notResponding": "O driver não está respondendo",

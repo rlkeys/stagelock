@@ -185,16 +185,33 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - Shows of version 1 are not converted: nobody else uses the app yet. (Decided on 2026-12-31.)
   - Uncommitted idea: find the BPM and the first beat by itself from the click among the tracks, which is much more viable than from the whole song. Test it with real files first.
 
-- [ ] **2.4 Stage Screen:**
-  - The final screen for running the show, in high contrast, in place of the audio bench: current song, next one, position and state.
-  - Look inspired by Apple's audio programs (Logic Pro, GarageBand and MainStage), without copying them: our own layout, icons and colors, and no Apple fonts or symbols, whose licenses do not allow it here. High contrast and reading from a distance come first. Show the direction to the user before building it. (Requested on 2026-12-31.)
-  - **A single screen, with no separate modes to prepare and to play:** the operator may also be playing an instrument, and must never be in the wrong mode when something has to change during the show. (Decided on 2026-12-31.)
-    - The setlist is the timeline: the songs in sequence, with the position moving over them. Songs are inserted, moved and played right there, and each one is a block.
-    - Everything about the other songs stays editable during the show. The details of a song (tracks, outputs, click) open in a panel that never covers the show controls.
-    - Live Rescue has the largest buttons, always in the same place: correcting a wrong entry quickly is what the user has missed the most on stage.
-    - Skipping a song or playing one again takes one or two presses.
-    - Against a wrong press in the dark, only what is dangerous, such as removing a song, asks first or can be undone.
-  - Reordering or inserting songs is dragging an item, without affecting the one playing.
+- [x] **2.4a Remembered Interface:** (Requested and done on 2026-12-31. Tried in the app on WASAPI; ASIO still to be tried, with the steps in `docs/manual-tests.md`.)
+  - The audio interface is a setting of the program, not of the show: the last one opened is saved with its sample rate and buffer.
+  - When the app starts, that interface is already selected and, if it is available, opened. If it is not, the screen says so, and no other one takes its place: that could send the guide to the audience.
+  - A show prepared on another interface opens as usual, with its missing outputs pointed out.
+
+- [ ] **2.4b Waveforms:**
+  - Compute a summary of the waveform of each song outside the audio callback, for the timeline of 2.4c.
+
+- [ ] **2.4c Stage Screen:** (Design approved by the user on 2026-12-31, after nine prototypes.)
+  - The final screen for running the show, in place of the audio bench. **A single screen, with no separate modes to prepare and to play:** the operator may also be playing an instrument, and must never be in the wrong mode when something has to change during the show.
+  - Made for laptops, with a mouse and shortcuts, not for touch: compact controls. Flat look, from the app icon, without copying Apple's programs, fonts or symbols. Low-light palette for dark stages, readable without glare, and a brightness setting that belongs to the app.
+  - **Setlist:** a vertical list on the left, with number, name and duration.
+    - Current song highlighted with its progress, past ones dimmed, and a mark between songs that follow each other, with the interval.
+    - Reorder by dragging, with Alt+Up/Down, or by selecting two songs and swapping them. Moving, swapping and removing can be undone. Nothing here affects the song playing.
+    - Problems are icons, not messages: one for something missing, another for an error. The reason is in the tooltip and in the settings of the song.
+    - Any song can be played in one or two presses. If another one is playing, it fades out quickly and the new one starts.
+  - **Song on stage:** name, next song, BPM, time signature, bar and beat, and remaining time. What a waiting jump will do is shown, and Esc cancels it.
+  - **Timeline of the song:** a continuous waveform that scrolls under a fixed line, with numbers and a stronger line at the start of each bar, and a thin line with the progress of the whole song.
+    - Markers are points, never sections: the operator only knows where each part starts. The same name has the same color, and pressing it jumps there.
+    - Only the changes of tempo are drawn, attached to the waveform: the current one is already on top.
+    - It has a minimum height, and scrolls vertically when the window is short.
+  - **Live Rescue:** Go back, Hold and Skip ahead, with 1, 2 or 4 bars, next to Play and Stop, always visible and always in the same place. The bar where the song will land and the held ones are outlined. When it acts (end of the bar or next beat) is in the menu.
+  - **Song settings** (tempo, time signature, first beat, end, volume, click, tracks) in their own dialog, opened from the list, which never covers the show controls.
+  - **Mixer:** vertical faders with meters, mute, solo and output. The click and the masters stay fixed on the right, and the tracks scroll. It opens by default when the window is tall enough.
+  - **Choosing the interface:** the first time the app opens, a dialog asks for the interface and the sample rate. "Not now" closes it, for those who only want to prepare the show, and leaves a discreet warning that opens it again. Later it only opens from that warning or from the menu: if the saved interface is missing, the warning tells the reason, without getting in the way on stage. (Decided on 2026-12-31.)
+  - Menu for what is rarely changed: show file, interface, sample rate, Live Rescue moment, brightness and life tone.
+  - Shortcuts: Space, Left, Right, Down (hold and release) and Esc. The pedal is in 2.6.
   - No operation may freeze the screen, and Stop, Pause and Live Rescue are always within reach.
 
 - [ ] **2.5 Song Timeline:**
@@ -203,7 +220,7 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - Uncommitted idea: an action that jumps to a marker automatically.
 
 - [ ] **2.6 Final Live Rescue:**
-  - Final buttons, shortcuts and pedal. Assess the ideas at the top of this file and how to undo a wrong correction.
+  - Pedal and any adjustment to the buttons and shortcuts of 2.4c. Assess the ideas at the top of this file and how to undo a wrong correction.
   - Idea to mature: silence while holding. A held bar sounds like a stuck recording, so Hold could mute the tracks until released. (Requested on 2026-12-30.)
     - Choose per track what is muted: the operator may have the guide and the metronome as tracks, without the built-in click, and muting the metronome would leave the band without a reference.
     - Choose how the sound comes back on release: with a fade or at once.

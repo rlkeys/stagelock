@@ -43,6 +43,13 @@ export interface OutputRequest {
   bufferFrames: number | null;
 }
 
+/** Last interface opened, in this session or in a previous one. */
+export interface SavedOutput {
+  name: string;
+  host: string;
+  request: OutputRequest;
+}
+
 export interface OutputInfo {
   deviceId: string;
   name: string;
@@ -66,7 +73,7 @@ export interface HealthStatus {
 }
 
 export interface OutputStatus {
-  state: "closed" | "open" | "reconnecting" | "notResponding";
+  state: "closed" | "opening" | "open" | "reconnecting" | "notResponding";
   info: OutputInfo | null;
   lastError: Message | null;
   reconnections: number;
@@ -239,6 +246,7 @@ export const engine = {
   info: () => invoke<EngineInfo>("engine_info"),
   listDevices: () => invoke<DeviceList>("list_audio_devices"),
   openOutput: (request: OutputRequest) => invoke<OutputInfo>("open_output", { request }),
+  savedOutput: () => invoke<SavedOutput | null>("saved_output"),
   closeOutput: () => invoke<void>("close_output"),
   outputStatus: () => invoke<OutputStatus>("output_status"),
   liveStatus: () => invoke<LiveStatus>("live_status"),

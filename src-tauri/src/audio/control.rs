@@ -69,6 +69,7 @@ impl Explain for AudioControlError {
 pub enum OutputState {
     #[default]
     Closed,
+    Opening,
     Open,
     /// The output failed and the app is trying to reopen it.
     Reconnecting,
@@ -195,6 +196,10 @@ enum Command {
         request: OutputRequest,
         reply: Reply<Result<OutputInfo, AudioControlError>>,
     },
+    /// No one waits for the result: it is in the output status.
+    RestoreOutput {
+        request: OutputRequest,
+    },
     CloseOutput {
         /// Closes even during playback.
         force: bool,
@@ -265,6 +270,17 @@ impl AudioControl {
     /// Blocks until the device opens or fails. Replaces the current output, if it is not playing.
     pub fn open_output(&self, request: OutputRequest) -> Result<OutputInfo, AudioControlError> {
         self.request(|reply| Command::OpenOutput { request, reply })?
+    }
+
+    /// Opens the interface of the last session, without waiting for it. Tries only once.
+    pub fn restore_output(&self, request: OutputRequest) {
+        if self
+            .commands
+            .send(Command::RestoreOutput { request })
+            .is_err()
+        {
+            tracing::error!("the audio control thread has ended");
+        }
     }
 
     /// Also gives up on recovering a lost output.
@@ -446,6 +462,11 @@ impl<D: Devices> Worker<D> {
                     self.discard_late_output();
                 }
             }
+            Command::RestoreOutput { request } => {
+                if let Err(error) = self.open_output(request) {
+                    tracing::warn!(%error, "the interface of the last session did not open");
+                }
+            }
             Command::CloseOutput { force, reply } if !reply.is_abandoned() => {
                 let result = self.close_output(force);
                 reply.send(result);
@@ -514,11 +535,7 @@ impl<D: Devices> Worker<D> {
         self.monitor.watch(self.limits.close, || {
             self.engine.close_lost_output(open.output);
         });
-        let mut request = open.request;
-        if request.device_id.starts_with("asio:") {
-            // The user may have just chosen another size in the driver panel.
-            request.buffer_frames = None;
-        }
+        let request = open.request.for_reopening();
         self.connection = Connection::Lost(LostConnection::new(request, 0, now));
     }
 
@@ -549,6 +566,7 @@ impl<D: Devices> Worker<D> {
         }
         // If the previous output was lost, the song stays paused where it stopped.
         self.connection = Connection::Closed;
+        lock(&self.monitor.status).state = OutputState::Opening;
         let result = self.connect(request);
         if let Err(error) = &result {
             let mut status = lock(&self.monitor.status);
@@ -864,6 +882,26 @@ mod tests {
         assert_eq!(state(&worker), OutputState::Closed);
         assert_eq!(worker.engine.status().position_frames, 0);
         assert!(!devices.is_open());
+    }
+
+    #[test]
+    fn the_interface_of_the_last_session_is_only_opened_if_available() {
+        let devices = FakeDevices::new();
+        let mut worker = worker(&devices);
+        let restore = || Command::RestoreOutput { request: request() };
+
+        lock(&devices.0).present = false;
+        worker.handle(restore());
+        assert_eq!(state(&worker), OutputState::Closed);
+        let error = lock(&worker.monitor.status).last_error.clone();
+        assert_eq!(error, Some(OutputError::NotFound.explain()));
+        worker.reconnect(Instant::now() + Duration::from_secs(60));
+        assert_eq!(lock(&devices.0).requests, [request()], "tried again");
+
+        lock(&devices.0).present = true;
+        worker.handle(restore());
+        assert_eq!(state(&worker), OutputState::Open);
+        assert!(devices.is_open());
     }
 
     #[test]

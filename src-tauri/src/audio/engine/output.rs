@@ -28,7 +28,7 @@ const ERROR_QUEUE: usize = 64;
 #[cfg(windows)]
 const WASAPI_QUEUE_MS: u32 = 40;
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OutputRequest {
     /// `OutputDevice::id`.
@@ -36,6 +36,17 @@ pub struct OutputRequest {
     pub sample_rate: u32,
     /// `None` uses the driver's preferred size.
     pub buffer_frames: Option<u32>,
+}
+
+impl OutputRequest {
+    /// The same request, to open the interface again later.
+    pub fn for_reopening(mut self) -> Self {
+        if self.device_id.starts_with("asio:") {
+            // The user may have chosen another size in the driver panel since.
+            self.buffer_frames = None;
+        }
+        self
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

@@ -8,6 +8,7 @@ How StageLock is built and the decisions that are not obvious from the code. The
   - `engine.ts`: the backend commands. `status.ts`: what is polled, and how often. `bench/`: the panels of the audio bench.
 - **`src-tauri/src/lib.rs`**: the commands the UI can call.
 - **`src-tauri/src/show.rs`**: the show file and the recovery copy.
+- **`src-tauri/src/settings.rs`**: the settings of this computer, such as the audio interface.
 - **`src-tauri/src/message.rs`**: errors and warnings for the operator, as codes the UI translates.
 - **`src-tauri/src/audio/`**:
   - `control.rs`: the `audio-control` thread, which owns the devices, opens the output and recovers it when it is lost.
@@ -50,6 +51,7 @@ How StageLock is built and the decisions that are not obvious from the code. The
 ## Show file
 - The operator saves the show by hand: a mute in an emergency on stage must not change what was prepared. Even so, nothing is lost: a recovery copy, in the data folder of the app, gets every change within a second, also while a song plays, and the next start goes on from it.
 - The file has the songs and the click of the show. The interface, the master and the life tone belong to the computer and the venue, so they stay out.
+- The last interface opened is a setting of the app (`settings.json`, in its data folder), opened again at the next start. It is tried once, and never replaced by another one: that could send the guide to the audience. A second StageLock does not open it by itself, as that could interrupt the show of the first one.
 - Its extension is `.stage`.
 - If the file is gone, the show goes on from the recovery copy, with a warning, but Save asks where to put it: a file the operator deleted never comes back by itself.
 - It is JSON, with a format version. New fields are optional, and `tests/fixtures/show_v2.stage` must always open. The version only goes up when an older app would lose something by opening the file: it refuses to. Version 2 added the volume of each song and made the click a single one. Files of version 1 are not converted: their songs open without a tempo, and the click without an output.

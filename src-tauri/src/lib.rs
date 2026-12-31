@@ -1,5 +1,6 @@
 mod audio;
 mod message;
+mod settings;
 mod show;
 #[cfg(test)]
 mod test_alloc;
@@ -10,7 +11,7 @@ use std::path::{Path, PathBuf};
 use audio::EngineInfo;
 use audio::click::sound::ClickFiles;
 use audio::click::tempo::TempoMap;
-use audio::control::{AudioControl, OutputStatus};
+use audio::control::{AudioControl, AudioControlError, OutputStatus};
 use audio::device::DeviceList;
 use audio::engine::clock::SongId;
 use audio::engine::life_tone::LifeToneSettings;
@@ -22,6 +23,7 @@ use audio::loader;
 use audio::sequence::{EntryId, EntrySettings, Marker, Sequence, SequenceStatus, ShowClick};
 use audio::watchdog;
 use message::Message;
+use settings::{SavedOutput, Settings};
 use show::{ShowError, ShowKeeper, ShowStatus};
 use tauri::{Manager, RunEvent, State, WebviewWindow, Wry};
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
@@ -261,14 +263,27 @@ fn check_show(sequence: State<'_, Sequence>) -> Result<(), Message> {
     Ok(sequence.check_again()?)
 }
 
-/// Opens the audio interface, in silence. Refused while a song is playing.
+/// Opens the audio interface, in silence, and keeps it for the next sessions. Refused while a song
+/// is playing.
 #[tauri::command]
 async fn open_output(
     audio: State<'_, AudioControl>,
+    settings: State<'_, Settings>,
     request: OutputRequest,
 ) -> Result<OutputInfo, Message> {
-    let audio = audio.inner().clone();
-    blocking(move || audio.open_output(request)).await
+    let (audio, settings) = (audio.inner().clone(), settings.inner().clone());
+    blocking(move || {
+        let info = audio.open_output(request.clone())?;
+        settings.remember_output(&info, request);
+        Ok::<_, AudioControlError>(info)
+    })
+    .await
+}
+
+/// Last interface opened, in this session or in a previous one.
+#[tauri::command(async)]
+fn saved_output(settings: State<'_, Settings>) -> Option<SavedOutput> {
+    settings.output()
 }
 
 #[tauri::command]
@@ -471,6 +486,7 @@ pub fn run() {
             reload_song,
             check_show,
             open_output,
+            saved_output,
             close_output,
             output_status,
             go_to_song,
@@ -506,6 +522,12 @@ pub fn run() {
     let show = ShowKeeper::spawn(sequence, &data).expect("failed to start keeping the show");
     // The windows only exist once the app runs, so no command arrives before this.
     app.manage(show.clone());
+    let settings = Settings::load(&data);
+    // Opening a driver that another StageLock is using could interrupt its show.
+    if let Some(saved) = settings.output().filter(|_| show.is_only_app()) {
+        audio.restore_output(saved.request);
+    }
+    app.manage(settings);
     app.run(move |_, event| {
         if matches!(event, RunEvent::Exit) {
             audio.shutdown();

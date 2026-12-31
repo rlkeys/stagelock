@@ -20,6 +20,14 @@ Run `pnpm tauri dev --no-watch`. Without `--no-watch`, saving any file of the ba
 
 6. In the master, drag the volume of a pair quickly, down to silence and back: L and R move together, without pops, and the other outputs do not change. Unlink them and move only one side.
 
+### Remembered interface
+
+1. Open an ASIO interface, close the app and start it again: the same interface is selected and opens by itself, at the same sample rate, in silence. The songs load and nothing plays.
+2. Close the app, turn the interface off and start the app: the interface is still selected, the output is closed with the reason, and no other one is opened. Turn it on and press Open: it opens.
+3. Close the app, change the buffer in the driver panel and start the app: it opens with the new buffer.
+4. Save a show that uses outputs above 2, open an interface with only 2, close the app and start it again: the second interface opens, and the tracks without an output are listed.
+5. With the first app open and playing, start a second one: the sound of the first does not change, and the second one does not open the interface by itself.
+
 ### Adding songs
 
 1. With a song playing, add another folder. Stop, Pause and Live Rescue can still be used with the outputs on the screen, and nothing changes in the sound.

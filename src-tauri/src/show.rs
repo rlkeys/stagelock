@@ -215,7 +215,7 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 }
 
 /// Whatever fails, `path` has either the previous content or the new one, always whole.
-fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let partial = with_suffix(path, ".tmp");
     let write = || {
         let mut file = File::create(&partial)?;
@@ -357,6 +357,11 @@ impl ShowKeeper {
             state: Mutex::new(state),
             recovery: Mutex::new(recovery),
         }))
+    }
+
+    /// False if another StageLock is open, or may be.
+    pub fn is_only_app(&self) -> bool {
+        locked(&self.0.recovery).is_some()
     }
 
     pub fn status(&self) -> ShowStatus {
