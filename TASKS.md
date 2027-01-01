@@ -106,7 +106,7 @@
   - After choosing the folder, a panel lists the tracks right away, each with its output. For a new song, all of them come with outputs 1-2 selected: a test takes one click, and nobody adds a song without seeing where the guide goes.
   - The song loads while the operator chooses, so the panel adds no waiting. This needs a command that lists the tracks of a folder without decoding them.
   - **OK** adds the song to the sequence with those outputs. If the engine has no song, it is also placed there, ready to play; otherwise the current one is not touched. **Cancel** adds nothing and frees what was loaded.
-  - **Forgotten track:** after putting the file in the folder, "Update tracks" opens the same panel with the current outputs kept. The new track is highlighted and has no output: it must never start to sound by itself. Not available for the song in the engine, whose files would have to be read again (already refused today).
+  - **Forgotten track:** after putting the file in the folder, "Update tracks" opens the same panel with the current outputs kept. The new track is highlighted and has no output: it must never start to sound by itself. Not available for the song that is playing. (Changed on 2027-01-01: it used to be refused for the one in the engine, even stopped.)
   - The panel must not cover or block Stop, Pause and Live Rescue: a song may be added while another one plays.
   - If the interface has a single output, use it. If the life tone uses 1 or 2, or no interface is open, leave the outputs empty. A track without an output keeps the song from being ready, as today.
   - The output field of the click also comes with 1-2, but the click still only turns on when applied.

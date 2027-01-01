@@ -232,23 +232,19 @@ export function tappedBpm(taps: number[], unit: number): number | null {
 }
 
 /** Something the operator may have forgotten in a song that works. */
-export type Pending = "tempo" | "end" | "solo" | "silent" | "twoClicks" | "lostClick";
+export type Pending = "tempo" | "solo" | "silent" | "twoClicks" | "lostClick";
 
 /**
- * What to review in the song at `index`. The tempo and the end are compared with the other songs: a
- * show without any tempo, or that stops after every song, is that way on purpose.
+ * What to review in the song at `index`. The tempo is compared with the other songs: a show without
+ * any tempo is that way on purpose.
  */
 export function pendingOf(entries: EntryStatus[], index: number): Pending[] {
   const settings = entries[index]?.settings;
   if (!settings) {
     return [];
   }
-  const { tracks, tempo, withoutClick, atEnd, gain } = settings;
+  const { tracks, tempo, withoutClick, gain } = settings;
   const others = entries.filter((_, other) => other !== index).map(({ settings }) => settings);
-  const isLast = index === entries.length - 1;
-  // The last one has nothing to go on to.
-  const followed = isLast ? [] : others.slice(0, -1);
-  const joined = followed.filter(({ atEnd }) => atEnd !== "stop").length;
   const clicks = tracks.filter(({ name }) => isClickTrack(name));
   const recorded = clicks.some(({ settings }) => !settings.muted);
   const synthesized = tempo !== null && !withoutClick;
@@ -258,7 +254,6 @@ export function pendingOf(entries: EntryStatus[], index: number): Pending[] {
     ["twoClicks", recorded && synthesized],
     ["lostClick", clicks.length > 0 && !recorded && !synthesized],
     ["tempo", !tempo && others.some(({ tempo }) => tempo)],
-    ["end", atEnd === "stop" && joined * 2 > followed.length],
   ];
   return found.filter(([, applies]) => applies).map(([pending]) => pending);
 }

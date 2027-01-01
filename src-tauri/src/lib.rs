@@ -190,7 +190,7 @@ fn remove_song(sequence: State<'_, Sequence>, id: EntryId) -> Result<(), Message
     Ok(sequence.remove(id)?)
 }
 
-/// Replaces the settings of a song that is not in the engine.
+/// Replaces the settings of a song that is not playing.
 #[tauri::command(async)]
 fn configure_song(
     sequence: State<'_, Sequence>,

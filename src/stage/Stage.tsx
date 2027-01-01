@@ -127,12 +127,14 @@ export function Stage() {
 
   useEffect(() => {
     // A mouse click must not leave the focus on a button, where Enter would press it again, nor
-    // on a field, where the shortcuts do not work.
+    // on a field, where the shortcuts do not work. The field is only left on release: what it
+    // sends may change the size of a dialog, and the button would move away before the click.
     const keepFocus = (event: MouseEvent) => {
       if (event.target instanceof Element && event.target.closest("button")) {
         event.preventDefault();
-        if (document.activeElement instanceof HTMLElement) {
-          document.activeElement.blur();
+        const focused = document.activeElement;
+        if (focused instanceof HTMLElement) {
+          window.addEventListener("mouseup", () => focused.blur(), { capture: true, once: true });
         }
       }
     };
@@ -198,6 +200,10 @@ export function Stage() {
       setlist.select([id]);
     }
     await Promise.all([live, mixer].map((polled) => polled.refresh()));
+    if (!isNew && last !== null && live.get()?.transport.song === null) {
+      // It was on the stage, and left it to be loaded again.
+      setlist.cue(last);
+    }
     // What is left is there: the tempo, the end and the volume.
     setOpen(isNew ? { kind: "song", id } : null);
   };
@@ -312,7 +318,9 @@ export function Stage() {
           open?.kind === "interface" ||
           open?.kind === "measurements" ||
           open?.kind === "pedal") && (
-          <div className="fixed inset-x-0 top-8.5 bottom-16 z-10 compact:bottom-13">
+          // Fades in, since a double click has just changed the song behind it. Here, and not in
+          // each dialog, so that going from one to another does not blink.
+          <div className="fixed inset-x-0 top-8.5 bottom-16 z-10 compact:bottom-13 starting:opacity-0 transition-opacity duration-150 ease-out motion-reduce:transition-none">
             <div className="absolute top-full left-0 h-16 w-(--side) bg-ink/75" />
             {open?.kind === "song" && (
               <SongDialog

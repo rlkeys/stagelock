@@ -16,7 +16,7 @@ The bar at the top has the interface, the life tone and the settings (the gear).
 2. Press Go back with the mouse and then Space: the song pauses, and does not go back again.
 3. Follow BPM, time signature, bar and beat on a song you know, including one with a tempo change.
 4. With a song playing, drag another one up and down the list, swap two (click one, Ctrl+click the other) and undo: the sound does not change, and the next song is the one on the screen.
-5. Pause a song in the middle and press another one in the list: its timeline and mixer appear, in silence. Press the button to go back: the first one is at the same position. Double-click another one: it appears too, and nothing plays. With a song playing, press and double-click another one: the sound and the timeline do not change.
+5. Pause a song in the middle and press another one in the list: its timeline and mixer appear, in silence. Press the button to go back: the first one is at the same position. Double-click another one: it appears too, its settings open, and nothing plays. In a song without a tempo, when others have one, type the BPM and press Done right away: the dialog closes at the first press and the tempo is kept. With a song playing, press and double-click another one: its settings open with the double click, and the sound and the timeline do not change.
 6. Pause a song, press another one and then Play: the new one starts from the beginning. Repeat with one that is not loaded yet: it appears by itself when it is ready.
 7. Unplug the interface: the warning appears at once, above the markers, with the reason, and no dialog opens by itself. Open the settings of a song: the warning is there too. Plug it back in: the warning goes away.
 8. Follow the timeline of a song with a tempo: at the start the line moves until near the middle, then the waveform passes smoothly under it, without jerks, and at the end the line moves again; the loud beats cross it when they are heard, and the lines of the bars match them. In a song with a tempo change, it is drawn below the waveform.
@@ -25,7 +25,7 @@ The bar at the top has the interface, the life tone and the settings (the gear).
 
 11. With a song playing and its settings open, press Left: the jump is scheduled. Esc cancels it, and Esc again closes the settings.
 12. Move a fader with the mouse, choose an output and type a tempo, each followed by Space: the song pauses or goes on every time.
-13. Remove a song and undo: it comes back to the same place, with the same settings.
+13. Remove a song and undo: it comes back to the same place, with the same settings. Remove the one on stage, stopped and then paused: the next one goes to the stage, in silence, or the previous one, if it was the last. Remove the only song of a show. While a song plays, its settings say to pause or stop first.
 14. Change the brightness of the screen in the settings, close the app and open it again: it is the same.
 15. With a song playing, drag the window by the bar at the top, also to the edges of the screen, double-click the bar, minimize and restore: the sound does not change. Resize the window by its edges. The interface and the life tone in the bar follow what happens to them.
 16. With an ASIO interface connected, open the interface dialog and close the app while it still searches: the app must close within about 5 s. Do it again with the interface open and no song playing: it must close at once.
@@ -76,7 +76,7 @@ Do not open the advanced options of ASIO4ALL: see the result below.
 
 1. With a song playing, add another folder. Stop, Pause and Live Rescue can still be used with the outputs on the screen, and nothing changes in the sound.
 2. Cancel: the song does not appear in the list. Add it again and confirm: it only enters the list, and the current one goes on.
-3. Copy one more file to the folder of the song that is not the current one and press Update tracks: the other tracks keep their outputs, and the new one is highlighted, without an output. Cancel: the song is still ready, as before. Repeat and choose its output.
+3. Copy one more file to the folder of the song that is not the current one and press Update tracks: the other tracks keep their outputs, and the new one is highlighted, without an output. Cancel: the song is still ready, as before. Repeat and choose its output. Do the same with the song on stage, paused: it comes back to the stage, at its beginning, when it is ready.
 4. With a song playing, select the next one in the list and change its volumes, mute and solo: the sound does not change. When it plays, it uses the new settings.
 5. Set the current song to play the next one right away, then after a gap of 3 seconds, and let it end each time. With "Stop", the next one is ready and only starts with Play. Enter the tempo of both: the click of the show follows each one.
 6. Turn the life tone on at output 1 or 2 and add a song: no output is suggested.
@@ -86,7 +86,7 @@ Do not open the advanced options of ASIO4ALL: see the result below.
 1. Add a song and send each track to a different output. Then add another one whose files have the same names: each track comes with the same output, marked "Same as in the previous song". A file with a new name comes with 1-2.
 2. Close the interface, open one with fewer outputs and add the second song again: the tracks whose output does not exist come empty, never with 1-2.
 3. Click a song in the list: the mixer shows its tracks, and says that it is not the current one. Click the current one: the mixer goes back to it.
-4. With 4 songs, enter the tempo of 3 of them, and set the first two to play the next one. The song without a tempo and the third one, which stops, are pointed out in the list. The last one may stop. Turn a solo on: it is pointed out too.
+4. With 4 songs, enter the tempo of 3 of them, and set the first two to play the next one. The song without a tempo is pointed out in the list, and the third one, which stops, is not. Turn a solo on: it is pointed out too. Play the third one to its end: the fourth goes to the stage, in silence, and Play starts it. The top says what comes next, in the order it happens: a pause is before the name of the next song, in gray if it waits for Play and in green if it has a set time.
 5. While a song plays, move its volume quickly, above 0 dB too. There must be no pops, the proportion between the tracks stays the same, and the click does not change. Above 0 dB with loud stems, the name of the output may turn red, with the number of clipped samples: lower the volume.
 6. Level two songs recorded at different volumes, save the show, close the app and open it again: the volumes are the same.
 

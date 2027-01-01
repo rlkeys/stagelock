@@ -70,7 +70,7 @@ function Next({
   const { t, number } = useI18n();
   const { order, waiting, held } = rescue;
   const silenced = useTransport("silenced");
-  const gap = usePolled(live, ({ transport }) =>
+  const wait = usePolled(live, ({ transport }) =>
     transport.state === "waiting" && transport.sampleRate
       ? Math.ceil(transport.waitFrames / transport.sampleRate)
       : null,
@@ -88,8 +88,8 @@ function Next({
   if (!entry) {
     return null;
   }
-  if (gap !== null) {
-    return t("stage.waiting", { seconds: gap });
+  if (wait !== null) {
+    return t("stage.waiting", { seconds: wait });
   }
   if (waiting) {
     const { kind, bars, moment, name = "" } = order ?? { kind: "position", bars: 0, moment: "bar" };
@@ -113,13 +113,26 @@ function Next({
     return t("stage.next.last");
   }
   const { atEnd } = entry.settings;
+  const gap = gapOf(entry.settings);
+  const timed = gap < 0 ? "overlap" : "continueAfter";
+  const kind = typeof atEnd === "string" ? atEnd : timed;
   const name = folderName(next.folder);
-  if (typeof atEnd === "string") {
-    return t(`stage.next.${atEnd}`, { name });
-  }
-  const silence = gapOf(entry.settings);
-  const key = silence < 0 ? "stage.next.overlap" : "stage.next.continueAfter";
-  return t(key, { seconds: number(Math.abs(silence)), name });
+  const label = (
+    <span
+      className={`shrink-0 rounded-control px-1.5 font-semibold text-xs ${kind === "stop" ? "bg-key text-soft" : "bg-mint/25 text-mint"}`}
+    >
+      {t(`stage.next.${kind}`, { seconds: number(Math.abs(gap)) })}
+    </span>
+  );
+  // In the order it happens: a pause comes before the song. A long name is cut, but never the label.
+  const paused = kind === "stop" || kind === "continueAfter";
+  return (
+    <span className="flex items-center gap-2">
+      {paused && label}
+      <span className="truncate">{paused ? `→ ${name}` : t("stage.next", { name })}</span>
+      {!paused && label}
+    </span>
+  );
 }
 
 function Tempo({ entry }: { entry: EntryStatus }) {

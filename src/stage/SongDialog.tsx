@@ -53,12 +53,14 @@ export function SongDialog({
 }) {
   const { t, number } = useI18n();
   const reasonsOf = useReasons();
+  const running = useRunning();
   const index = entries.findIndex((entry) => entry.id === id);
   const entry = entries[index];
   if (!entry) {
     return null;
   }
   const { memory } = entry;
+  const playing = running && isCurrent;
   return (
     <Dialog
       title={folderName(entry.folder)}
@@ -66,7 +68,7 @@ export function SongDialog({
       onClose={onClose}
       footer={
         <>
-          {isCurrent ? (
+          {playing ? (
             <p className="min-w-0 flex-1 text-soft">{t("setup.inUse")}</p>
           ) : (
             <>

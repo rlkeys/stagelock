@@ -183,6 +183,7 @@ export function Setlist({
             onPointerCancel={() => release(false)}
             onSelect={(another) => choose(entry.id, another)}
             onSetup={onSetup && (() => onSetup(entry.id))}
+            onDoubleClick={() => !dragged.current && onSetup?.(entry.id)}
           />
         ))}
       </ol>
@@ -223,6 +224,7 @@ function Song({
   offset,
   onSelect,
   onSetup,
+  onDoubleClick,
   ...pointer
 }: {
   entry: EntryStatus;
@@ -239,6 +241,7 @@ function Song({
   offset: number;
   onSelect: (another: boolean) => void;
   onSetup: (() => void) | null;
+  onDoubleClick: () => void;
   onPointerDown: (event: PointerEvent<HTMLLIElement>) => void;
   onPointerMove: (event: PointerEvent<HTMLLIElement>) => void;
   onPointerUp: () => void;
@@ -275,6 +278,7 @@ function Song({
         className={`h-full min-w-0 truncate text-left text-name ${isCurrent ? "font-semibold text-amber" : ""} ${faded}`}
         title={entry.folder}
         onClick={({ ctrlKey, metaKey }) => onSelect(ctrlKey || metaKey)}
+        onDoubleClick={({ ctrlKey, metaKey }) => !ctrlKey && !metaKey && onDoubleClick()}
       >
         {name}
         {joins && gap !== 0 && (

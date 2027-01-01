@@ -160,7 +160,7 @@ pub struct Show {
 pub enum SequenceError {
     #[error("the song is no longer in the sequence")]
     NoEntry,
-    #[error("the song is in use; change to another song first")]
+    #[error("the song is playing; pause or stop it first")]
     InUse,
     #[error("the song is not ready to play yet")]
     NotReady,
@@ -748,6 +748,14 @@ struct Shared {
     changed: Condvar,
 }
 
+/// Takes the song out of the engine, so that it can be changed. Refused while playing.
+fn release(engine: &Engine) -> Result<(), SequenceError> {
+    engine.unload().map_err(|error| match error {
+        EngineError::Playing => SequenceError::InUse,
+        error => error.into(),
+    })
+}
+
 impl Sequence {
     /// Creates the sequence and the thread that loads it, which lives until the app exits.
     pub fn spawn(engine: Engine) -> std::io::Result<Self> {
@@ -898,13 +906,20 @@ impl Sequence {
         })
     }
 
+    /// Refused if the song is playing. If it is only in the engine, it leaves it, and the song that
+    /// takes its place becomes the first one to load.
     pub fn remove(&self, id: EntryId) -> Result<(), SequenceError> {
-        self.edit(|state, _| {
+        self.edit(|state, engine| {
             let index = state.index(id)?;
-            if state.current == Some(id) {
-                return Err(SequenceError::InUse);
+            if engine.current().is_some_and(|(_, tag)| tag == id.0) {
+                release(engine)?;
             }
             let removed = state.entries.remove(index);
+            if state.current == Some(id) {
+                state.current = None;
+                let neighbor = state.entries.get(index).or(state.entries.last());
+                state.wanted = neighbor.map(|entry| entry.id);
+            }
             if state.entries.iter().all(|e| e.folder != removed.folder) {
                 state.forget(&removed.folder);
             }
@@ -912,12 +927,14 @@ impl Sequence {
         })
     }
 
-    /// Replaces the settings. If the song is in the engine, use `set_track`, `set_gain`, `set_at_end`,
-    /// `set_markers`, `set_actions`, `set_tempo` and `set_without_click`.
+    /// Replaces the settings. Refused if the song is playing; if it is only in the engine, it leaves
+    /// it. To change it there, use `set_track`, `set_gain`, `set_at_end`, `set_markers`,
+    /// `set_actions`, `set_tempo` and `set_without_click`.
     pub fn configure(&self, id: EntryId, settings: EntrySettings) -> Result<(), SequenceError> {
         self.edit(|state, engine| {
+            state.index(id)?;
             if engine.current().is_some_and(|(_, tag)| tag == id.0) {
-                return Err(SequenceError::InUse);
+                release(engine)?;
             }
             let entry = state.entry(id)?;
             entry.settings = settings;
@@ -1120,14 +1137,15 @@ impl Sequence {
         })
     }
 
-    /// Reads the files again after they were fixed.
+    /// Reads the files again after they were fixed. Refused if they are playing; if they are only
+    /// in the engine, they leave it.
     pub fn reload(&self, id: EntryId) -> Result<(), SequenceError> {
-        self.edit(|state, _| {
+        self.edit(|state, engine| {
             let folder = state.entry(id)?.folder.clone();
-            if let Some(current) = state.current_index()
-                && state.entries[current].folder == folder
+            if let Some((_, tag)) = engine.current()
+                && state.entry(EntryId(tag)).is_ok_and(|e| e.folder == folder)
             {
-                return Err(SequenceError::InUse);
+                release(engine)?;
             }
             state.forget(&folder);
             state.checks.retain(|(path, _)| *path != folder);
@@ -2108,6 +2126,56 @@ mod tests {
             show.device.run(FRAMES);
         }
         assert_eq!(order, [ids[0], ids[3], new, ids[2]]);
+    }
+
+    #[test]
+    fn a_song_that_is_not_playing_can_be_removed_from_the_engine() {
+        let mut show = Show::new(10);
+        let ids: Vec<_> = ["1", "2", "3"].map(|name| show.add(name)).into();
+        show.load_all();
+        show.start(ids[1]);
+        assert_eq!(show.sequence.remove(ids[1]), Err(SequenceError::InUse));
+        assert_eq!(show.engine.status().state, TransportState::Playing);
+
+        show.engine.pause().expect("pause");
+        show.device.run(100);
+        show.sequence.remove(ids[1]).expect("remove");
+        show.device.run(100);
+        assert_eq!(show.current(), None);
+        assert_eq!(show.engine.play(), Err(EngineError::NoSong));
+        // The next one takes its place and, at the end of the show, the previous one.
+        assert_eq!(show.sequence.state().wanted, Some(ids[2]));
+        show.sequence.go_to(ids[2]).expect("cue in the engine");
+        show.sequence.remove(ids[2]).expect("remove");
+        assert_eq!(show.sequence.state().wanted, Some(ids[0]));
+        show.sequence.go_to(ids[0]).expect("cue in the engine");
+        show.sequence.remove(ids[0]).expect("remove the only one");
+        assert_eq!(show.sequence.state().wanted, None);
+    }
+
+    #[test]
+    fn a_song_that_is_not_playing_can_be_updated_in_the_engine() {
+        let mut show = Show::new(10);
+        let id = show.add("1");
+        show.load_all();
+        show.start(id);
+        let changed = settings(AtEnd::Stop);
+        let refused = show.sequence.configure(id, changed.clone());
+        assert_eq!(refused, Err(SequenceError::InUse));
+        assert_eq!(show.sequence.reload(id), Err(SequenceError::InUse));
+        assert_eq!(show.ready(), [true]);
+
+        show.engine.pause().expect("pause");
+        show.device.run(100);
+        show.sequence.configure(id, changed).expect("configure");
+        show.sequence.reload(id).expect("reload");
+        show.device.run(100);
+        assert_eq!(show.ready(), [false]);
+        assert_eq!(show.engine.play(), Err(EngineError::NoSong));
+        show.load_all();
+        show.start(id);
+        assert_eq!(show.current(), Some(id));
+        assert_eq!(show.engine.status().state, TransportState::Playing);
     }
 
     #[test]

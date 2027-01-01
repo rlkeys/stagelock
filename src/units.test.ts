@@ -184,11 +184,9 @@ test("points out what a song seems to be missing", () => {
   expect(review(recorded)).toEqual([[]]);
   expect(review(muted)).toEqual([["lostClick"]]);
   expect(review({ ...muted, tempo })).toEqual([[]]);
-  // The last one may stop, and is not one of the songs that others are compared with.
+  // Stopping is never pointed out, even when all the others go on.
   const joined = { atEnd: "continue" as const };
-  expect(review(joined, {}, joined, {})).toEqual([[], ["end"], [], []]);
-  expect(review(joined, {}, {}, joined)).toEqual([[], [], [], []]);
-  expect(review({}, joined)).toEqual([[], []]);
+  expect(review(joined, {}, joined, joined)).toEqual([[], [], [], []]);
   const solo = { name: "a.wav", settings: { ...settings, solo: true } };
   expect(review({ tracks: [solo], gain: 0 })).toEqual([["solo", "silent"]]);
 });

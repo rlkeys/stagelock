@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useState } from "react";
 import { type EntrySettings, type EntryStatus, engine } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
-import { live, mixer, sequence, useRunning } from "../status.ts";
+import { live, mixer, sequence, useRunning, useTransport } from "../status.ts";
 import { useActions } from "../ui.tsx";
 import { folderName } from "../units.ts";
 import { moved, movesTo, swapped } from "./order.ts";
@@ -87,7 +87,8 @@ export function useSetlist(entries: EntryStatus[], current: number | null) {
       await Promise.all([sequence, live, mixer].map((polled) => polled.refresh()));
     });
   });
-  const isReady = chosen !== null && byId.get(chosen)?.state === "ready";
+  const hasOutput = Boolean(useTransport("sampleRate"));
+  const isReady = hasOutput && chosen !== null && byId.get(chosen)?.state === "ready";
   useEffect(() => {
     if (chosen !== null && isReady) {
       void show(chosen);
@@ -115,6 +116,8 @@ export function useSetlist(entries: EntryStatus[], current: number | null) {
       }
     },
     goTo,
+    /** Puts it on the stage as soon as it is ready. */
+    cue: setChosen,
     returnText: canReturn
       ? t("stage.returnTo", { name: nameOf(left.id), time: clock(left.seconds) })
       : null,
@@ -140,7 +143,9 @@ export function useSetlist(entries: EntryStatus[], current: number | null) {
       setSelection([]);
     },
     remove: async (id: number) => {
-      await run(async () => {
+      const index = order.indexOf(id);
+      const neighbor = order[index + 1] ?? order[index - 1] ?? null;
+      const removed = await run(async () => {
         const { entries } = await engine.sequenceStatus();
         const index = entries.findIndex((entry) => entry.id === id);
         const entry = entries[index];
@@ -151,7 +156,10 @@ export function useSetlist(entries: EntryStatus[], current: number | null) {
           setUndo({ text, removed: { index, folder, settings } });
         }
       });
-      await sequence.refresh();
+      await Promise.all([sequence, live, mixer].map((polled) => polled.refresh()));
+      if (removed && id === current) {
+        setChosen(neighbor);
+      }
     },
     undoText: canUndo ? undo.text : null,
     undo: async () => {
