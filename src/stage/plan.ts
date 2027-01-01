@@ -61,6 +61,32 @@ export function markersInOrder({ settings, seconds }: EntryStatus) {
     .sort((a, b) => a.at - b.at);
 }
 
+/** Bar where a jump to a marker lands: the one of its nearest beat, as in the engine. */
+function landingBar(grid: SongBeats, seconds: number): number {
+  const place = placeAt(grid, seconds);
+  const index = place ? (grid.bars[place.bar] ?? 0) + place.beat : -1;
+  const before = grid.beats[index] ?? Number.NEGATIVE_INFINITY;
+  const after = grid.beats[index + 1] ?? Number.POSITIVE_INFINITY;
+  const nearest = after - seconds < seconds - before ? after : before;
+  return placeAt(grid, nearest + CLOSE)?.bar ?? 0;
+}
+
+/**
+ * Markers before and after a position. With the beats, for a song that is playing, they are told
+ * apart by bar, since jumps land on the start of one: in the first bar of a part, the previous
+ * marker is the part before.
+ */
+export function neighborsOf(entry: EntryStatus, grid: SongBeats | null, seconds: number) {
+  const rate = rateOf(entry.settings);
+  const placeOf = (at: number) => (grid ? landingBar(grid, at / rate) : at / rate);
+  const now = grid ? (placeAt(grid, seconds + CLOSE)?.bar ?? -1) : seconds;
+  const markers = markersInOrder(entry);
+  return {
+    previous: markers.findLast(({ at }) => placeOf(at) < now - CLOSE),
+    next: markers.find(({ at }) => placeOf(at) > now + CLOSE),
+  };
+}
+
 /** Places something may stick to. `null`: anywhere. */
 export function linesOf({ grid, length }: Song, snap: Snap): number[] | null {
   if (!grid || snap === "off") {

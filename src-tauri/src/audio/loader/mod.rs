@@ -34,7 +34,7 @@ const UNSUPPORTED_EXTENSIONS: [&str; 12] = [
 ];
 
 /// Tracks in a song, mono or stereo.
-const MAX_TRACKS: usize = 32;
+pub const MAX_TRACKS: usize = 32;
 const MAX_SOUND_SECONDS: u64 = 2;
 /// Fraction of the peak below which the start of a click sound counts as silence (-60 dB).
 const SOUND_SILENCE: f32 = 0.001;

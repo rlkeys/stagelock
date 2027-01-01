@@ -13,9 +13,18 @@ import {
   useVolumeText,
   VolumeFader,
 } from "../ui.tsx";
-import { addTap, folderName, formatBytes, gapOf, MAX_DB, tappedBpm } from "../units.ts";
+import {
+  addTap,
+  folderName,
+  formatBytes,
+  gapOf,
+  MAX_DB,
+  soundsWhileHeld,
+  tappedBpm,
+} from "../units.ts";
 import { Dialog } from "./Dialog.tsx";
 import { useReasons } from "./reasons.ts";
+import { useHoldSound } from "./rescue.ts";
 
 const UNITS = [1, 2, 4, 8, 16];
 const KINDS = ["stop", "continue", "continueAfter", "overlap"] as const;
@@ -85,6 +94,7 @@ export function SongDialog({
         <End entry={entry} />
         <Volume entry={entry} />
         <ShowClick entry={entry} />
+        <WhileHeld entry={entry} />
         {memory && (
           <Row label={t("setup.memory")}>
             <span className="text-soft">{formatBytes(memory.bytes, number)}</span>
@@ -319,6 +329,39 @@ function ShowClick({ entry: { id, settings } }: { entry: EntryStatus }) {
         />
         {t("setup.click")}
       </label>
+    </Row>
+  );
+}
+
+/** Which tracks go on while holding. Only asked from those who hold in silence. */
+function WhileHeld({ entry: { id, settings } }: { entry: EntryStatus }) {
+  const { t } = useI18n();
+  const { run } = useActions();
+  const [holdSound] = useHoldSound();
+  if (holdSound === "sound" || settings.tracks.length === 0) {
+    return null;
+  }
+  return (
+    <Row label={t("hold.keep")}>
+      {settings.tracks.map((track) => {
+        const sounds = soundsWhileHeld(track);
+        const toggle = () =>
+          run(async () => {
+            await engine.setWhileHeld(id, track.name, !sounds);
+            await sequence.refresh();
+          });
+        return (
+          <label key={track.name} className="flex min-w-0 items-center gap-2" title={track.name}>
+            <input
+              type="checkbox"
+              className="size-4 shrink-0 accent-amber"
+              checked={sounds}
+              onChange={toggle}
+            />
+            <span className="truncate">{track.name.replace(/\.[^.]+$/, "")}</span>
+          </label>
+        );
+      })}
     </Row>
   );
 }

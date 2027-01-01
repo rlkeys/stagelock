@@ -16,8 +16,6 @@ import {
   Pencil,
   Play,
   Plus,
-  Redo2,
-  Repeat,
   Rows3,
   Save,
   Settings,
@@ -34,9 +32,6 @@ const ICONS = {
   play: Play,
   pause: Pause,
   stop: Square,
-  back: Undo2,
-  ahead: Redo2,
-  hold: Repeat,
   add: Plus,
   less: Minus,
   close: X,
@@ -81,6 +76,50 @@ export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
       fill={FILLED.includes(name) ? "currentColor" : "none"}
       aria-hidden
     />
+  );
+}
+
+/**
+ * Live Rescue, in one language: the vertical line is where a bar starts, with a flag if it has a
+ * marker, and the arrow is where the song goes. `mirror` turns going back into going ahead.
+ */
+const BACK = { width: 24, path: "M4 4v16M20 12H8.5m4.5-4.5L8.5 12l4.5 4.5" };
+const MARKER = {
+  width: 30,
+  path: "M11 4v16M27 12H15.5m4.5-4.5L15.5 12l4.5 4.5",
+  flag: "M11 4H3l2.2 3.2L3 10.4h8z",
+};
+const RESCUE: Record<
+  "previous" | "back" | "hold" | "release" | "ahead" | "next",
+  { width: number; path: string; flag?: string; mirror?: true }
+> = {
+  previous: MARKER,
+  back: BACK,
+  hold: { width: 30, path: "M3 4v16M27 4v16M20.3 12a5.3 5.3 0 1 1-1.7-3.9M19 4.6v3.8h-3.8" },
+  /** What the press does, as in Play and Pause. */
+  release: { width: 33, path: "M3 4v16M20 4v4.2M20 15.8V20M8.5 12H30m-4.5-4.5L30 12l-4.5 4.5" },
+  ahead: { ...BACK, mirror: true },
+  next: { ...MARKER, mirror: true },
+};
+
+export function RescueIcon({ name }: { name: keyof typeof RESCUE }) {
+  const { width, path, flag, mirror } = RESCUE[name];
+  return (
+    <svg
+      width={width}
+      height={24}
+      viewBox={`0 0 ${width} 24`}
+      className={mirror && "-scale-x-100"}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.9}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={path} />
+      {flag && <path d={flag} fill="currentColor" />}
+    </svg>
   );
 }
 

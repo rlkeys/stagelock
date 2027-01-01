@@ -12,7 +12,7 @@ import { useDraft, usePolled } from "../polling.ts";
 import { usePreference } from "../preferences.ts";
 import { lifeTone, live, mixer, sequence, useChannels } from "../status.ts";
 import { RouteSelect, useActions, useVolumeText, VolumeFader } from "../ui.tsx";
-import { folderName, gainToDb, MAX_DB, MIN_DB, routeExists } from "../units.ts";
+import { folderName, gainToDb, MAX_DB, MIN_DB, routeExists, soundsWhileHeld } from "../units.ts";
 import { Icon } from "./icons.tsx";
 import { levelAt } from "./waveform.ts";
 
@@ -101,15 +101,16 @@ export function Mixer({
               <div className={inRows ? LIST : STRIPS}>
                 {names.map((name) => {
                   const key = `${entry.id}:${name}`;
-                  const settings = tracks.find((track) => track.name === name)?.settings;
-                  return settings ? (
+                  const track = tracks.find((track) => track.name === name);
+                  return track ? (
                     <Track
                       key={key}
                       id={entry.id}
                       name={name}
-                      confirmed={settings}
+                      confirmed={track.settings}
+                      whileHeld={soundsWhileHeld(track)}
                       waveform={playing?.waveform ?? null}
-                      silenced={solo && !settings.solo}
+                      silenced={solo && !track.settings.solo}
                       songGain={entry.settings.gain}
                     />
                   ) : (
@@ -463,6 +464,7 @@ function Track({
   id,
   name,
   confirmed,
+  whileHeld,
   waveform,
   silenced,
   songGain,
@@ -470,6 +472,8 @@ function Track({
   id: number;
   name: string;
   confirmed: TrackSettings;
+  /** It goes on sounding while the song is held in silence. */
+  whileHeld: boolean;
   waveform: SongWaveform | null;
   /** By the solo of another track. */
   silenced: boolean;
@@ -512,7 +516,12 @@ function Track({
             onChange={(gain) => set({ gain })}
           />
           <Scale maxDb={MAX_DB} />
-          <TrackMeter name={name} waveform={waveform} gain={sounds ? gain * songGain : 0} />
+          <TrackMeter
+            name={name}
+            waveform={waveform}
+            gain={sounds ? gain * songGain : 0}
+            whileHeld={whileHeld}
+          />
         </>
       }
       volume={useVolumeText()(gain)}
@@ -545,17 +554,21 @@ function TrackMeter({
   name,
   waveform,
   gain,
+  whileHeld,
 }: {
   name: string;
   waveform: SongWaveform | null;
   gain: number;
+  whileHeld: boolean;
 }) {
   const { t } = useI18n();
-  const level = usePolled(live, ({ transport: { state, positionFrames, sampleRate } }) =>
-    waveform && state === "playing" && sampleRate && gain > 0
+  const level = usePolled(live, ({ transport }) => {
+    const { state, positionFrames, sampleRate, silenced } = transport;
+    const sounds = state === "playing" && gain > 0 && (whileHeld || !silenced);
+    return waveform && sampleRate && sounds
       ? levelAt(waveform, name, positionFrames / sampleRate) * gain
-      : 0,
-  );
+      : 0;
+  });
   return <Meter label={t("mixer.levelOf", { name })} level={level ?? 0} maxDb={MAX_DB} />;
 }
 

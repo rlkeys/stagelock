@@ -13,7 +13,7 @@ O StageLock toca o VS, a guia e o click de um show ao vivo, cada um em sua saíd
 - **Playback multipista** de stems em WAV, AIFF, FLAC e MP3, decodificados na memória antes de tocar, com volume, mute, solo e saída por pista. ASIO e WASAPI no Windows, CoreAudio no macOS.
 - **Sequência contínua:** cada música para no fim, emenda na próxima no frame exato, espera um tempo ou se sobrepõe a ela. As próximas músicas são carregadas em segundo plano.
 - **Click sintetizado** a partir de um mapa de andamento, com mudanças de compasso e de andamento, inclusive graduais, ou com os seus próprios sons.
-- **Resgate ao Vivo (Live Rescue):** quando o palco e as pistas se desencontram, segure os compassos atuais, volte ou avance, sempre no fim do compasso e sem perder o tempo.
+- **Resgate ao Vivo (Live Rescue):** quando o palco e as pistas se desencontram, segure os compassos atuais, volte ou avance, sempre no fim do compasso e sem perder o tempo. Um toque também vai para a marcação anterior ou a próxima, e um pedal, MIDI ou de teclado, faz tudo isso.
 - **Linha do tempo de cada música:** marcadores para ir direto a uma parte, paradas, trechos repetidos e mudanças de andamento, editados sobre a forma de onda.
 - **Tom de Vida:** um tom de 1 kHz em uma saída exclusiva, que silencia se o motor falhar, para chaveadores automáticos passarem ao computador reserva.
 - **Recuperação** quando a interface é desconectada: a música fica pausada onde parou.

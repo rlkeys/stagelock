@@ -3,7 +3,7 @@ import { type EntrySettings, type EntryStatus, engine, type OutputRoute } from "
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { sequence, useChannels, useSuggestRoute } from "../status.ts";
 import { Button, RouteSelect, useActions } from "../ui.tsx";
-import { folderName, isClickTrack, routeByName } from "../units.ts";
+import { folderName, isClickTrack, trackByName } from "../units.ts";
 import { Dialog } from "./Dialog.tsx";
 import { useReasons } from "./reasons.ts";
 
@@ -55,13 +55,15 @@ export function OutputsDialog({
   const [busy, setBusy] = useState(false);
   const saved = entry?.settings.tracks ?? [];
   const tracks = draft.names.map((name) => {
-    const settings = saved.find((track) => track.name === name)?.settings;
-    const before = routeByName(draft.previous?.tracks ?? [], name);
+    const known = saved.find((track) => track.name === name);
+    const settings = known?.settings;
+    const before = trackByName(draft.previous?.tracks ?? [], name)?.settings.output;
     // Only the first time: a track added later must not start to sound by itself.
     const first = saved.length === 0 ? suggest(before) : null;
     return {
       name,
       settings,
+      whileHeld: (known ?? trackByName(draft.previous?.tracks ?? [], name))?.whileHeld,
       route: chosen[name] ?? settings?.output ?? first,
       added: saved.length > 0 && !settings,
       inherited: first !== null && before !== undefined && !chosen[name],
@@ -78,10 +80,16 @@ export function OutputsDialog({
   async function accept() {
     setBusy(true);
     const done = await run(async () => {
-      const routed = tracks.flatMap(({ name, settings, route }) => {
+      const routed = tracks.flatMap(({ name, settings, whileHeld, route }) => {
         const muted = clickFrom === "app" && isClickTrack(name);
         return route
-          ? [{ name, settings: { gain: 1, muted, solo: false, ...settings, output: route } }]
+          ? [
+              {
+                name,
+                settings: { gain: 1, muted, solo: false, ...settings, output: route },
+                whileHeld,
+              },
+            ]
           : [];
       });
       // The settings of a missing file are kept, in case it comes back.

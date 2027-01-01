@@ -12,7 +12,7 @@ use super::clock::SongId;
 use super::timeline::Timeline;
 use crate::audio::click::ClickTrack;
 use crate::audio::loader::pcm::{Pcm, Sample};
-use crate::audio::loader::{Song, Stem};
+use crate::audio::loader::{MAX_TRACKS, Song, Stem};
 
 /// About +6 dB.
 pub const MAX_GAIN: f32 = 2.0;
@@ -158,24 +158,136 @@ pub struct Crossfade {
     pub to: u64,
     /// Length, counted up to the jump.
     pub frames: u64,
+    /// What sounds from the destination on.
+    pub into: Hush,
 }
 
 impl Crossfade {
-    /// Depends only on the position, not on the block size.
-    fn blend(&self, at: impl Fn(u64) -> f32, position: u64) -> f32 {
+    /// Depends only on the position, not on the block size. Each side has its own gain.
+    fn blend(&self, at: impl Fn(u64) -> f32, position: u64, before: f32, after: f32) -> f32 {
         let left = self.at.saturating_sub(position);
         let weight = (self.frames + 1).saturating_sub(left) as f32 / self.frames as f32;
         let incoming = self.to.checked_sub(left).map_or(0.0, &at);
-        at(position) * (1.0 - weight) + incoming * weight
+        at(position) * (1.0 - weight) * before + incoming * weight * after
+    }
+}
+
+/// How the tracks go silent while the operator holds a section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Silence {
+    /// Tracks that go on sounding, one bit each.
+    pub keep: u32,
+    /// Frames the others take to come back. Zero: at once.
+    pub rise: u32,
+}
+
+// Each track needs a bit in `Silence::keep`.
+const _: () = assert!(MAX_TRACKS <= u32::BITS as usize);
+
+/// What a hold does to the tracks now. The click of the show is never affected.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Hush {
+    #[default]
+    Open,
+    Silent(Silence),
+    /// Coming back, this many frames ago.
+    Rising(Silence, u32),
+}
+
+impl Hush {
+    pub fn advanced(self, frames: u64) -> Self {
+        match self {
+            Self::Rising(silence, done) => {
+                let done = u64::from(done) + frames;
+                match u32::try_from(done) {
+                    Ok(done) if done < silence.rise => Self::Rising(silence, done),
+                    _ => Self::Open,
+                }
+            }
+            other => other,
+        }
     }
 
-    fn sample(&self, channel: &Pcm, position: u64) -> f32 {
-        let at = |frame| {
-            let frame = usize::try_from(frame).ok();
-            let sample = frame.and_then(|frame| channel.get(frame));
-            sample.unwrap_or(0.0)
-        };
-        self.blend(at, position)
+    /// The hold is over: the tracks start to come back.
+    pub fn lifted(self) -> Self {
+        match self {
+            Self::Silent(silence) if silence.rise > 0 => Self::Rising(silence, 0),
+            Self::Silent(_) => Self::Open,
+            other => other,
+        }
+    }
+
+    /// As `lifted`, without a crossfade before it: takes at least this long, to avoid a pop.
+    pub fn interrupted(self, rise: u32) -> Self {
+        match self {
+            Self::Silent(silence) => Self::Silent(Silence {
+                rise: silence.rise.max(rise),
+                ..silence
+            })
+            .lifted(),
+            other => other,
+        }
+    }
+
+    /// Gain of a track this many frames ahead.
+    fn gain(self, track: usize, ahead: u32) -> f32 {
+        let keeps = |silence: Silence| silence.keep.checked_shr(track as u32).unwrap_or(0) & 1 == 1;
+        match self {
+            Self::Silent(silence) if !keeps(silence) => 0.0,
+            Self::Rising(silence, done) if !keeps(silence) => {
+                let done = done.saturating_add(ahead).saturating_add(1);
+                (done as f32 / silence.rise as f32).min(1.0)
+            }
+            _ => 1.0,
+        }
+    }
+}
+
+/// How a stretch of a track is read.
+#[derive(Clone, Copy)]
+struct Passage {
+    crossfade: Option<Crossfade>,
+    hush: Hush,
+    track: usize,
+}
+
+impl Passage {
+    /// The recording as it is.
+    fn is_plain(&self) -> bool {
+        self.crossfade.is_none() && (self.hush == Hush::Open || self.before(0) == 1.0)
+    }
+
+    fn is_silent(&self) -> bool {
+        let after = self
+            .crossfade
+            .map_or(0.0, |crossfade| self.after(&crossfade));
+        matches!(self.hush, Hush::Silent(_)) && self.before(0) == 0.0 && after == 0.0
+    }
+
+    fn before(&self, ahead: u32) -> f32 {
+        self.hush.gain(self.track, ahead)
+    }
+
+    fn after(&self, crossfade: &Crossfade) -> f32 {
+        crossfade.into.gain(self.track, 0)
+    }
+
+    /// `ahead` is counted from the start of the stretch.
+    fn sample(&self, at: impl Fn(u64) -> f32, position: u64, ahead: u32) -> f32 {
+        let before = self.before(ahead);
+        match &self.crossfade {
+            Some(crossfade) => crossfade.blend(at, position, before, self.after(crossfade)),
+            None => at(position) * before,
+        }
+    }
+}
+
+/// Silent past the end, since a stem may be shorter than the song.
+fn stored(channel: &Pcm) -> impl Fn(u64) -> f32 {
+    |frame| {
+        let frame = usize::try_from(frame).ok();
+        let sample = frame.and_then(|frame| channel.get(frame));
+        sample.unwrap_or(0.0)
     }
 }
 
@@ -198,6 +310,8 @@ pub struct Deck {
     click: Option<(Arc<ClickTrack>, TrackMix)>,
     /// Whatever its settings, the click does not sound.
     without_click: bool,
+    /// Advances with what is mixed.
+    pub hush: Hush,
     ramp_frames: u32,
 }
 
@@ -224,6 +338,7 @@ impl Deck {
             tracks,
             click,
             without_click: false,
+            hush: Hush::Open,
             ramp_frames,
         };
         deck.read_controls();
@@ -278,14 +393,29 @@ impl Deck {
         channels: usize,
         crossfade: Option<Crossfade>,
     ) {
-        for (track, stem) in self.tracks.iter_mut().zip(&self.song.stems) {
+        let hush = self.hush;
+        for (index, (track, stem)) in self.tracks.iter_mut().zip(&self.song.stems).enumerate() {
             let stem = Source::Stem(stem);
-            track.mix(stem, start, run, channels, crossfade, self.ramp_frames);
+            let passage = Passage {
+                crossfade,
+                hush,
+                track: index,
+            };
+            track.mix(stem, start, run, channels, passage, self.ramp_frames);
         }
         if let Some((click, track)) = &mut self.click {
             let click = Source::Click(click);
-            track.mix(click, start, run, channels, crossfade, self.ramp_frames);
+            let passage = Passage {
+                crossfade: crossfade.map(|crossfade| Crossfade {
+                    into: Hush::Open,
+                    ..crossfade
+                }),
+                hush: Hush::Open,
+                track: 0,
+            };
+            track.mix(click, start, run, channels, passage, self.ramp_frames);
         }
+        self.hush = hush.advanced(run.len().checked_div(channels).unwrap_or(0) as u64);
     }
 }
 
@@ -345,7 +475,7 @@ impl TrackMix {
         mut start: usize,
         mut run: &mut [f32],
         channels: usize,
-        crossfade: Option<Crossfade>,
+        mut passage: Passage,
         ramp_frames: u32,
     ) {
         while !run.is_empty() {
@@ -361,7 +491,7 @@ impl TrackMix {
             let Some((segment, tail)) = run.split_at_mut_checked(frames * channels) else {
                 return;
             };
-            self.add(source, start, segment, channels, crossfade);
+            self.add(source, start, segment, channels, passage);
             if self.remaining > 0 {
                 self.remaining = self.remaining.saturating_sub(frames as u32);
                 self.gain = self.gain_at(self.remaining);
@@ -370,6 +500,7 @@ impl TrackMix {
                     self.aim(ramp_frames);
                 }
             }
+            passage.hush = passage.hush.advanced(frames as u64);
             start = start.saturating_add(frames);
             run = tail;
         }
@@ -388,21 +519,20 @@ impl TrackMix {
         start: usize,
         segment: &mut [f32],
         channels: usize,
-        crossfade: Option<Crossfade>,
+        passage: Passage,
     ) {
         // An output the device does not have stays silent: diverting the guide or click to another
         // one could send them to the audience.
-        if !self.output.exists_on(channels) || (self.remaining == 0 && self.gain == 0.0) {
+        let silent = (self.remaining == 0 && self.gain == 0.0) || passage.is_silent();
+        if !self.output.exists_on(channels) || silent {
             return;
         }
+        let positions = (start as u64..).zip(0_u32..);
         let stem = match source {
             Source::Stem(stem) => stem,
             Source::Click(click) => {
-                let samples = (start as u64..).map(|position| {
-                    let sample = match crossfade {
-                        Some(crossfade) => crossfade.blend(|at| click.sample(at), position),
-                        None => click.sample(position),
-                    };
+                let samples = positions.map(|(position, ahead)| {
+                    let sample = passage.sample(|at| click.sample(at), position, ahead);
                     (sample, sample)
                 });
                 self.write(segment, channels, samples);
@@ -413,11 +543,11 @@ impl TrackMix {
             return;
         };
         let right = stem.channels.get(1).unwrap_or(left);
-        if let Some(crossfade) = crossfade {
-            let samples = (start as u64..).map(|position| {
+        if !passage.is_plain() {
+            let samples = positions.map(|(position, ahead)| {
                 (
-                    crossfade.sample(left, position),
-                    crossfade.sample(right, position),
+                    passage.sample(stored(left), position, ahead),
+                    passage.sample(stored(right), position, ahead),
                 )
             });
             self.write(segment, channels, samples);
@@ -659,6 +789,7 @@ mod tests {
                 at: 1100,
                 to: 200,
                 frames: 100,
+                into: Hush::Open,
             };
             assert_no_alloc::assert_no_alloc(|| {
                 deck.mix(700, plain, 2, None);

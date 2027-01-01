@@ -17,6 +17,8 @@ import { MeasurementsDialog } from "./MeasurementsDialog.tsx";
 import { Mixer } from "./Mixer.tsx";
 import { NowPlaying, SongLine } from "./NowPlaying.tsx";
 import { type Draft, OutputsDialog } from "./OutputsDialog.tsx";
+import { PedalDialog } from "./PedalDialog.tsx";
+import { usePedal } from "./pedal.ts";
 import type { Item } from "./plan.ts";
 import { useRescue } from "./rescue.ts";
 import { Setlist } from "./Setlist.tsx";
@@ -32,7 +34,7 @@ import { useSetlist } from "./useSetlist.ts";
 import { useWaveform } from "./waveform.ts";
 
 type Open =
-  | { kind: "tone" | "settings" | "interface" | "measurements" }
+  | { kind: "tone" | "settings" | "interface" | "measurements" | "pedal" }
   | { kind: "show"; panel: ShowPanel }
   | { kind: "song" | "timeline"; id: number }
   | { kind: "item"; item: Item }
@@ -57,7 +59,8 @@ export function Stage() {
   const index = song === null ? -1 : entries.findIndex(({ id }) => id === last);
   const entry = entries[index];
   const waveform = useWaveform(entry);
-  const rescue = useRescue();
+  const rescue = useRescue(entry);
+  const pedal = usePedal();
   const setlist = useSetlist(entries, entry?.id ?? null);
   // When the next song starts by itself, the callback is the first to know.
   useEffect(() => {
@@ -278,6 +281,7 @@ export function Stage() {
             <Controls
               entry={entry}
               rescue={rescue}
+              pedal={pedal}
               mixing={mixing}
               onMixer={() => setMixerChoice(mixing ? "closed" : "open")}
               onEscape={close}
@@ -289,7 +293,8 @@ export function Stage() {
           open?.kind === "item" ||
           open?.kind === "outputs" ||
           open?.kind === "interface" ||
-          open?.kind === "measurements") && (
+          open?.kind === "measurements" ||
+          open?.kind === "pedal") && (
           <div className="fixed inset-x-0 top-8.5 bottom-16 z-10 compact:bottom-13">
             <div className="absolute top-full left-0 h-16 w-(--side) bg-ink/75" />
             {open?.kind === "song" && (
@@ -332,6 +337,7 @@ export function Stage() {
             {open?.kind === "measurements" && (
               <MeasurementsDialog rescue={rescue} onClose={close} />
             )}
+            {open?.kind === "pedal" && <PedalDialog pedal={pedal} onClose={close} />}
           </div>
         )}
         {inPlace.menu}
@@ -341,6 +347,7 @@ export function Stage() {
             rescue={rescue}
             brightness={brightness}
             onBrightness={setBrightness}
+            onPedal={() => setOpen({ kind: "pedal" })}
             onMeasurements={() => setOpen({ kind: "measurements" })}
             onClose={close}
           />

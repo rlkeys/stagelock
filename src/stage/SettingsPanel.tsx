@@ -3,19 +3,21 @@ import { isLocale, LOCALES } from "../i18n/translate.ts";
 import { Button, Select, Slider } from "../ui.tsx";
 import { MAX_BRIGHTNESS, MIN_BRIGHTNESS } from "./brightness.ts";
 import { Line, Popover } from "./Popover.tsx";
-import { MOMENTS, type Rescue } from "./rescue.ts";
+import { HOLD_SOUNDS, MOMENTS, type Rescue } from "./rescue.ts";
 
 /** How this operator likes the app. Nothing here belongs to the show. */
 export function SettingsPanel({
   rescue,
   brightness,
   onBrightness,
+  onPedal,
   onMeasurements,
   onClose,
 }: {
   rescue: Rescue;
   brightness: number;
   onBrightness: (percent: number) => void;
+  onPedal: () => void;
   onMeasurements: () => void;
   onClose: () => void;
 }) {
@@ -47,6 +49,32 @@ export function SettingsPanel({
         </Line>
         <p className="text-soft text-xs">{t(`rescue.hint.${rescue.moment}`)}</p>
       </div>
+      <div className="flex flex-col gap-1.5">
+        <Line label={t("menu.hold")}>
+          <Select
+            aria-label={t("menu.hold")}
+            value={rescue.holdSound}
+            onChange={({ target }) => {
+              const chosen = HOLD_SOUNDS.find((sound) => sound === target.value);
+              if (chosen) {
+                rescue.setHoldSound(chosen);
+              }
+            }}
+          >
+            {HOLD_SOUNDS.map((sound) => (
+              <option key={sound} value={sound}>
+                {t(`hold.${sound}`)}
+              </option>
+            ))}
+          </Select>
+        </Line>
+        {rescue.holdSound !== "sound" && (
+          <p className="text-soft text-xs">{t("hold.silenceHint")}</p>
+        )}
+      </div>
+      <Line label={t("pedal.title")}>
+        <Button onClick={onPedal}>{t("pedal.open")}</Button>
+      </Line>
       <Line label={t("menu.brightness")}>
         <Slider
           className="w-28"

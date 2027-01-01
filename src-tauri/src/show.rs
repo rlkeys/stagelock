@@ -22,7 +22,7 @@ const RECOVERY: &str = "stagelock-recovery";
 /// Increase it only when older versions of the app could not read the file without losing
 /// something. Version 2 added the volume of each song and changed the click, now a single one for
 /// the whole show. Version 3 added songs that overlap.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 const AUTOSAVE: Duration = Duration::from_secs(1);
 
 #[derive(Debug, thiserror::Error)]
@@ -538,10 +538,12 @@ mod tests {
                 TrackEntry {
                     name: "Bateria é.wav".into(),
                     settings: track(OutputRoute::Pair(2)),
+                    while_held: None,
                 },
                 TrackEntry {
                     name: "guide.mp3".into(),
                     settings: track(OutputRoute::Mono(4)),
+                    while_held: None,
                 },
             ],
             at_end: AtEnd::ContinueAfter(96_000),
@@ -603,6 +605,7 @@ mod tests {
         let path = dir.join("tour.stage");
         let mut show = full(dir.path());
         show.songs[0].1.gain = 1.5;
+        show.songs[0].1.tracks[0].while_held = Some(true);
         show.songs[1].1.without_click = true;
         show.songs[1].1.at_end = AtEnd::Overlap(48_000);
         write_show(&path, &show).expect("save");
@@ -640,7 +643,7 @@ mod tests {
         let keeper = keeper(&dir.join("data"));
         add_song(&keeper);
         let good = encode(SHOW, StoredShow::new(&full(dir.path()), None)).expect("encode");
-        let newer = String::from_utf8_lossy(&good).replace("\"version\": 3", "\"version\": 4");
+        let newer = String::from_utf8_lossy(&good).replace("\"version\": 4", "\"version\": 5");
         type Check = fn(&ShowError) -> bool;
         let cases: [(&[u8], Check); 5] = [
             (&good[..good.len() / 2], |e| {

@@ -25,10 +25,10 @@ use clock::{EngineClock, SongId, Transport, TransportState};
 use health::{HealthStatus, OutputStats};
 use life_tone::{LEVEL_DB, LifeTone, LifeToneFault, LifeToneSettings, ToneGenerator};
 use master::{Master, OutputVolumes};
-use mixer::{Deck, MAX_GAIN, MAX_SONG_GAIN, MixControls, OutputRoute, TrackSettings};
+use mixer::{Deck, MAX_GAIN, MAX_SONG_GAIN, MixControls, OutputRoute, Silence, TrackSettings};
 use output::{OpenOutput, OutputError};
 pub use render::Renderer;
-use render::{Command, Jump, Queues, Retired, Upcoming};
+use render::{Command, Hold, Jump, Queues, Retired, Upcoming};
 use timeline::{Action, AtEnd, Repeat, Timeline, TimelineError};
 
 use crate::message::{Explain, Message};
@@ -155,6 +155,8 @@ pub struct TransportStatus {
     pub jump_scheduled: bool,
     /// Where the scheduled jump lands.
     pub jump_to: Option<u64>,
+    /// Some tracks are silent while a section is held.
+    pub silenced: bool,
     /// Master clock when the operator's last jump or repeat took effect.
     pub corrected_frames: Option<u64>,
 }
@@ -220,6 +222,15 @@ pub enum RescueMoment {
     Beat,
 }
 
+/// Silences the tracks while the operator holds some bars.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct HoldSilence {
+    /// Names of the tracks that go on sounding, such as the guide. The click of the show always does.
+    pub keep: Vec<String>,
+    /// The others come back over one bar, and not at once.
+    pub fade: bool,
+}
+
 /// Engine state for the watchdog.
 pub struct Probe {
     pub accepts_commands: bool,
@@ -279,6 +290,19 @@ impl SongSetup {
 
     pub fn stem_index(&self, name: &str) -> Option<usize> {
         self.song.stems.iter().position(|stem| stem.name == name)
+    }
+
+    /// `bar` is the length of the last bar being held.
+    fn silence(&self, wanted: &HoldSilence, bar: u64) -> Silence {
+        let kept = wanted.keep.iter().filter_map(|name| self.stem_index(name));
+        Silence {
+            keep: kept.fold(0, |keep, index| keep | 1 << index),
+            rise: if wanted.fade {
+                u32::try_from(bar).unwrap_or(u32::MAX)
+            } else {
+                0
+            },
+        }
     }
 }
 
@@ -1053,7 +1077,7 @@ impl Engine {
             &BeatGrid,
             u64,
             Option<(u64, u64)>,
-        ) -> Result<(u64, Option<Repeat>), EngineError>,
+        ) -> Result<(u64, Option<Hold>), EngineError>,
     ) -> Result<(), EngineError> {
         let (mut control, now) = self.synced();
         let (output, item) = control.output_for(song)?;
@@ -1067,9 +1091,8 @@ impl Engine {
             return Err(EngineError::OutOfSong);
         }
         if let Some(hold) = &hold {
-            timeline::check_repeat(hold, frames, output.sample_rate)?;
+            check_hold(hold, frames, output.sample_rate)?;
         }
-        let hold = hold.map(|section| (section.start, section.end));
         let jump = Jump { at, to, hold };
         control.schedule(song, jump)
     }
@@ -1096,14 +1119,17 @@ impl Engine {
 
     /// Repeats the last `bars` bars, including the current one, until `release_repeat`.
     ///
-    /// On the beat, the current bar starts again there.
+    /// On the beat, the current bar starts again there. With `silence`, the tracks go silent when
+    /// the song first goes back.
     pub fn hold_bars(
         &self,
         song: SongId,
         bars: u32,
         moment: RescueMoment,
+        silence: Option<&HoldSilence>,
     ) -> Result<(), EngineError> {
         if moment != RescueMoment::Bar {
+            let setup = Arc::clone(&self.control().output_for(song)?.1.setup);
             return self.jump_on_beat(song, |grid, beat, repeating| {
                 let bar = |bar| grid.bar_start(bar).ok_or(EngineError::OutOfSong);
                 // The end of a loop is also its start, which is the section being held.
@@ -1112,12 +1138,13 @@ impl Engine {
                     _ => beat,
                 };
                 let current = grid.bar_at(beat).ok_or(EngineError::OutOfSong)?;
-                let section = Repeat {
+                let (landing, end) = (bar(current)?, bar(current + 1)?);
+                let hold = Hold {
                     start: bar((current + 1).saturating_sub(bars.max(1) as usize))?,
-                    end: bar(current + 1)?,
-                    passes: None,
+                    end,
+                    silence: silence.map(|wanted| setup.silence(wanted, end - landing)),
                 };
-                Ok((bar(current)?, Some(section)))
+                Ok((landing, Some(hold)))
             });
         }
         let (mut control, now) = self.synced();
@@ -1129,14 +1156,16 @@ impl Engine {
         let first = next.saturating_sub(bars.max(1) as usize);
         let bar = |bar| click.grid.bar_start(bar).ok_or(EngineError::OutOfSong);
         let (start, end) = (bar(first)?, bar(next)?);
-        let repeat = Repeat {
+        let last = end - bar(next - 1)?;
+        let silence = silence.map(|wanted| item.setup.silence(wanted, last));
+        let hold = Hold {
             start,
             end,
-            passes: None,
+            silence,
         };
         let frames = item.setup.song.frames() as u64;
-        timeline::check_repeat(&repeat, frames, output.sample_rate)?;
-        output.send(Command::Hold { song, start, end })
+        check_hold(&hold, frames, output.sample_rate)?;
+        output.send(Command::Hold { song, hold })
     }
 
     /// End of the current bar and the number of the bar that starts there. If it is too close, the
@@ -1172,15 +1201,16 @@ impl Engine {
     pub fn hold(&self, song: SongId, start: u64, end: u64) -> Result<(), EngineError> {
         let (mut control, now) = self.synced();
         let (output, item) = control.output_for(song)?;
-        let repeat = Repeat {
+        let silence = None;
+        let hold = Hold {
             start,
             end,
-            passes: None,
+            silence,
         };
         let frames = item.setup.song.frames() as u64;
-        timeline::check_repeat(&repeat, frames, output.sample_rate)?;
+        check_hold(&hold, frames, output.sample_rate)?;
         check_notice(now, song, end, output.sample_rate)?;
-        output.send(Command::Hold { song, start, end })
+        output.send(Command::Hold { song, hold })
     }
 
     /// Leaves the repeated section at the end of the current pass.
@@ -1208,7 +1238,9 @@ impl Engine {
             .last_jump
             .filter(|(target, _)| activity.jump_scheduled && Some(*target) == song)
             .map(|(_, jump)| jump);
-        let section = self.0.clock.repeating().or(jump.and_then(|jump| jump.hold));
+        let hold = jump.and_then(|jump| jump.hold);
+        let section = self.0.clock.repeating();
+        let section = section.or(hold.map(|hold| (hold.start, hold.end)));
         TransportStatus {
             state: now.map_or(TransportState::Stopped, |now| now.state),
             song,
@@ -1225,6 +1257,7 @@ impl Engine {
             section: section.filter(|_| activity.repeating),
             jump_scheduled: activity.jump_scheduled,
             jump_to: jump.map(|jump| jump.to),
+            silenced: activity.silenced,
             corrected_frames: self.0.clock.corrected(),
         }
     }
@@ -1287,6 +1320,15 @@ fn check_notice(
     } else {
         Err(EngineError::TooLate)
     }
+}
+
+fn check_hold(hold: &Hold, song_frames: u64, sample_rate: u32) -> Result<(), TimelineError> {
+    let repeat = Repeat {
+        start: hold.start,
+        end: hold.end,
+        passes: None,
+    };
+    timeline::check_repeat(&repeat, song_frames, sample_rate)
 }
 
 fn check_click_gain(click: &TrackSettings) -> Result<(), EngineError> {
@@ -1845,8 +1887,18 @@ mod tests {
             (100_000, |e, s| e.jump_bars(s, -2, Bar), 144_000, 48_001),
             (100_000, |e, s| e.jump_bars(s, -9, Bar), 144_000, 1),
             (100_000, |e, s| e.jump_bars(s, 1, Bar), 144_000, 192_001),
-            (100_000, |e, s| e.hold_bars(s, 1, Bar), 144_000, 96_001),
-            (100_000, |e, s| e.hold_bars(s, 2, Bar), 144_000, 48_001),
+            (
+                100_000,
+                |e, s| e.hold_bars(s, 1, Bar, None),
+                144_000,
+                96_001,
+            ),
+            (
+                100_000,
+                |e, s| e.hold_bars(s, 2, Bar, None),
+                144_000,
+                48_001,
+            ),
             (
                 100_000,
                 |e, s| e.jump_to_bar_of(s, 47_000, Bar),
@@ -1855,7 +1907,12 @@ mod tests {
             ),
             // Less than 100 ms before the end of the bar, the next one is used.
             (140_000, |e, s| e.jump_bars(s, -1, Bar), 192_000, 144_001),
-            (140_000, |e, s| e.hold_bars(s, 1, Bar), 192_000, 144_001),
+            (
+                140_000,
+                |e, s| e.hold_bars(s, 1, Bar, None),
+                192_000,
+                144_001,
+            ),
         ];
         for (index, (at, rescue, end, expected)) in cases.into_iter().enumerate() {
             let engine = Engine::default();
@@ -1893,7 +1950,7 @@ mod tests {
                 renderer.process(&mut vec![0.0; frames * 2], 2);
             };
             run(1000);
-            engine.hold_bars(song, 1, Bar).expect("hold");
+            engine.hold_bars(song, 1, Bar, None).expect("hold");
             run(47_000 - left);
             engine.jump_bars(song, 1, Bar).expect("skip ahead");
             run(left + 1);
@@ -2023,14 +2080,20 @@ mod tests {
     fn a_hold_on_the_beat_starts_the_bar_again_and_repeats_it() {
         let mut stage = Stage::new(clicking_setup);
         stage.run(100_000);
-        stage.engine.hold_bars(stage.song, 1, Beat).expect("hold");
+        stage
+            .engine
+            .hold_bars(stage.song, 1, Beat, None)
+            .expect("hold");
         stage.run(8000);
         assert_eq!(stage.position(), 96_000);
         stage.run(48_000);
         assert_eq!(stage.position(), 96_000);
         // Holding again on the last beat of the loop changes nothing.
         stage.run(40_000);
-        stage.engine.hold_bars(stage.song, 1, Beat).expect("hold");
+        stage
+            .engine
+            .hold_bars(stage.song, 1, Beat, None)
+            .expect("hold");
         stage.run(8000 + 48_000);
         assert_eq!(stage.position(), 96_000);
         assert!(stage.engine.status().repeating);
@@ -2040,7 +2103,10 @@ mod tests {
         // and only then goes back, here by two bars.
         let mut stage = Stage::new(clicking_setup);
         stage.run(88_000);
-        stage.engine.hold_bars(stage.song, 2, Beat).expect("hold");
+        stage
+            .engine
+            .hold_bars(stage.song, 2, Beat, None)
+            .expect("hold");
         stage.run(55_000);
         assert_eq!(stage.position(), 143_000);
         stage.run(1000);
@@ -2054,7 +2120,10 @@ mod tests {
         for (left, wait) in [(8000, 8000), (1000, 13_000)] {
             let mut stage = Stage::new(clicking_setup);
             stage.run(50_000);
-            stage.engine.hold_bars(stage.song, 1, Bar).expect("hold");
+            stage
+                .engine
+                .hold_bars(stage.song, 1, Bar, None)
+                .expect("hold");
             stage.run(46_000 + 48_000 - left);
             stage.engine.jump_bars(stage.song, -1, Beat).expect("back");
             stage.run(wait);
@@ -2065,7 +2134,10 @@ mod tests {
         // In a loop of two bars, the beat of the next pass is behind the position.
         let mut stage = Stage::new(clicking_setup);
         stage.run(100_000);
-        stage.engine.hold_bars(stage.song, 2, Bar).expect("hold");
+        stage
+            .engine
+            .hold_bars(stage.song, 2, Bar, None)
+            .expect("hold");
         stage.run(40_000);
         stage.engine.jump_bars(stage.song, 1, Beat).expect("ahead");
         stage.run(4000 + 12_000);
@@ -2134,7 +2206,7 @@ mod tests {
             Err(EngineError::NoTempoMap)
         );
         assert_eq!(
-            engine.hold_bars(plain, 1, Bar),
+            engine.hold_bars(plain, 1, Bar, None),
             Err(EngineError::NoTempoMap)
         );
         assert_eq!(
@@ -2246,5 +2318,44 @@ mod tests {
         engine.cue(&clicking_setup(&engine)).expect("change");
         assert_eq!(run(None), reference);
         assert!(engine.life_tone_status().sounding);
+    }
+
+    /// 2 s per bar at 120 BPM: 96000 frames, with a beat every 24000.
+    fn four_four() -> Stage {
+        Stage::new(|engine| mapped_setup(engine, 48_000 * 60, &[tempo(0, 120.0, 4, 4)]))
+    }
+
+    #[test]
+    fn only_the_chosen_tracks_go_on_while_holding_in_silence() {
+        let silence = |keep: &[&str], fade| HoldSilence {
+            keep: keep.iter().map(|name| (*name).into()).collect(),
+            fade,
+        };
+        let stage = four_four();
+        let item = stage.engine.control().current.clone().expect("song");
+        // Its only track has no name.
+        let masks = [(&[""][..], 1), (&["other"], 0), (&[], 0)];
+        for (keep, mask) in masks {
+            let chosen = item.setup.silence(&silence(keep, false), 96_000);
+            assert_eq!((chosen.keep, chosen.rise), (mask, 0));
+        }
+        assert_eq!(item.setup.silence(&silence(&[], true), 96_000).rise, 96_000);
+
+        for moment in [Bar, Beat] {
+            let mut stage = four_four();
+            stage.run(10_000);
+            let silence = silence(&[], false);
+            let held = stage
+                .engine
+                .hold_bars(stage.song, 1, moment, Some(&silence));
+            held.expect("hold");
+            stage.run(1000);
+            assert!(!stage.engine.status().silenced);
+            stage.run(96_000);
+            assert!(stage.engine.status().silenced);
+            stage.engine.release_repeat().expect("release");
+            stage.run(96_000);
+            assert!(!stage.engine.status().silenced);
+        }
     }
 }

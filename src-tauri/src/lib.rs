@@ -1,5 +1,6 @@
 mod audio;
 mod message;
+mod pedal;
 mod settings;
 mod show;
 #[cfg(test)]
@@ -18,15 +19,17 @@ use audio::engine::life_tone::LifeToneSettings;
 use audio::engine::mixer::TrackSettings;
 use audio::engine::output::{OutputInfo, OutputRequest};
 use audio::engine::timeline::{Action, AtEnd};
-use audio::engine::{Engine, LifeToneStatus, LiveStatus, MixerStatus, RescueMoment};
+use audio::engine::{Engine, HoldSilence, LifeToneStatus, LiveStatus, MixerStatus, RescueMoment};
 use audio::loader;
 use audio::sequence::{
     EntryId, EntrySettings, Marker, Sequence, SequenceStatus, ShowClick, SongBeats, SongWaveform,
 };
 use audio::watchdog;
 use message::Message;
+use pedal::{Pedals, Press};
 use settings::{SavedOutput, Settings};
 use show::{ShowError, ShowKeeper, ShowStatus};
+use tauri::ipc::Channel;
 use tauri::{Manager, RunEvent, State, WebviewWindow, Wry};
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 
@@ -353,6 +356,17 @@ fn set_track(
     Ok(sequence.set_track(id, &name, settings)?)
 }
 
+/// Whether a track goes on sounding while its song is held in silence, from the next hold on.
+#[tauri::command(async)]
+fn set_while_held(
+    sequence: State<'_, Sequence>,
+    id: EntryId,
+    name: String,
+    sounds: bool,
+) -> Result<(), Message> {
+    Ok(sequence.set_while_held(id, &name, sounds)?)
+}
+
 /// Changes the volume of all the tracks of a song together, like `set_track`. The click keeps its
 /// own.
 #[tauri::command(async)]
@@ -429,17 +443,18 @@ fn jump_to_bar_of(engine: State<'_, Engine>, song: SongId, frame: u64) -> Result
     Ok(engine.jump_to_bar_of(song, frame, RescueMoment::Bar)?)
 }
 
-/// Repeats the last bars, including the current one, until `release_repeat`. Returns the same as
-/// `jump_bars`.
+/// Repeats the last bars, including the current one, until `release_repeat`, with every track or in
+/// `silence`. Returns the same as `jump_bars`.
 #[tauri::command]
 fn hold_bars(
     engine: State<'_, Engine>,
     song: SongId,
     bars: u32,
     moment: RescueMoment,
+    silence: Option<HoldSilence>,
 ) -> Result<u64, Message> {
     let arrived = engine.device_frames();
-    engine.hold_bars(song, bars, moment)?;
+    engine.hold_bars(song, bars, moment, silence.as_ref())?;
     Ok(arrived)
 }
 
@@ -459,6 +474,13 @@ fn release_repeat(engine: State<'_, Engine>) -> Result<(), Message> {
     Ok(engine.release_repeat()?)
 }
 
+/// Sends each press of a pedal on these MIDI ports to `screen`, which takes the place of the one
+/// before. Without `ports`, listens to all of them.
+#[tauri::command]
+fn listen_to_pedals(pedals: State<'_, Pedals>, ports: Option<Vec<String>>, screen: Channel<Press>) {
+    pedals.listen(ports, screen);
+}
+
 /// Position and levels, for the screen to follow.
 #[tauri::command(async)]
 fn live_status(engine: State<'_, Engine>) -> LiveStatus {
@@ -474,6 +496,7 @@ pub fn run() {
     let engine = Engine::default();
     let audio = AudioControl::spawn(engine.clone()).expect("failed to start audio control");
     let sequence = Sequence::spawn(engine.clone()).expect("failed to start preloading");
+    let pedals = Pedals::spawn().expect("failed to start the pedals");
     watchdog::spawn(engine.clone()).expect("failed to start the audio watchdog");
     #[cfg(windows)]
     audio::console::close_output_on_exit(audio.clone());
@@ -484,6 +507,7 @@ pub fn run() {
         .manage(audio.clone())
         .manage(engine)
         .manage(sequence.clone())
+        .manage(pedals)
         .invoke_handler(tauri::generate_handler![
             engine_info,
             list_audio_devices,
@@ -519,6 +543,7 @@ pub fn run() {
             go_to_song,
             go_to_marker,
             set_track,
+            set_while_held,
             set_song_gain,
             set_output_volumes,
             mixer_status,
@@ -533,6 +558,7 @@ pub fn run() {
             hold_bars,
             hold_section,
             release_repeat,
+            listen_to_pedals,
             live_status
         ])
         .build(tauri::generate_context!())

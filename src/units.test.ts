@@ -14,14 +14,15 @@ import {
   parseRoute,
   pendingOf,
   rescueTime,
-  routeByName,
   routeExists,
   routeKey,
   routesOf,
   severityOf,
   showName,
+  soundsWhileHeld,
   suggestRoute,
   tappedBpm,
+  trackByName,
 } from "./units.ts";
 
 test("converts the volume both ways, with silence at the bottom", () => {
@@ -71,6 +72,7 @@ const transport: TransportStatus = {
   repeating: false,
   jumpScheduled: false,
   section: null,
+  silenced: false,
   jumpTo: null,
   correctedFrames: null,
 };
@@ -216,8 +218,8 @@ test("a new song follows the outputs of the previous one", () => {
   const settings = { gain: 1, muted: false, solo: false, output: { pair: 2 } };
   const previous = [{ name: "Guide.wav", settings }];
 
-  expect(routeByName(previous, "guide.WAV")).toEqual({ pair: 2 });
-  expect(routeByName(previous, "drums.wav")).toBeUndefined();
+  expect(trackByName(previous, "guide.WAV")?.settings.output).toEqual({ pair: 2 });
+  expect(trackByName(previous, "drums.wav")).toBeUndefined();
   expect(suggestRoute({ pair: 2 }, 4, null)).toEqual({ pair: 2 });
   expect(suggestRoute(undefined, 4, null)).toEqual({ pair: 0 });
   // Never to 1-2, where the audience would hear it.
@@ -229,4 +231,12 @@ test("a new song follows the outputs of the previous one", () => {
 test("shows memory in MB up to 1 GB", () => {
   expect(formatBytes(86_400_000, String)).toBe("87 MB");
   expect(formatBytes(2_764_800_000, String)).toBe("2.8 GB");
+});
+
+test("the guide and the click go on while holding in silence, unless the operator says otherwise", () => {
+  const sounds = (name: string, whileHeld?: boolean) => soundsWhileHeld({ name, whileHeld });
+  expect(["Guide.wav", "click.wav", "Guia.mp3"].every((name) => sounds(name))).toBe(true);
+  expect(sounds("Drums.wav")).toBe(false);
+  expect(sounds("Drums.wav", true)).toBe(true);
+  expect(sounds("Guide.wav", false)).toBe(false);
 });

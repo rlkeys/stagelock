@@ -10,7 +10,7 @@ use rtrb::{Consumer, Producer};
 use super::clock::{Activity, EngineClock, SongId, Transport, TransportState};
 use super::life_tone::ToneGenerator;
 use super::master::Master;
-use super::mixer::{Crossfade, Deck};
+use super::mixer::{Crossfade, Deck, Hush, Silence};
 use super::timeline::{AtEnd, Repeat, fade_frames};
 
 /// A change may return the song that was waiting for the fade and then the one that was playing.
@@ -40,8 +40,7 @@ pub enum Command {
     /// Repeats a section until released, without changing the timeline.
     Hold {
         song: SongId,
-        start: u64,
-        end: u64,
+        hold: Hold,
     },
     /// Replaces the previous jump.
     ScheduleJump {
@@ -57,7 +56,16 @@ pub struct Jump {
     pub at: u64,
     pub to: u64,
     /// Section to repeat from the landing on, until released.
-    pub hold: Option<(u64, u64)>,
+    pub hold: Option<Hold>,
+}
+
+/// Section the operator repeats.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Hold {
+    pub start: u64,
+    pub end: u64,
+    /// From the first time it goes back.
+    pub silence: Option<Silence>,
 }
 
 /// Upcoming songs, in order.
@@ -134,14 +142,16 @@ struct RepeatProgress {
 struct LiveRepeat {
     start: u64,
     end: u64,
+    silence: Option<Silence>,
     released: bool,
 }
 
 impl LiveRepeat {
-    fn new((start, end): (u64, u64)) -> Self {
+    fn new(hold: Hold) -> Self {
         Self {
-            start,
-            end,
+            start: hold.start,
+            end: hold.end,
+            silence: hold.silence,
             released: false,
         }
     }
@@ -150,9 +160,11 @@ impl LiveRepeat {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TransitionKind {
     /// With the section to hold after it, if any.
-    Scheduled(Option<(u64, u64)>),
+    Scheduled(Option<Hold>),
     Live,
     Timeline,
+    /// Goes on past the end of a section held in silence, so the sound is already back there.
+    Leave,
 }
 
 /// Detours from the normal course of the song. A transport jump or another song discards them all.
@@ -170,7 +182,7 @@ struct Detours {
 
 impl Detours {
     /// Section to hold after a jump that has not landed yet.
-    fn pending_hold(&mut self) -> Option<&mut Option<(u64, u64)>> {
+    fn pending_hold(&mut self) -> Option<&mut Option<Hold>> {
         let hold = match &mut self.transition {
             Some((_, TransitionKind::Scheduled(hold))) => hold,
             _ => &mut self.scheduled.as_mut()?.hold,
@@ -369,8 +381,8 @@ impl Renderer {
                 self.release_repeat();
                 self.moved |= detoured && !self.is_detoured();
             }
-            Command::Hold { song, start, end } if self.is_current(song) => {
-                self.orders().live = Some(LiveRepeat::new((start, end)));
+            Command::Hold { song, hold } if self.is_current(song) => {
+                self.orders().live = Some(LiveRepeat::new(hold));
             }
             Command::ScheduleJump { song, jump } if self.is_current(song) => {
                 self.orders().scheduled = Some(jump);
@@ -510,7 +522,13 @@ impl Renderer {
                 || live.is_some_and(|live| !live.released)
                 || self.current_repeat().is_some_and(|r| self.will_repeat(&r)),
             jump_scheduled: scheduled.is_some() || jumping.is_some(),
+            silenced: self.jump.is_none() && self.is_hushed(),
         }
+    }
+
+    fn is_hushed(&self) -> bool {
+        let deck = self.deck.as_ref();
+        deck.is_some_and(|deck| matches!(deck.hush, Hush::Silent(_)))
     }
 
     /// Section containing the position that will repeat. If there are two, the one that ends first.
@@ -579,6 +597,9 @@ impl Renderer {
                 self.position = position;
                 self.moved = true;
                 self.detours = std::mem::take(&mut self.next_detours);
+                if let Some(deck) = &mut self.deck {
+                    deck.hush = Hush::Open;
+                }
             }
             if let Some(deck) = &mut self.deck {
                 deck.skip_ramps();
@@ -665,6 +686,8 @@ impl Renderer {
         *slot = self.tail.take().map(|tail| tail.deck);
         queue.next += 1;
         old.leave_click();
+        // It is no longer being held, and nothing would bring its sound back.
+        old.hush = old.hush.interrupted(self.fade_frames);
         self.tail = Some(Tail {
             deck: old,
             position: self.position,
@@ -776,6 +799,9 @@ impl Renderer {
     fn advance(&mut self, state: TransportState) {
         self.gain = 0;
         self.detours = Detours::default();
+        if let Some(deck) = &mut self.deck {
+            deck.hush = Hush::Open;
+        }
         let upcoming = self.upcoming.as_deref_mut();
         let more_pending = upcoming.as_ref().is_some_and(|queue| queue.more_pending);
         let next = upcoming.and_then(|queue| {
@@ -861,7 +887,10 @@ impl Renderer {
         let repeat = self.current_repeat();
         self.moved = false;
         if self.detours.transition.is_none() {
-            self.detours.transition = self.choose_transition();
+            self.detours.transition = self.choose_transition().map(|(crossfade, kind)| {
+                let into = self.hush_after(kind, crossfade.frames);
+                (Crossfade { into, ..crossfade }, kind)
+            });
         }
         let crossfade = self.detours.transition.map(|(crossfade, _)| crossfade);
         if let Some(deck) = &mut self.deck {
@@ -888,7 +917,10 @@ impl Renderer {
         if let Some((crossfade, kind)) = self.detours.transition.take_if(arrived) {
             self.position = crossfade.to;
             self.moved = true;
-            if kind != TransitionKind::Timeline {
+            if let Some(deck) = &mut self.deck {
+                deck.hush = crossfade.into;
+            }
+            if matches!(kind, TransitionKind::Scheduled(_) | TransitionKind::Live) {
                 let now = self.clock.device_frames() + self.produced + frames;
                 self.clock.set_corrected(now);
             }
@@ -901,10 +933,17 @@ impl Renderer {
                     let passes = &mut self.detours.repeat.passes;
                     *passes = passes.saturating_add(1);
                 }
+                TransitionKind::Leave => self.detours.live = None,
             }
         } else {
             let position = self.position;
             self.detours.live.take_if(|live| live.end <= position);
+        }
+        // Released too late for the crossfade that brings the sound back.
+        if self.detours.live.is_none()
+            && let Some(deck) = &mut self.deck
+        {
+            deck.hush = deck.hush.interrupted(self.fade_frames);
         }
         if self.current_repeat() != repeat {
             self.detours.repeat = RepeatProgress::default();
@@ -925,7 +964,12 @@ impl Renderer {
         // Shorter than usual if the order arrived, or a jump landed, close to the end.
         let begin = |at: u64, to: u64| {
             let frames = at.checked_sub(position)?;
-            (frames > 0 && frames <= fade && at > stop).then_some(Crossfade { at, to, frames })
+            (frames > 0 && frames <= fade && at > stop).then_some(Crossfade {
+                at,
+                to,
+                frames,
+                into: Hush::Open,
+            })
         };
 
         let scheduled = self.detours.scheduled;
@@ -950,15 +994,37 @@ impl Renderer {
         {
             return Some((crossfade, TransitionKind::Live));
         }
-        let repeat = self.current_repeat()?;
-        if !self.will_repeat(&repeat)
-            || overtaken(repeat.end, scheduled)
-            || overtaken(repeat.end, live.map(|live| live.end))
+        let repeat = self.current_repeat().filter(|repeat| {
+            self.will_repeat(repeat)
+                && !overtaken(repeat.end, scheduled)
+                && !overtaken(repeat.end, live.map(|live| live.end))
+        });
+        if let Some(repeat) = repeat
+            && let Some(crossfade) = begin(repeat.end, repeat.start)
         {
+            return Some((crossfade, TransitionKind::Timeline));
+        }
+        let left = self.detours.live.filter(|live| live.released)?;
+        let blocked = overtaken(left.end, scheduled) || overtaken(left.end, repeat.map(|r| r.end));
+        if blocked || !self.is_hushed() {
             return None;
         }
-        let crossfade = begin(repeat.end, repeat.start)?;
-        Some((crossfade, TransitionKind::Timeline))
+        Some((begin(left.end, left.end)?, TransitionKind::Leave))
+    }
+
+    /// Which tracks sound after a jump.
+    fn hush_after(&self, kind: TransitionKind, frames: u64) -> Hush {
+        let hush = self.deck.as_ref().map_or(Hush::Open, |deck| deck.hush);
+        let hush = hush.advanced(frames);
+        let live = self.detours.live;
+        let silence = match kind {
+            TransitionKind::Scheduled(hold) => hold.and_then(|hold| hold.silence),
+            TransitionKind::Live => live.and_then(|live| live.silence),
+            // Inside what the operator is holding.
+            TransitionKind::Timeline if live.is_some_and(|live| !live.released) => return hush,
+            TransitionKind::Timeline | TransitionKind::Leave => None,
+        };
+        silence.map_or_else(|| hush.lifted(), Hush::Silent)
     }
 
     /// Whether the timeline section containing the position will still go back to its start.
@@ -1883,7 +1949,16 @@ mod tests {
 
     fn hold(start: u64, end: u64) -> Command {
         let song = SongId::FIRST;
-        Command::Hold { song, start, end }
+        let hold = section(start, end, None);
+        Command::Hold { song, hold }
+    }
+
+    fn section(start: u64, end: u64, silence: Option<Silence>) -> Hold {
+        Hold {
+            start,
+            end,
+            silence,
+        }
     }
 
     fn schedule(at: u64, to: u64) -> Command {
@@ -1961,7 +2036,7 @@ mod tests {
             jump: Jump {
                 at,
                 to,
-                hold: Some((2000, 8000)),
+                hold: Some(section(2000, 8000, None)),
             },
         };
         // 5000 frames to the jump, 5000 to the end of the section and then full passes.
@@ -2082,8 +2157,7 @@ mod tests {
         rig.send(Command::Seek { song, frame: 5000 });
         rig.send(Command::Hold {
             song,
-            start: 0,
-            end: 5000,
+            hold: section(0, 5000, None),
         });
         rig.send(Command::ScheduleJump {
             song,
@@ -2115,6 +2189,7 @@ mod tests {
             wait: 0,
             repeating: true,
             jump_scheduled: true,
+            silenced: false,
         };
         assert_eq!(rig.clock.activity(), expected);
         rig.send(Command::ReleaseRepeat);
@@ -2135,8 +2210,7 @@ mod tests {
             let song = SongId::FIRST;
             rig.send(Command::Hold {
                 song,
-                start: 10_000,
-                end: 20_000,
+                hold: section(10_000, 20_000, None),
             });
             rig.send(Command::Play);
             rig.run(FADE + 15_000);
@@ -2161,8 +2235,7 @@ mod tests {
         )));
         rig.send(Command::Hold {
             song: SongId::FIRST,
-            start: 30_000,
-            end: 40_000,
+            hold: section(30_000, 40_000, None),
         });
         rig.send(Command::Play);
         rig.run(50_000);
@@ -2503,5 +2576,131 @@ mod tests {
             .chain((0..3).map(|beat| (66_000 + beat * 12_000, beat == 0)))
             .collect();
         assert_eq!(onsets(&rig.run(96_000)), expected);
+    }
+
+    /// One track that goes silent, on the left, and one that goes on, on the right.
+    fn hushed(level: f32, silence: Silence, start: u64, end: u64) -> (Rig, Command) {
+        let mut rig = Rig::new(None);
+        let to = |channel| TrackSettings {
+            output: OutputRoute::Mono(channel),
+            ..DEFAULT
+        };
+        let stems = vec![vec![vec![level; 60_000]]; 2];
+        rig.send(Command::Cue(Box::new(Deck::new(
+            SongId::FIRST,
+            song(stems),
+            Arc::new(MixControls::new(&[to(0), to(1)])),
+            Arc::default(),
+            None,
+        ))));
+        rig.send(Command::Play);
+        let hold = Command::Hold {
+            song: SongId::FIRST,
+            hold: section(start, end, Some(silence)),
+        };
+        (rig, hold)
+    }
+
+    /// Both channels, with each command applied on its exact frame.
+    fn run_both(
+        rig: &mut Rig,
+        block: usize,
+        total: usize,
+        commands: Vec<(usize, Command)>,
+    ) -> (Vec<f32>, Vec<f32>) {
+        let mut commands = commands.into_iter().peekable();
+        let (mut left, mut right) = (Vec::new(), Vec::new());
+        while left.len() < total {
+            let now = left.len();
+            while let Some((_, command)) = commands.next_if(|(at, _)| *at <= now) {
+                rig.send(command);
+            }
+            let next = commands.peek().map_or(total, |(at, _)| *at).min(total);
+            let mut out = vec![0.0; block.min(next - now) * 2];
+            assert_no_alloc(|| {
+                rig.renderer.take_commands();
+                rig.renderer.process(&mut out, 2);
+            });
+            left.extend(out.iter().step_by(2));
+            right.extend(out.iter().skip(1).step_by(2));
+        }
+        (left, right)
+    }
+
+    #[test]
+    fn a_hold_in_silence_starts_when_it_goes_back_and_ends_on_the_exact_frame() {
+        for (rise, block) in [(0, 64), (0, 441), (4000, 64), (4000, 441)] {
+            let silence = Silence { keep: 0b10, rise };
+            let (mut rig, hold) = hushed(1.0, silence, 2000, 8000);
+            // Goes back at 8000 and 14000; released in the third pass, which ends at 20000.
+            let commands = vec![(3000, hold), (15_000, Command::ReleaseRepeat)];
+            let (silenced, kept) = run_both(&mut rig, block, 30_000, commands);
+
+            assert!(kept.iter().all(|sample| (sample - 1.0).abs() < 1e-6));
+            assert_eq!(silenced[..8000 - FADE], [1.0; 8000 - FADE]);
+            assert!(silenced[8000..20_000 - FADE].iter().all(|s| *s == 0.0));
+            if rise == 0 {
+                // In full on the downbeat.
+                assert_eq!(silenced[20_000..], [1.0; 10_000]);
+            } else {
+                assert!(silenced[20_000 - 1] < 0.001);
+                assert!((silenced[22_000] - 0.5).abs() < 0.001);
+                assert_eq!(silenced[24_000..], [1.0; 6000]);
+            }
+            let step = largest_step(&silenced);
+            assert!(step <= 1.01 / FADE as f32, "step of {step}");
+        }
+    }
+
+    #[test]
+    fn a_hold_released_before_it_goes_back_is_never_silent() {
+        let silence = Silence { keep: 0, rise: 0 };
+        let (mut rig, hold) = hushed(1.0, silence, 2000, 8000);
+        let commands = vec![(3000, hold), (7000, Command::ReleaseRepeat)];
+        let (out, _) = run_both(&mut rig, 64, 12_000, commands);
+        assert_eq!(out, [1.0; 12_000]);
+    }
+
+    #[test]
+    fn whatever_ends_a_hold_in_silence_brings_the_sound_back_without_a_pop() {
+        let silence = Silence { keep: 0, rise: 0 };
+        let jump = |at, to| schedule(at, to);
+        let cases: [(&str, Vec<(usize, Command)>); 5] = [
+            ("jump", vec![(10_000, jump(5000, 20_000))]),
+            ("seek", vec![(10_000, seek(20_000))]),
+            (
+                "stop",
+                vec![(10_000, Command::Stop), (11_000, Command::Play)],
+            ),
+            // 1 and 100 frames before the end of the pass.
+            ("late release", vec![(13_999, Command::ReleaseRepeat)]),
+            ("release", vec![(13_900, Command::ReleaseRepeat)]),
+        ];
+        for (name, commands) in cases {
+            let (mut rig, hold) = hushed(1.0, silence, 2000, 8000);
+            let mut all = vec![(3000, hold)];
+            all.extend(commands);
+            let (out, _) = run_both(&mut rig, 64, 24_000, all);
+            assert_eq!(out[9000], 0.0, "{name}");
+            assert!(out.ends_with(&[1.0; 3000]), "{name}");
+            assert!(!rig.clock.activity().silenced, "{name}");
+            if !name.starts_with("stop") && !name.contains("release") {
+                let step = largest_step(&out);
+                assert!(step <= 1.01 / FADE as f32, "{name}: step of {step}");
+            }
+        }
+    }
+
+    #[test]
+    fn pausing_a_hold_in_silence_keeps_it_silent() {
+        let (mut rig, hold) = hushed(1.0, Silence { keep: 0, rise: 0 }, 2000, 8000);
+        let commands = vec![
+            (3000, hold),
+            (9000, Command::Pause),
+            (12_000, Command::Play),
+        ];
+        let (out, _) = run_both(&mut rig, 64, 30_000, commands);
+        assert!(out[8000..].iter().all(|sample| *sample == 0.0));
+        assert!(rig.clock.activity().silenced);
     }
 }

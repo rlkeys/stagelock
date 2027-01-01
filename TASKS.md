@@ -235,15 +235,12 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - Uncommitted idea: an action that jumps to a marker automatically.
   - **Decisions of 2026-12-31:** the song on stage is edited on its own timeline, with the right button, keys and dragging, and a dialog opens only for what needs more than a place. A separate, larger editor is only for a song that is not on stage, also while another one plays. The keys from 1 to 9 go to the markers. The point where the next song starts is chosen there too (2.4d). The BPM is typed, and its changes are dragged along the bars. The two uncommitted ideas were left out. The mixer got a layout in rows, now the default, and a button that gives more width to the outputs.
 
-- [ ] **2.6 Final Live Rescue:**
-  - Pedal and any adjustment to the buttons and shortcuts of 2.4c. Assess the ideas at the top of this file and how to undo a wrong correction.
-  - Idea to mature: silence while holding. A held bar sounds like a stuck recording, so Hold could mute the tracks until released. (Requested on 2026-12-30.)
-    - Choose per track what is muted: the operator may have the guide and the metronome as tracks, without the built-in click, and muting the metronome would leave the band without a reference.
-    - Choose how the sound comes back on release: with a fade or at once.
-    - Before deciding, compare with how other products do it and pick the defaults that suit the stage best.
-  - Idea to mature: a number of bars for each action (go back, hold and skip ahead), instead of one for all, and shortcuts to change it. (Requested on 2026-12-31.)
-  - Clearer buttons: even with text, "Go back" and "Skip ahead" can be read as the previous and the next song. Proposal: a visible title for the group, "Rescue" ("Resgate" or "Recuperação" in Portuguese), and buttons with only icons and tooltips. (Requested on 2026-12-31.)
-    - Without the text, the icons must not suggest another song, nor undo and redo, as the curved arrows of today do. Compare with showing the number of bars in the button itself, such as "−2" and "+2".
+- [x] **2.6 Final Live Rescue:** (Done on 2026-12-31, with the choices made by the user, and tried in the app with test songs, on WASAPI. Still to be tried by ear, on a real interface and with real pedals, above all a MIDI one, with the steps in `docs/manual-tests.md`.)
+  - Pedal that acts as a keyboard or MIDI: the app learns what each press does. Actions: play or pause, stop, previous marker, go back, hold or release, skip ahead and next marker.
+  - Optional silence while holding, off by default. The click of the show, the guide and the clicks among the tracks go on, and it can be changed for each track. The sound comes back at once or, by choice, over one bar.
+  - Five buttons with only icons and tooltips: previous marker, back 1 bar, hold, ahead 1 bar and next marker. Pressing one again before the jump moves one more.
+  - **Revised on 2027-01-01:** the first version had a number of bars for each action and a button to undo the last correction. In the app, the numbers looked like a number field, and the user doubted that anyone would use the undo, so both were removed.
+  - The ideas at the top of this file, such as the warning voice and the microphone, were left as ideas: Hold already keeps the current bars while the operator decides, and markers already take the band to a part.
 
 - [ ] **2.7 Audio Interface Settings:**
   - Output names: show the ones given by the driver next to the number, as other programs do. ASIO has them (`ASIOGetChannelInfo`), but `asio-sys` does not expose them: read them in the helper process that queries the drivers. WASAPI has no name for each output. (Requested on 2026-12-30.)
@@ -253,6 +250,8 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
 - [ ] **2.8 Large Shows and Live Changes:**
   - The size of the show must not be limited by RAM: only the current song and the upcoming ones that fit stay in memory. Test it with a setlist much larger than the memory.
   - Live order changes: measure the time to load a song out of sequence (the soak of 2.1c loaded 2175 songs in 30 min, against 3298 before the 24-bit storage: check whether the conversion is the cause) and, if it is long, keep an already converted version on disk.
+  - Uncommitted idea: leave a track of a song out of the show, without touching its file. Today it can only be muted, and still takes memory. (Requested on 2027-01-01.)
+  - Uncommitted idea: a clock of the show, between Stop and the Live Rescue buttons. It counts from the first Play to the end of the show, which the app cannot know for sure: decide what ends it. (Requested on 2027-01-01.)
 
 - [ ] **2.9 Phase 2 Acceptance:**
   - Rehearse a whole show from a saved setlist, with real songs and an operator: automatic joins, order changes, jumps to markers and Live Rescue.

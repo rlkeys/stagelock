@@ -1,25 +1,44 @@
-import { type ReactNode, useEffect, useEffectEvent } from "react";
-import { type EntryStatus, engine } from "../engine.ts";
+import { useEffect, useEffectEvent } from "react";
+import { type EntryStatus, engine, type PedalPress } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
-import type { TextKey } from "../i18n/translate.ts";
 import { usePolled } from "../polling.ts";
 import { live, mixer, useRunning, useTransport } from "../status.ts";
 import { Button, pressProps, useActions } from "../ui.tsx";
-import { Icon } from "./icons.tsx";
+import { Icon, RescueIcon } from "./icons.tsx";
+import {
+  actionOf,
+  isModifier,
+  keyTrigger,
+  type Pedal,
+  type PedalAction,
+  portsOf,
+  type Trigger,
+} from "./pedal.ts";
 import { markersInOrder } from "./plan.ts";
 import type { Rescue } from "./rescue.ts";
 
-const MAX_BARS = 32;
+const LOOKS = {
+  waiting: "bg-text text-ink",
+  held: "bg-amber text-ink",
+  leaving: "bg-key text-amber outline-2 outline-amber -outline-offset-2",
+  none: "bg-key enabled:hover:bg-key-up disabled:text-off",
+  marker: "bg-key text-marker enabled:hover:bg-key-up disabled:text-off",
+};
 
-/** What is used together, darker than the bar. */
-const GROUP = "flex shrink-0 items-center gap-1 rounded-panel bg-ink p-1";
-const STEP =
-  "grid size-7 place-items-center rounded-control enabled:hover:bg-key-up disabled:text-off compact:size-6";
+/** In the order they are on the screen. */
+const RESCUES = ["previous", "back", "hold", "ahead", "next"] as const;
+/** The markers have the numbers. */
+const KEYS = {
+  back: { key: "ArrowLeft", name: "stage.key.back" },
+  hold: { key: "ArrowDown", name: "stage.key.hold" },
+  ahead: { key: "ArrowRight", name: "stage.key.ahead" },
+} as const;
 
 /** Always in the same place, at the bottom of the screen. */
 export function Controls({
   entry,
   rescue,
+  pedal,
   mixing,
   onMixer,
   onEscape,
@@ -27,6 +46,7 @@ export function Controls({
   /** The one in the engine. */
   entry: EntryStatus | undefined;
   rescue: Rescue;
+  pedal: Pedal;
   /** The mixer is open. */
   mixing: boolean;
   onMixer: () => void;
@@ -37,10 +57,14 @@ export function Controls({
   const { run } = useActions();
   const song = useTransport("song");
   const running = useRunning();
-  const { available, bars, setBars, order } = rescue;
+  const { available, order } = rescue;
   const hasTempo = usePolled(mixer, ({ click }) => click !== null);
-  const hintOf = (name: TextKey, key: TextKey) =>
-    song !== null && !hasTempo ? t("rescue.needsMap") : `${t(name)} (${t(key)})`;
+  const keyOf = (action: keyof typeof KEYS) => {
+    const { key, name } = KEYS[action];
+    // The pedal may have taken the key for something else.
+    const taken = actionOf(pedal.bindings, { key }) ?? action;
+    return taken === action ? ` (${t(name)})` : "";
+  };
   const held = rescue.held || order?.kind === "hold";
   const change = (action: () => Promise<unknown>) => {
     void run(async () => {
@@ -54,8 +78,94 @@ export function Controls({
     }
   };
 
+  const actions: Record<PedalAction, () => void> = {
+    play: toggle,
+    stop: () => {
+      if (song !== null) {
+        change(engine.stop);
+      }
+    },
+    previous: rescue.goToPrevious,
+    back: rescue.back,
+    hold: rescue.hold,
+    ahead: rescue.ahead,
+    next: rescue.goToNext,
+  };
+
+  const needsTempo = song !== null && hasTempo === false;
+  const hasMarkers = entry !== undefined && entry.settings.markers.length > 0;
+  /** What a button does now, or what it needs. */
+  const hintOf = (action: (typeof RESCUES)[number]) => {
+    if (action === "previous" || action === "next") {
+      const name = rescue[action];
+      if (name !== null) {
+        return `${t(`rescue.${action}`)}: ${name}`;
+      }
+      if (entry && !hasMarkers) {
+        return t("rescue.noMarkers");
+      }
+      if (rescue.canGoToMarker) {
+        return t(action === "previous" ? "rescue.noPrevious" : "rescue.noNext");
+      }
+      return t(running && needsTempo ? "rescue.needsMap" : `rescue.${action}`);
+    }
+    if (needsTempo) {
+      return t("rescue.needsMap");
+    }
+    return `${t(action === "hold" && held ? "rescue.release" : `rescue.${action}`)}${keyOf(action)}`;
+  };
+  const lookOf = (action: (typeof RESCUES)[number]): keyof typeof LOOKS => {
+    if (action === "hold") {
+      return held ? "held" : rescue.leaving ? "leaving" : "none";
+    }
+    if (action === "previous" || action === "next") {
+      return order?.by === action ? "waiting" : "marker";
+    }
+    return order?.kind === action ? "waiting" : "none";
+  };
+  const isOff = (action: (typeof RESCUES)[number]) => {
+    if (action === "previous" || action === "next") {
+      return rescue[action] === null;
+    }
+    return !available && !(action === "hold" && held);
+  };
+
+  const press = useEffectEvent((trigger: Trigger) => {
+    const action = pedal.press(trigger);
+    if (action) {
+      actions[action]();
+    }
+  });
+  const playKey =
+    (actionOf(pedal.bindings, { key: " " }) ?? "play") === "play"
+      ? ` (${t("stage.key.play")})`
+      : "";
+  const learning = pedal.learning !== null;
+  const ports = JSON.stringify(portsOf(pedal.bindings));
+  useEffect(() => {
+    const onPress = (trigger: PedalPress) => press(trigger);
+    // Which one is the pedal is only known once it is pressed.
+    engine.listenToPedals(learning ? null : JSON.parse(ports), onPress).catch(() => {
+      // The warnings already tell that the engine does not answer.
+    });
+  }, [learning, ports]);
+
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const { target, key, repeat } = event;
+    const handled = () => {
+      // Even with the focus on a button, these keys always do the same.
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    if (learning) {
+      handled();
+      if (key === "Escape") {
+        pedal.learn(null);
+      } else if (!repeat && !isModifier(key)) {
+        press(keyTrigger(key));
+      }
+      return;
+    }
     // A menu closes first, by itself.
     if (key === "Escape" && !rescue.waiting && document.querySelector("[role=menu]")) {
       return;
@@ -66,20 +176,25 @@ export function Controls({
     if ((typing && key !== "Escape") || event.altKey || event.ctrlKey || event.metaKey) {
       return;
     }
+    if (key !== "Escape" && actionOf(pedal.bindings, keyTrigger(key))) {
+      handled();
+      if (!repeat) {
+        press(keyTrigger(key));
+      }
+      return;
+    }
     // The number each one has on the screen.
     const marker = /^[1-9]$/.test(key) && entry && markersInOrder(entry)[Number(key) - 1];
-    const actions: Record<string, () => void> = {
+    const shortcuts: Record<string, () => void> = {
       " ": toggle,
       ArrowLeft: rescue.back,
       ArrowRight: rescue.ahead,
       ArrowDown: rescue.hold,
       Escape: rescue.waiting ? rescue.cancel : onEscape,
     };
-    const action = marker ? () => rescue.goToMarker(marker.index, marker.name) : actions[key];
+    const action = marker ? () => rescue.goToMarker(marker.index, marker.name) : shortcuts[key];
     if (action) {
-      // Even with the focus on a button, these keys always do the same.
-      event.preventDefault();
-      event.stopPropagation();
+      handled();
       if (!repeat) {
         action();
       }
@@ -99,7 +214,7 @@ export function Controls({
         <button
           type="button"
           className={`grid h-12 w-24 shrink-0 place-items-center rounded-control disabled:bg-key disabled:text-off compact:h-11 compact:w-18 ${running ? "bg-mint/25 text-mint hover:bg-mint/35" : "bg-mint text-ink enabled:hover:brightness-110"}`}
-          title={`${t(running ? "transport.pause" : "transport.play")} (${t("stage.key.play")})`}
+          title={`${t(running ? "transport.pause" : "transport.play")}${playKey}`}
           aria-label={t(running ? "transport.pause" : "transport.play")}
           {...pressProps(toggle, song === null)}
         >
@@ -110,67 +225,30 @@ export function Controls({
           className="grid h-12 w-12 shrink-0 place-items-center rounded-control bg-key text-alert hover:bg-key-up disabled:text-off compact:h-11 compact:w-11"
           title={t("transport.stop")}
           aria-label={t("transport.stop")}
-          {...pressProps(() => change(engine.stop), song === null)}
+          {...pressProps(actions.stop, song === null)}
         >
           <Icon name="stop" />
         </button>
       </div>
-      <fieldset className={GROUP} aria-label={t("rescue.title")}>
-        <RescueButton
-          hint={hintOf("rescue.back", "stage.key.back")}
-          look={order?.kind === "back" ? "waiting" : null}
-          disabled={!available}
-          onPress={rescue.back}
-        >
-          <Icon name="back" />
-          {t("rescue.back")}
-        </RescueButton>
-        <RescueButton
-          hint={hintOf(held ? "rescue.release" : "rescue.hold", "stage.key.hold")}
-          look={held ? "held" : null}
-          disabled={!available && !held}
-          onPress={rescue.hold}
-        >
-          <Icon name="hold" />
-          {t(held ? "rescue.release" : "rescue.hold")}
-        </RescueButton>
-        <RescueButton
-          hint={hintOf("rescue.ahead", "stage.key.ahead")}
-          look={order?.kind === "ahead" ? "waiting" : null}
-          disabled={!available}
-          onPress={rescue.ahead}
-        >
-          {t("rescue.ahead")}
-          <Icon name="ahead" />
-        </RescueButton>
-        <span className="flex items-center px-2 compact:px-1" title={t("rescue.barsHint")}>
-          <button
-            type="button"
-            className={STEP}
-            aria-label={t("rescue.fewer")}
-            disabled={bars <= 1}
-            onClick={() => setBars(bars - 1)}
-          >
-            <Icon name="less" size={14} />
-          </button>
-          <output className="w-6 text-center font-semibold text-name">{bars}</output>
-          <button
-            type="button"
-            className={STEP}
-            aria-label={t("rescue.more")}
-            disabled={bars >= MAX_BARS}
-            onClick={() => setBars(bars + 1)}
-          >
-            <Icon name="add" size={14} />
-          </button>
-          {/* Both words take the same room, so nothing moves. */}
-          <span className="ml-1.5 grid text-soft">
-            <span className="invisible col-start-1 row-start-1">{t("rescue.bars")}</span>
-            <span className="col-start-1 row-start-1">
-              {t(bars === 1 ? "rescue.bar" : "rescue.bars")}
-            </span>
-          </span>
-        </span>
+      <fieldset
+        className="flex shrink-0 items-center gap-2 compact:gap-1.5"
+        aria-label={t("rescue.title")}
+      >
+        {RESCUES.map((action) => {
+          const releases = action === "hold" && held;
+          return (
+            <button
+              key={action}
+              type="button"
+              title={hintOf(action)}
+              aria-label={t(releases ? "rescue.release" : `rescue.${action}`)}
+              className={`grid h-12 w-14.5 place-items-center rounded-control compact:h-11 compact:w-12 ${LOOKS[lookOf(action)]}`}
+              {...pressProps(actions[action], isOff(action))}
+            >
+              <RescueIcon name={releases ? "release" : action} />
+            </button>
+          );
+        })}
       </fieldset>
       <Button
         className={`ml-auto h-10 px-4 compact:h-9 ${mixing ? "bg-key-up" : ""}`}
@@ -180,35 +258,5 @@ export function Controls({
         {t("mixer.title")}
       </Button>
     </div>
-  );
-}
-
-function RescueButton({
-  hint,
-  look,
-  disabled,
-  onPress,
-  children,
-}: {
-  hint: string;
-  look: "waiting" | "held" | null;
-  disabled: boolean;
-  onPress: () => void;
-  children: ReactNode;
-}) {
-  const colors = {
-    waiting: "bg-text text-ink",
-    held: "bg-amber text-ink",
-    none: "bg-key hover:bg-key-up disabled:bg-key/50 disabled:text-[#6d7386]",
-  }[look ?? "none"];
-  return (
-    <button
-      type="button"
-      title={hint}
-      className={`flex h-10 w-28 items-center justify-center gap-2 rounded-control font-semibold compact:h-9 compact:w-22 ${colors}`}
-      {...pressProps(onPress, disabled)}
-    >
-      {children}
-    </button>
   );
 }

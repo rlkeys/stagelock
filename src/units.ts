@@ -65,13 +65,13 @@ export function suggestRoute(
   return routeIsFree(before, channels, lifeTone) ? before : null;
 }
 
-/** Output of the track with this file name. Case does not matter, as in Windows. */
-export function routeByName(
+/** The track with this file name. Case does not matter, as in Windows. */
+export function trackByName(
   tracks: EntrySettings["tracks"],
   name: string,
-): OutputRoute | undefined {
+): EntrySettings["tracks"][number] | undefined {
   const wanted = name.toLowerCase();
-  return tracks.find((track) => track.name.toLowerCase() === wanted)?.settings.output;
+  return tracks.find((track) => track.name.toLowerCase() === wanted);
 }
 
 /** Identifies a route in a `<select>`. */
@@ -158,6 +158,14 @@ export function isClickTrack(name: string): boolean {
 /** Whether the name of a file says that it is the guide, which only the band hears. */
 export function isGuideTrack(name: string): boolean {
   return /(^|[^a-z])(guias?|guides?|cues?)([^a-z]|$)/.test(name.toLowerCase());
+}
+
+/** Whether a track goes on sounding while its song is held in silence: the band needs these. */
+export function soundsWhileHeld({
+  name,
+  whileHeld,
+}: Pick<EntrySettings["tracks"][number], "name" | "whileHeld">): boolean {
+  return whileHeld ?? (isClickTrack(name) || isGuideTrack(name));
 }
 
 /** Taps further apart than this start another count. */

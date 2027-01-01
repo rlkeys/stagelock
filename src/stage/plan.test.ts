@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import type { TempoChange } from "../engine.ts";
+import type { EntryStatus, TempoChange } from "../engine.ts";
 import {
   addChange,
   addMarker,
@@ -9,6 +9,7 @@ import {
   hasLooseRepeat,
   linesOf,
   moveItem,
+  neighborsOf,
   type Plan,
   plannedPasses,
   removeItem,
@@ -162,4 +163,27 @@ test("tells a prepared repeat from one of the operator", () => {
   expect(passes([6000, 14_000])).toBe(4);
   expect(passes([6000, 10_000])).toBeNull();
   expect(passes(null)).toBeNull();
+});
+
+test("finds the markers before and after a position", () => {
+  const marker = (name: string, seconds: number) => ({ name, at: seconds * 1000 });
+  // Bars 0, 2 and 5. The last one is a little before its bar.
+  const markers = [marker("C", 10.9), marker("A", 0.5), marker("B", 5)];
+  const entry = { seconds: 21.5, settings: { sampleRate: 1000, markers } } as EntryStatus;
+  const names = (seconds: number, grid = song.grid) => {
+    const { previous, next } = neighborsOf(entry, grid, seconds);
+    return [previous?.name, next?.name];
+  };
+  expect(names(0)).toEqual([undefined, "A"]);
+  expect(names(1)).toEqual([undefined, "B"]);
+  expect(names(4)).toEqual(["A", "B"]);
+  // In its first bar, a part is not the previous one yet.
+  expect(names(6.9)).toEqual(["A", "C"]);
+  expect(names(7)).toEqual(["B", "C"]);
+  expect(names(11)).toEqual(["B", undefined]);
+  expect(names(20)).toEqual(["C", undefined]);
+
+  // Stopped, the song goes to the exact place, so what counts is the time.
+  expect(names(0.5, null)).toEqual([undefined, "B"]);
+  expect(names(5.1, null)).toEqual(["B", "C"]);
 });

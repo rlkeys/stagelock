@@ -46,6 +46,8 @@ pub struct Activity {
     /// Inside a section that will repeat.
     pub repeating: bool,
     pub jump_scheduled: bool,
+    /// Some tracks are silent because a section is being held.
+    pub silenced: bool,
 }
 
 /// Only the callback writes, except when no output is open.
@@ -103,14 +105,16 @@ impl EngineClock {
     pub fn activity(&self) -> Activity {
         let packed = self.activity.load(Ordering::Relaxed);
         Activity {
-            wait: packed >> 2,
+            wait: packed >> 3,
             repeating: packed & 1 != 0,
             jump_scheduled: packed & 2 != 0,
+            silenced: packed & 4 != 0,
         }
     }
 
     pub(super) fn set_activity(&self, activity: Activity) {
-        let packed = (activity.wait << 2)
+        let packed = (activity.wait << 3)
+            | (u64::from(activity.silenced) << 2)
             | (u64::from(activity.jump_scheduled) << 1)
             | u64::from(activity.repeating);
         self.activity.store(packed, Ordering::Relaxed);
@@ -212,11 +216,12 @@ mod tests {
     #[test]
     fn activity_is_read_back() {
         let clock = EngineClock::default();
-        for (repeating, jump_scheduled) in [(true, false), (false, true)] {
+        for active in 0..3 {
             let activity = Activity {
                 wait: 1 << 40,
-                repeating,
-                jump_scheduled,
+                repeating: active == 0,
+                jump_scheduled: active == 1,
+                silenced: active == 2,
             };
             clock.set_activity(activity);
             assert_eq!(clock.activity(), activity);

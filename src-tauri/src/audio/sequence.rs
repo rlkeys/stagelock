@@ -55,6 +55,10 @@ pub struct TrackEntry {
     /// File name. By index, a missing file would send the guide to another track's output.
     pub name: String,
     pub settings: TrackSettings,
+    /// Whether it goes on sounding while the operator holds some bars in silence. `None`: not
+    /// chosen, so the screen decides by the name of the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub while_held: Option<bool>,
 }
 
 /// Click of the whole show. Each song only gives it the tempo.
@@ -1252,7 +1256,29 @@ impl Sequence {
                     None => stored.tracks.push(TrackEntry {
                         name: name.to_owned(),
                         settings,
+                        while_held: None,
                     }),
+                }
+                Ok(())
+            },
+        )
+    }
+
+    /// Whether a track goes on sounding while its song is held in silence. Applies from the next
+    /// hold on.
+    pub fn set_while_held(
+        &self,
+        id: EntryId,
+        name: &str,
+        sounds: bool,
+    ) -> Result<(), SequenceError> {
+        self.adjust(
+            id,
+            |_, _| Ok(()),
+            |stored| {
+                let track = stored.tracks.iter_mut().find(|track| track.name == name);
+                if let Some(track) = track {
+                    track.while_held = Some(sounds);
                 }
                 Ok(())
             },
@@ -1921,6 +1947,7 @@ mod tests {
                 solo: false,
                 output: OutputRoute::Mono(output),
             },
+            while_held: None,
         }
     }
 

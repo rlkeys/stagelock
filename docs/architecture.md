@@ -9,6 +9,7 @@ How StageLock is built and the decisions that are not obvious from the code. The
 - **`src-tauri/src/lib.rs`**: the commands the UI can call.
 - **`src-tauri/src/show.rs`**: the show file and the recovery copy.
 - **`src-tauri/src/settings.rs`**: the settings of this computer, such as the audio interface.
+- **`src-tauri/src/pedal.rs`**: the MIDI ports of the pedal. What each press does is chosen in the UI (`stage/pedal.ts`).
 - **`src-tauri/src/message.rs`**: errors and warnings for the operator, as codes the UI translates.
 - **`src-tauri/src/audio/`**:
   - `control.rs`: the `audio-control` thread, which owns the devices, opens the output and recovers it when it is lost.
@@ -53,6 +54,9 @@ How StageLock is built and the decisions that are not obvious from the code. The
   - Going back 1 means the last beat 1 before the jump, and skipping ahead 1, the first one after it. At the end of the bar, skipping ahead 1 skips a whole bar, which could not fix a stage that is less than a bar ahead. On a downbeat of the tracks, both move a whole bar.
   - Holding goes to the start of the current bar and repeats from there.
   - In a repeating section, a jump that falls after its end happens in the next pass.
+- **Holding in silence** is a choice of the operator, off by default: a held bar may sound like a stuck recording, but a band that leans on the tracks would lose them. The tracks go silent when the song first goes back, never in the middle of a bar, and come back in full on the downbeat or, by choice, over one bar.
+  - The click of the show always goes on. Each track has its own choice, saved with the song (`while_held`). Until it is made, the names of the files decide: the guide and the clicks go on.
+  - The tracks that go on are sent with the order to hold (`HoldSilence`), so a change only applies to the next one and nothing starts or stops in between.
 - The volume of a song (`EntrySettings::gain`) multiplies the volume of each of its tracks in the mixer. It does not change the click of the show, which is the same in every song. The engine takes up to about +12 dB, but its fader stops at +6 dB, like the ones of the tracks: two scales, one over the other, were confusing. A song saved above that keeps its volume until the fader is moved.
 - The master (`engine/master.rs`) is the volume of each physical output, after the mix and before the clipping limit. It only attenuates, and the life tone does not go through it. The volumes belong to the output number and survive a change of song or interface.
 - Lock order: show, sequence, then engine. Never the reverse.
@@ -63,7 +67,7 @@ How StageLock is built and the decisions that are not obvious from the code. The
 - The last interface opened is a setting of the app (`settings.json`, in its data folder), opened again at the next start. It is tried once, and never replaced by another one: that could send the guide to the audience. A second StageLock does not open it by itself, as that could interrupt the show of the first one.
 - Its extension is `.stage`.
 - If the file is gone, the show goes on from the recovery copy, with a warning, but Save asks where to put it: a file the operator deleted never comes back by itself.
-- It is JSON, with a format version. New fields are optional, and `tests/fixtures/show_v2.stage` must always open. The version only goes up when an older app would lose something by opening the file: it refuses to. Version 2 added the volume of each song and made the click a single one. Version 3 added songs that overlap. Files of version 1 are not converted: their songs open without a tempo, and the click without an output.
+- It is JSON, with a format version. New fields are optional, and `tests/fixtures/show_v2.stage` must always open. The version only goes up when an older app would lose something by opening the file: it refuses to. Version 2 added the volume of each song and made the click a single one. Version 3 added songs that overlap. Version 4 added the tracks that go on while holding in silence. Files of version 1 are not converted: their songs open without a tempo, and the click without an output.
 - Each folder is stored twice: from the folder of the show, which comes first, and in full. It opens after moving everything together or only the show.
 - Every write goes to a temporary file that then takes the place of the old one, and saving keeps the previous version in a `.bak` file.
 - Opening another show is refused while a song plays. One that is paused leaves the engine (`Engine::unload`), so Play can never sound a song of the previous show.
@@ -73,6 +77,14 @@ How StageLock is built and the decisions that are not obvious from the code. The
 ## Screen
 - Everything about the show comes from the backend, so reloading the screen loses nothing. Each status is only asked for again after the previous answer, and each fader sends one value at a time.
 - Space, the arrows, Esc and the numbers from 1 to 9, which go to the markers in the order they are heard, always do the same, whatever has the focus, except while typing a number: after pressing Go back with the mouse, Space must pause, not go back again.
+- The buttons of Live Rescue have only icons (`RescueIcon`): a line is where a bar starts, with a flag if it has a marker, and the arrow is where the song goes. Words were read as the previous and the next song, and curved arrows, as undo and redo. A number of bars for each action, with buttons to change it, looked like a number field and not like something to press in a hurry.
+  - Each one moves 1 bar. Pressed again while the jump waits, one more.
+  - Hold shows what the press does, like Play and Pause: while it repeats, the way out. After that, only its outline stays lit until the section ends.
+  - The previous marker is the start of the part being heard or, during its first bar, the part before. While the song plays, this is counted in bars, since jumps land on the start of one (`neighborsOf`, in `stage/plan.ts`).
+  - Undoing a correction was built and removed: it was not worth one more button. The opposite one corrects a mistake, and Esc cancels a jump that still waits.
+- A pedal (`stage/pedal.ts`) is either a keyboard, for the system, or MIDI, and any of its presses may be learned for an action. A key it takes no longer does what it did. It acts through the screen, like the buttons, so it follows the same choices.
+  - Only the MIDI ports in use are open, since a port may not be shared with other programs. All of them are, only while a press is being learned. They are searched for every 2 s, so a pedal that was disconnected comes back by itself.
+  - Two equal presses within 60 ms are one: a worn switch would hold and release at once.
 - The screen follows the show: when the next song starts by itself, the song that ended is no longer selected and the mixer shows the new one. Another song, selected to be prepared, stays.
 - Pressing a song in the list puts it on the stage if nothing plays, so it can be seen, edited and played. If another one was paused, a button goes back to it, at the same position. While a song plays, pressing another one only selects it, and the mixer shows it: the timeline and the controls always belong to what sounds. Nothing in the list starts a song, not even a double click, so that it never happens by accident: only Play does. One that is still loading goes to the stage when it is ready, unless something starts playing before.
 - Bars, beats and the length of a song come from the backend (`song_beats`), so the screen never works out the tempo map differently from the click.
@@ -122,7 +134,8 @@ Minimum versions checked on 2026-12-27. `Cargo.lock` and `pnpm-lock.yaml` are al
 - **Folder picker:** `tauri-plugin-dialog` 2, used only from Rust, so the UI needs no extra permission.
 - **Windows APIs:** `windows-sys` 0.61, to lower the loading priority, keep the screen on and pin the songs in memory.
 - **Real-time tests:** `assert_no_alloc` 1.1 (tests only, without the default feature, which disables it in release). The allocator is in `src/test_alloc.rs`.
-- **Network / Sync (Phase 4):** `rosc` 0.11 (OSC over UDP) and `midir` 0.11 (MIDI I/O), which may come earlier if the Live Rescue pedal (task 2.6) needs MIDI.
+- **MIDI:** `midir` 0.11, for the pedal and, in Phase 4, the synchronization.
+- **Network / Sync (Phase 4):** `rosc` 0.11 (OSC over UDP).
 - **Frontend / UI:** React 19, TypeScript 7, Vite 8, Tailwind CSS 4 (`@tailwindcss/vite`), Vitest 5, pnpm 12. High-contrast interface for the stage.
 - **Icons:** `lucide-react` 1 (ISC). Only the ones listed in `stage/icons.tsx` go into the app.
 - **JS lint / formatting:** Biome 2 (`typescript-eslint` does not support TypeScript 7 yet).

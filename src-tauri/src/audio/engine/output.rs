@@ -322,7 +322,7 @@ mod tests {
     use crate::audio::engine::life_tone::LifeToneSettings;
     use crate::audio::engine::mixer::{OutputRoute, TrackSettings};
     use crate::audio::engine::timeline::AtEnd;
-    use crate::audio::engine::{ClickSetup, Engine};
+    use crate::audio::engine::{ClickSetup, Engine, HoldSilence, RescueMoment};
     use crate::audio::loader::pcm::{Pcm, stored};
     use crate::audio::loader::priority::LowPriority;
     use crate::audio::loader::test_files::{TempDir, write_wav};
@@ -830,7 +830,17 @@ mod tests {
                         let status = engine.status();
                         let start = status.position_frames;
                         let end = start + 2 * u64::from(request.sample_rate);
-                        engine.hold(status.song.expect("song"), start, end)
+                        let song = status.song.expect("song");
+                        // Half of them in silence, which then comes back with a fade.
+                        if actions % 16 == 6 {
+                            let silence = HoldSilence {
+                                keep: Vec::new(),
+                                fade: true,
+                            };
+                            engine.hold_bars(song, 1, RescueMoment::Beat, Some(&silence))
+                        } else {
+                            engine.hold(song, start, end)
+                        }
                     }
                     7 => {
                         let status = engine.status();

@@ -2,7 +2,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { expect, test, vi } from "vitest";
 import { engine } from "./engine.ts";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue(null) }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn().mockResolvedValue(null),
+  Channel: class {},
+}));
 
 const backend = import.meta.glob<string>("../src-tauri/src/lib.rs", {
   query: "?raw",

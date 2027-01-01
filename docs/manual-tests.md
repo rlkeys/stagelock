@@ -161,6 +161,28 @@ With the click on and a song whose bars you can count:
 3. With a guide that counts the bars, press Go back 1 many times, at any moment: the guide must always say "1" on the next beat, or on the one after if the press was almost on it. There must be no pops.
 4. Press Hold on your last beat: the bar starts again on your 1 and repeats until Release.
 
+### Live Rescue: bars, markers and silence
+
+With a song that has its tempo, a guide, some markers, and the click on:
+
+1. Press Go back once: the song goes back 1 bar at the end of the bar. Press it twice before the jump: it goes back 2, and the text at the top says so. Repeat with Skip ahead, and with "On the next beat". Esc cancels the jump.
+2. In the middle of a part, press the previous marker: the song goes to the start of the part. Press it during the first bar: it goes to the part before. Press the next marker twice before the jump: it goes two parts ahead. Repeat with the song stopped: it goes at once. Before the first marker and after the last one, the button is off.
+3. Press Hold: the button turns amber and shows the way out. Press it again: only its outline is amber until the bar ends, and the song goes on.
+4. In the settings, choose "Silence, back at once" and press Hold. The bar plays to its end, and from the first repeat on only the guide and the click sound. Release: everything comes back in full on the 1, without pops.
+5. Repeat with "Silence, back with a fade": the sound takes one bar to come back.
+6. In the settings of the song, choose the drums too: they go on in the next hold. Save, close and open the show: the choice is still there.
+7. While holding in silence, go to a marker, move on with Skip ahead, and press Stop and Play: the sound is always back.
+
+### Pedal
+
+Once with a pedal that acts as a keyboard, and once with a MIDI one. Without a pedal, any MIDI keyboard will do:
+
+1. In the settings, open Pedal, press Choose for Hold and press the pedal. Its name appears. With the dialog closed, each press holds or releases.
+2. Choose the same press for Go back: Hold loses it.
+3. Press the pedal twice, fast: nothing happens twice by itself from a single press.
+4. With a MIDI pedal, put another window in front: it still works. Unplug it and plug it back in: it works again within a few seconds.
+5. Close the app and open it again: the pedal does the same.
+
 ### Life tone
 
 1. With a free output, turn the tone on at -12 dBFS. Play, pause, stop and turn the master of the other outputs down: the tone must not change.

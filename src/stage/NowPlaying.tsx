@@ -69,6 +69,7 @@ function Next({
 }) {
   const { t, number } = useI18n();
   const { order, waiting, held } = rescue;
+  const silenced = useTransport("silenced");
   const gap = usePolled(live, ({ transport }) =>
     transport.state === "waiting" && transport.sampleRate
       ? Math.ceil(transport.waitFrames / transport.sampleRate)
@@ -102,7 +103,8 @@ function Next({
     return <span className="text-amber">{t("stage.repeating", { passes })}</span>;
   }
   if (held) {
-    return <span className="text-amber">{t("stage.held")}</span>;
+    const text = t(silenced ? "stage.heldSilent" : "stage.held");
+    return <span className="text-amber">{text}</span>;
   }
   if (ending && left) {
     return t("stage.ending", { name: ending, seconds: left });

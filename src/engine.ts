@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Message } from "./i18n/translate.ts";
 
 /** Mirrors `EngineInfo` in `src-tauri/src/audio/mod.rs`. */
@@ -96,6 +96,8 @@ export interface TransportStatus {
   jumpScheduled: boolean;
   /** Where the scheduled jump lands. */
   jumpTo: number | null;
+  /** Some tracks are silent while a section is held. */
+  silenced: boolean;
   correctedFrames: number | null;
 }
 
@@ -182,7 +184,8 @@ export type Action = { stop: { at: number } } | { repeat: Repeat };
 export interface EntrySettings {
   /** Volume of all the tracks together. The click keeps its own. */
   gain: number;
-  tracks: { name: string; settings: TrackSettings }[];
+  /** `whileHeld`: whether it sounds while held in silence. Without it, its name decides. */
+  tracks: { name: string; settings: TrackSettings; whileHeld?: boolean }[];
   tempo: TempoMap | null;
   /** The click of the show does not sound in this song. */
   withoutClick: boolean;
@@ -290,6 +293,21 @@ export interface ShowStatus {
 /** When a correction takes effect: at the end of the bar or on the next beat. */
 export type RescueMoment = "bar" | "beat";
 
+/** Silences the tracks while holding, except the ones in `keep` and the click of the show. */
+export interface HoldSilence {
+  keep: string[];
+  /** They come back over one bar, and not at once. */
+  fade: boolean;
+}
+
+/** Mirrors `Press` in `src-tauri/src/pedal.rs`. */
+export interface PedalPress {
+  port: string;
+  kind: "note" | "control" | "program";
+  channel: number;
+  number: number;
+}
+
 /** Commands in `src-tauri/src/lib.rs`. */
 export const engine = {
   info: () => invoke<EngineInfo>("engine_info"),
@@ -339,6 +357,9 @@ export const engine = {
   /** Any song: what is playing only changes if it is this one. */
   setTrack: (id: number, name: string, settings: TrackSettings) =>
     invoke<void>("set_track", { id, name, settings }),
+  /** Whether it goes on sounding while the song is held in silence. */
+  setWhileHeld: (id: number, name: string, sounds: boolean) =>
+    invoke<void>("set_while_held", { id, name, sounds }),
   setSongGain: (id: number, gain: number) => invoke<void>("set_song_gain", { id, gain }),
   /** Refused while the song plays, like `setSongTempo`. */
   setSongActions: (id: number, actions: Action[]) =>
@@ -369,8 +390,12 @@ export const engine = {
   /** Like `holdBars`, returns the master clock when the order arrived. */
   jumpBars: (song: number, bars: number, moment: RescueMoment) =>
     invoke<number>("jump_bars", { song, bars, moment }),
-  holdBars: (song: number, bars: number, moment: RescueMoment) =>
-    invoke<number>("hold_bars", { song, bars, moment }),
+  holdBars: (song: number, bars: number, moment: RescueMoment, silence: HoldSilence | null) =>
+    invoke<number>("hold_bars", { song, bars, moment, silence }),
   releaseRepeat: () => invoke<void>("release_repeat"),
   cancelJump: () => invoke<void>("cancel_jump"),
+
+  /** MIDI ports to listen to, or `null` for all. Takes the place of the previous call. */
+  listenToPedals: (ports: string[] | null, onPress: (press: PedalPress) => void) =>
+    invoke<void>("listen_to_pedals", { ports, screen: new Channel(onPress) }),
 };
