@@ -13,7 +13,7 @@ import {
   useVolumeText,
   VolumeFader,
 } from "../ui.tsx";
-import { addTap, folderName, formatBytes, gapOf, MAX_SONG_DB, tappedBpm } from "../units.ts";
+import { addTap, folderName, formatBytes, gapOf, MAX_DB, tappedBpm } from "../units.ts";
 import { Dialog } from "./Dialog.tsx";
 import { useReasons } from "./reasons.ts";
 
@@ -291,7 +291,7 @@ function Volume({ entry: { id, settings } }: { entry: EntryStatus }) {
           label={t("tracks.song")}
           className="flex-1"
           gain={gain}
-          maxDb={MAX_SONG_DB}
+          maxDb={MAX_DB}
           onChange={(gain) => run(() => change(gain))}
         />
         <span className="w-16 text-right">{text}</span>

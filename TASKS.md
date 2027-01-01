@@ -176,7 +176,7 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - Preparing a song has several steps (folder, outputs, click, volumes, what happens at the end), and it is easy to forget one. Rethink the flow, and show at a glance what is still missing in each song before the show, such as a song without a click or that stops at the end when the others go on. (Noted by the operator on 2026-12-30.)
   - Outputs of a new song: tracks with the same file name as in the previous song come with the same output in the panel of 1.8b, before falling back to 1-2.
   - Volume of each song, with room to go above 0 dB, to level songs recorded at different volumes while preparing the show. The output faders still stop at 0 dB: above it, loud stems would distort, and a bump on stage must not make anything louder than what was prepared. (Decided on 2026-12-30.)
-  - **Decisions of 2026-12-31:** all the steps of a song open right below it in the list, which shows how each one was left. A song is only pointed out for having no click (since 2.3b, no tempo), or for stopping, when it differs from the others. The volume of a song goes up to +12 dB and does not change the click.
+  - **Decisions of 2026-12-31:** all the steps of a song open right below it in the list, which shows how each one was left. A song is only pointed out for having no click (since 2.3b, no tempo), or for stopping, when it differs from the others. The volume of a song goes up to +12 dB (since 2.5, +6 dB on the screen, like the tracks) and does not change the click.
 
 - [x] **2.3b One Click for the Whole Show:** (Requested and done on 2026-12-31. Still to be tried in the app and on a real interface, with the steps in `docs/manual-tests.md`.)
   - The tempo belongs to the song and the click to the show: one sound, volume, mute and output for all the songs, instead of setting them again in each one.
@@ -212,7 +212,7 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
     - It has a minimum height, and scrolls vertically when the window is short.
   - **Live Rescue:** Go back, Hold and Skip ahead, with any number of bars, next to Play and Stop, always visible and always in the same place. The bar where the song will land and the held ones are outlined. When it acts (end of the bar or next beat) is in the settings.
   - **Song settings** (tempo, time signature, first beat, end, volume, click, tracks) in their own dialog, opened from the list, which never covers the show controls.
-  - **Mixer:** vertical faders with meters, mute, solo and output. The song is the parent of its tracks, in a group with its name, and the click and the masters are in another, fixed on the right. The tracks scroll. It opens by default when the window is tall enough.
+  - **Mixer:** faders with meters, mute, solo and output, in rows or, if the operator prefers, in columns (since 2026-12-31: in columns, long names were cut). The song is the parent of its tracks, in a group with its name, and the click and the masters are in another, fixed on the right. The tracks scroll. It opens by default when the window is tall enough.
   - **Choosing the interface:** the first time the app opens, a dialog asks for the interface and the sample rate. "Cancel" closes it, for those who only want to prepare the show, and leaves a discreet warning that opens it again. It also opens by itself when the saved interface does not open at the start. Later it only opens from the warning or from the bar at the top: if the interface is lost during the show, the warning tells the reason, without getting in the way on stage. (Decided on 2026-12-31.)
   - **Bar at the top,** in place of the title bar of the system, for what belongs to the app: interface and life tone, always in sight, and the settings (Live Rescue moment, brightness, language and measurements). The file of the show is in the "⋯" next to its name, over the setlist, with shortcuts (Ctrl+N, Ctrl+O, Ctrl+S). (Decided on 2026-12-31.)
   - Shortcuts: Space, Left, Right, Down (hold and release) and Esc. The pedal is in 2.6.
@@ -233,7 +233,7 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - Each song has its own timeline, with markers, actions (stop, repeat section) and an editable tempo envelope, snapped to the bar grid.
   - Buttons and shortcuts to jump straight to a marker (chorus, ending). While the song is playing, the jump follows the rule at the top of this file: at the end of the bar or, if the operator chooses, on the next beat.
   - Uncommitted idea: an action that jumps to a marker automatically.
-  - **Decisions of 2026-12-31:** the song on stage is edited on its own timeline, with the right button, keys and dragging, and a dialog opens only for what needs more than a place. A separate, larger editor is only for a song that is not on stage, also while another one plays. The keys from 1 to 9 go to the markers. The point where the next song starts is chosen there too (2.4d). The BPM is typed, and its changes are dragged along the bars. The two uncommitted ideas were left out.
+  - **Decisions of 2026-12-31:** the song on stage is edited on its own timeline, with the right button, keys and dragging, and a dialog opens only for what needs more than a place. A separate, larger editor is only for a song that is not on stage, also while another one plays. The keys from 1 to 9 go to the markers. The point where the next song starts is chosen there too (2.4d). The BPM is typed, and its changes are dragged along the bars. The two uncommitted ideas were left out. The mixer got a layout in rows, now the default, and a button that gives more width to the outputs.
 
 - [ ] **2.6 Final Live Rescue:**
   - Pedal and any adjustment to the buttons and shortcuts of 2.4c. Assess the ideas at the top of this file and how to undo a wrong correction.
@@ -257,6 +257,8 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
 - [ ] **2.9 Phase 2 Acceptance:**
   - Rehearse a whole show from a saved setlist, with real songs and an operator: automatic joins, order changes, jumps to markers and Live Rescue.
   - Repeat the acceptance of 1.7 on this version (2 h, then 30 min under load) with the DUO-CAPTURE EX on ASIO at 320 frames. It has not been repeated since the changes of 1.7b to 1.8b.
+  - Try to show the tempo lane without scrolling when the timeline is short, by lowering the minimum height of the waveform (`WAVE`, in `stage/tape.ts`): with the mixer open, it may be left below what can be seen. (Requested on 2026-12-31.)
+  - Measure how smoothly the screen draws, with a release build, no other instance open and, if possible, a slow computer too. In development, with a second instance open, some frames took about 60 ms. (Noted on 2026-12-31.)
   - Include a long pause with little memory, on the real interface (task 2.1b; steps in `docs/manual-tests.md`).
   - Record the results in `docs/manual-tests.md`. Phase 3 only starts after approval.
 

@@ -39,6 +39,8 @@ The bar at the top has the interface, the life tone and the settings (the gear).
 5. Move the volumes quickly, and use mute and solo. There must be no pops, and the volume must stay where it was released.
 
 6. Drag the volume of a pair of outputs quickly, down to silence and back: both move together, without pops, and the other outputs do not change. Separate them with the button below and move only one.
+7. Press the button to the left of the name of the song, in the mixer: the tracks change between rows and columns, with the same volumes, and the sound does not change. Close the app and start it again: the layout is the same.
+8. In rows, with an interface of more than 4 outputs, press the button at the right end of the title "Show" while a song plays: the outputs get wider and the tracks narrower, without glitches in the sound. Move the volume of an output, then press the button again, at the same place: the widths go back.
 
 ### Remembered interface
 

@@ -53,7 +53,7 @@ How StageLock is built and the decisions that are not obvious from the code. The
   - Going back 1 means the last beat 1 before the jump, and skipping ahead 1, the first one after it. At the end of the bar, skipping ahead 1 skips a whole bar, which could not fix a stage that is less than a bar ahead. On a downbeat of the tracks, both move a whole bar.
   - Holding goes to the start of the current bar and repeats from there.
   - In a repeating section, a jump that falls after its end happens in the next pass.
-- The volume of a song (`EntrySettings::gain`, up to about +12 dB) multiplies the volume of each of its tracks in the mixer. It does not change the click of the show, which is the same in every song.
+- The volume of a song (`EntrySettings::gain`) multiplies the volume of each of its tracks in the mixer. It does not change the click of the show, which is the same in every song. The engine takes up to about +12 dB, but its fader stops at +6 dB, like the ones of the tracks: two scales, one over the other, were confusing. A song saved above that keeps its volume until the fader is moved.
 - The master (`engine/master.rs`) is the volume of each physical output, after the mix and before the clipping limit. It only attenuates, and the life tone does not go through it. The volumes belong to the output number and survive a change of song or interface.
 - Lock order: show, sequence, then engine. Never the reverse.
 
@@ -98,7 +98,10 @@ How StageLock is built and the decisions that are not obvious from the code. The
 - Pressing outside a small panel (`Popover`) closes it, and that press still counts: Stop never needs two.
 - The interface dialog opens by itself only at the start, when no interface was ever chosen or the last one does not open. If it is lost later, there is just a warning while the app reconnects: a dialog would cover the song in the middle of the show.
 - The meter of each track comes from its waveform, at the position being played and with the volumes applied: the engine only measures what leaves each output. The ones of the outputs are real.
-- The scale between a fader and its meter is for both, so they must stay aligned (`CAP`, in `Mixer.tsx`). When the window is short, the mixer and the waveform shrink: the controls must never leave the screen.
+- The mixer has two layouts (`InRows`, in `Mixer.tsx`), chosen by the operator and kept on this computer:
+  - In rows, the default, there is room for long names, and the volume of the song is next to its name. The scale is only for the fader, and the meter is small. With more than 2 pairs of outputs, they are in rows too, and a button gives them most of the width for a while.
+  - In columns, the scale between a fader and its meter is for both, so they must stay aligned (`CAP`).
+- When the window is short, the mixer and the waveform shrink: the controls must never leave the screen.
 - Changing the tempo in the settings of a song only replaces its first change: the others stay.
 - The interface dialog also lists what cannot be used now, with the reason only when it is chosen. It must be found again before it can be used.
 - The interface dialog has no buffer: it is asked for the default of the driver, which is set in its panel.

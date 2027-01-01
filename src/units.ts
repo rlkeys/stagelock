@@ -9,8 +9,6 @@ import type {
 /** At this level and below, the fader is silent. */
 export const MIN_DB = -60;
 export const MAX_DB = 6;
-/** Above 0 dB, to level songs recorded at different volumes. */
-export const MAX_SONG_DB = 12;
 
 export function gainToDb(gain: number): number {
   return gain > 0 ? Math.max(MIN_DB, 20 * Math.log10(gain)) : MIN_DB;

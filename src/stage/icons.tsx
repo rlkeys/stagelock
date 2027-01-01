@@ -1,6 +1,7 @@
 import {
   Check,
   CircleAlert,
+  Columns3,
   Copy,
   Ellipsis,
   FilePenLine,
@@ -8,6 +9,8 @@ import {
   FolderOpen,
   Link2,
   type LucideIcon,
+  Maximize2,
+  Minimize2,
   Minus,
   Pause,
   Pencil,
@@ -15,6 +18,7 @@ import {
   Plus,
   Redo2,
   Repeat,
+  Rows3,
   Save,
   Settings,
   SlidersHorizontal,
@@ -43,6 +47,10 @@ const ICONS = {
   closer: ZoomIn,
   farther: ZoomOut,
   link: Link2,
+  columns: Columns3,
+  rows: Rows3,
+  widen: Maximize2,
+  narrow: Minimize2,
   /** Something will not play. */
   error: TriangleAlert,
   /** Something may be missing. */

@@ -1,4 +1,4 @@
-import { type ComponentProps, type ReactNode, useState } from "react";
+import { type ComponentProps, createContext, type ReactNode, useContext, useState } from "react";
 import {
   type EntryStatus,
   engine,
@@ -9,11 +9,18 @@ import {
 } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { useDraft, usePolled } from "../polling.ts";
+import { usePreference } from "../preferences.ts";
 import { lifeTone, live, mixer, sequence, useChannels } from "../status.ts";
 import { RouteSelect, useActions, useVolumeText, VolumeFader } from "../ui.tsx";
-import { folderName, gainToDb, MAX_DB, MAX_SONG_DB, MIN_DB, routeExists } from "../units.ts";
+import { folderName, gainToDb, MAX_DB, MIN_DB, routeExists } from "../units.ts";
 import { Icon } from "./icons.tsx";
 import { levelAt } from "./waveform.ts";
+
+/** One channel per row, with room for long names, instead of one per column. */
+const InRows = createContext<"tracks" | "outputs" | null>(null);
+
+/** With more pairs of outputs than this, they take less room in rows too. */
+const MAX_COLUMNS = 2;
 
 /** A song over its tracks and, always in the same place, the click and the volume of each output. */
 export function Mixer({
@@ -29,77 +36,186 @@ export function Mixer({
   // Without the song in memory, the ones already configured.
   const names = (entry?.song?.stems ?? tracks).map(({ name }) => name);
   const solo = tracks.some(({ settings }) => settings.solo);
+  const [layout, setLayout] = usePreference("mixerLayout", ["rows", "columns"]);
+  const other = layout === "rows" ? "columns" : "rows";
   const click = usePolled(sequence, ({ click }) => click);
   const gains = usePolled(mixer, ({ outputGains }) => outputGains) ?? [];
   const pairs = gains.flatMap((_, first) =>
     first % 2 === 0 ? [{ first, gains: gains.slice(first, first + 2) }] : [],
   );
+  const inRows = layout === "rows";
+  const outputsInRows = inRows && pairs.length > MAX_COLUMNS;
+  const [wideOutputs, setWideOutputs] = useState(false);
+  const wide = outputsInRows && wideOutputs;
+  const width = wide ? "narrow" : "widen";
+  const note = playing ? undefined : t("tracks.notCurrent");
+  const tool = (
+    <button
+      type="button"
+      className="-ml-1.5 grid size-6 shrink-0 place-items-center rounded-control text-soft hover:bg-key-up hover:text-text"
+      title={t(`mixer.${other}`)}
+      aria-label={t(`mixer.${other}`)}
+      onClick={() => setLayout(other)}
+    >
+      <Icon name={other} size={14} />
+    </button>
+  );
   return (
     <section
       aria-label={t("mixer.title")}
-      className="flex h-84 min-h-56 justify-between gap-4 border-ink border-t bg-panel px-6 py-3.5 compact:h-72 compact:gap-3 compact:px-4 compact:py-2"
+      className="flex h-[clamp(21rem,50vh,44rem)] min-h-56 justify-between gap-4 border-ink border-t bg-panel px-6 py-3.5 compact:h-[clamp(18rem,45vh,44rem)] compact:gap-3 compact:px-4 compact:py-2"
     >
       {entry ? (
         <Group
           name={folderName(entry.folder)}
-          note={playing ? undefined : t("tracks.notCurrent")}
-          className="min-w-0"
+          className={inRows ? "@container min-w-0 max-w-5xl flex-1" : "min-w-0"}
           line={playing ? "bg-amber" : "bg-soft"}
+          tall={inRows}
+          header={
+            inRows ? (
+              <SongHeader
+                key={entry.id}
+                id={entry.id}
+                name={folderName(entry.folder)}
+                note={note}
+                confirmed={entry.settings.gain}
+                tool={tool}
+              />
+            ) : (
+              <div className="flex min-w-0 items-center gap-1.5 px-3">
+                {tool}
+                <h2 className="truncate font-semibold">{folderName(entry.folder)}</h2>
+                {note && <Note>{note}</Note>}
+              </div>
+            )
+          }
         >
-          <div className="flex shrink-0 rounded-bl-panel bg-key/70 px-3 py-2.5 compact:px-2 compact:py-1.5">
-            <SongVolume key={entry.id} id={entry.id} confirmed={entry.settings.gain} />
-          </div>
-          {/* Every track is under the song. */}
-          <div className={STRIPS}>
-            {names.map((name) => {
-              const key = `${entry.id}:${name}`;
-              const settings = tracks.find((track) => track.name === name)?.settings;
-              return settings ? (
-                <Track
-                  key={key}
-                  id={entry.id}
-                  name={name}
-                  confirmed={settings}
-                  waveform={playing?.waveform ?? null}
-                  silenced={solo && !settings.solo}
-                  songGain={entry.settings.gain}
-                />
-              ) : (
-                <Unrouted key={key} id={entry.id} name={name} />
-              );
-            })}
-          </div>
+          <InRows value={inRows ? "tracks" : null}>
+            <div className={inRows ? ROWS : "contents"}>
+              {!inRows && (
+                <div className="flex shrink-0 rounded-bl-panel bg-key/70 px-3 py-2.5 compact:px-2 compact:py-1.5">
+                  <SongVolume key={entry.id} id={entry.id} confirmed={entry.settings.gain} />
+                </div>
+              )}
+              {/* Every track is under the song. */}
+              <div className={inRows ? LIST : STRIPS}>
+                {names.map((name) => {
+                  const key = `${entry.id}:${name}`;
+                  const settings = tracks.find((track) => track.name === name)?.settings;
+                  return settings ? (
+                    <Track
+                      key={key}
+                      id={entry.id}
+                      name={name}
+                      confirmed={settings}
+                      waveform={playing?.waveform ?? null}
+                      silenced={solo && !settings.solo}
+                      songGain={entry.settings.gain}
+                    />
+                  ) : (
+                    <Unrouted key={key} id={entry.id} name={name} />
+                  );
+                })}
+              </div>
+            </div>
+          </InRows>
         </Group>
       ) : (
         <span />
       )}
-      <Group name={t("mixer.show")} className="max-w-1/2 shrink-0" line="bg-off">
-        <div className={STRIPS}>
-          {click && <Click confirmed={click} />}
-          {pairs.map(({ first, gains }) => (
-            <Master key={`${first}:${gains.length}`} first={first} confirmed={gains} />
-          ))}
-        </div>
+      <Group
+        name={t("mixer.show")}
+        className={outputsInRows ? `${SLIDE} ${wide ? WIDE : NARROW}` : "max-w-1/2 shrink-0"}
+        line="bg-off"
+        tall={inRows}
+        header={
+          <div className="flex min-w-0 flex-1 items-center justify-between px-3">
+            <h2 className="truncate font-semibold">{t("mixer.show")}</h2>
+            {/* At the edge that stays still, so pressing it again undoes it. */}
+            {outputsInRows && (
+              <button
+                type="button"
+                className="-mr-1.5 grid size-6 shrink-0 place-items-center rounded-control text-soft hover:bg-key-up hover:text-text"
+                title={t(`mixer.${width}`)}
+                aria-label={t(`mixer.${width}`)}
+                onClick={() => setWideOutputs(!wideOutputs)}
+              >
+                <Icon name={width} size={14} />
+              </button>
+            )}
+          </div>
+        }
+      >
+        <InRows value={outputsInRows ? "outputs" : null}>
+          <div className={outputsInRows ? ROWS : "contents"}>
+            <div className={outputsInRows ? LIST : STRIPS}>
+              {click && <Click confirmed={click} />}
+              {pairs.map(({ first, gains }) => (
+                <Master key={`${first}:${gains.length}`} first={first} confirmed={gains} />
+              ))}
+            </div>
+          </div>
+        </InRows>
       </Group>
     </section>
   );
 }
 
+/** Only the outputs have a width of their own: the song takes what is left. */
+const SLIDE =
+  "max-w-5xl shrink-0 transition-[width] duration-200 ease-out motion-reduce:transition-none";
+// Without `vw`, which would also make the width slide behind the window while it is resized.
+const NARROW = "w-[clamp(20rem,31%,30rem)] compact:w-70";
+const WIDE = "w-[calc(99%-clamp(18rem,34%,34rem))] compact:w-[calc(100%-18.25rem)]";
+
 const STRIPS =
   "flex min-w-0 gap-5 overflow-x-auto overflow-y-hidden px-4 py-2.5 compact:gap-3 compact:px-3 compact:py-1.5 [scrollbar-color:var(--color-off)_transparent] [scrollbar-width:thin]";
+
+const ROWS =
+  "min-w-0 flex-1 overflow-y-auto [scrollbar-color:var(--color-off)_transparent] [scrollbar-gutter:stable] [scrollbar-width:thin]";
+
+/** The rows share the height that is left, up to a limit. */
+const LIST = "flex min-h-full flex-col py-1";
+
+/** As short as it can be: the scale already tells the unit. */
+function RowVolume({ volume }: { volume: string | undefined }) {
+  const { t } = useI18n();
+  return (
+    <span className="whitespace-nowrap text-right text-soft text-xs" title={volume}>
+      {volume === t("tracks.silent") ? "-∞" : volume?.replace(/\s*dB$/, "")}
+    </span>
+  );
+}
+
+/** It gives way to the name of the song. */
+const Note = ({ children }: { children: string }) => (
+  <p className="min-w-0 truncate text-amber text-xs" title={children}>
+    {children}
+  </p>
+);
+
+/**
+ * The song, in the header, is aligned with its tracks. When the outputs take most of the
+ * width, and the song is too narrow, the tracks do not show where they go.
+ */
+const TRACK_COLUMNS =
+  "grid items-center gap-2 px-3 grid-cols-[minmax(0,1.8fr)_68px_minmax(80px,1fr)_32px_24px] @max-[24rem]:grid-cols-[minmax(0,1.8fr)_minmax(80px,1fr)_32px_24px]";
 
 /** Channels that belong together, under the name of what they belong to. */
 function Group({
   name,
-  note,
+  header,
   line,
+  tall,
   className,
   children,
 }: {
   name: string;
-  note?: string;
+  header: ReactNode;
   /** Color of the line on top. */
   line: string;
+  /** With room for a fader in the header. */
+  tall: boolean;
   className: string;
   children: ReactNode;
 }) {
@@ -109,16 +225,21 @@ function Group({
       className={`flex flex-col overflow-hidden rounded-panel bg-bar ${className}`}
     >
       <span className={`h-0.5 shrink-0 ${line}`} />
-      <header className="flex h-7 shrink-0 items-center gap-3 bg-key px-3 compact:h-6">
-        <h2 className="truncate font-semibold">{name}</h2>
-        {note && <p className="truncate text-amber text-xs">{note}</p>}
+      <header
+        className={`flex shrink-0 items-center bg-key ${tall ? "h-9 compact:h-8" : "h-7 compact:h-6"}`}
+      >
+        {header}
       </header>
       <div className="flex min-h-0 flex-1">{children}</div>
     </section>
   );
 }
 
-/** Name, output, fader and buttons, one above the other. */
+/** The scale is under the fader and, as in REAPER, a small meter stands next to both. */
+const ROW_FADER =
+  "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 [&>:last-child]:col-start-2 [&>:last-child]:row-span-2 [&>:last-child]:row-start-1";
+
+/** Name, output, fader and buttons, one above the other or, in rows, side by side. */
 function Strip({
   name,
   hint = name,
@@ -139,6 +260,53 @@ function Strip({
   volume?: string;
   buttons?: ReactNode;
 }) {
+  const rows = useContext(InRows);
+  if (rows) {
+    const title = (
+      <span
+        className={`truncate font-semibold ${off ? "opacity-50" : ""} ${alert ? "text-alert" : ""}`}
+        title={hint}
+      >
+        {name}
+      </span>
+    );
+    return (
+      <div
+        className={`max-h-11 min-h-8 flex-1 compact:min-h-7.5 ${off ? "[--cap:#5d6373]" : ""} ${
+          rows === "tracks"
+            ? TRACK_COLUMNS
+            : "grid grid-cols-[104px_minmax(0,1fr)_32px_24px] items-center gap-2 px-3"
+        }`}
+      >
+        {rows === "tracks" ? (
+          <>
+            {title}
+            <span className="@max-[24rem]:hidden">{route}</span>
+          </>
+        ) : (
+          // Only the click has an output to choose, and its name is short.
+          <span className="flex min-w-0 items-center gap-2 whitespace-nowrap">
+            {title}
+            <span className="min-w-0 flex-1 truncate empty:hidden">{route}</span>
+          </span>
+        )}
+        <div className={`${ROW_FADER} ${rows === "outputs" ? "[&>:last-child]:min-w-2.75" : ""}`}>
+          {fader}
+        </div>
+        <RowVolume volume={volume} />
+        {/* Mute over solo, as a single piece: side by side they would take room from the names. */}
+        <span
+          className={
+            rows === "tracks"
+              ? "my-0.5 flex flex-col gap-px self-stretch overflow-hidden rounded-control"
+              : "flex gap-1"
+          }
+        >
+          {buttons}
+        </span>
+      </div>
+    );
+  }
   return (
     <div
       className={`grid w-19 shrink-0 grid-rows-[18px_28px_minmax(40px,1fr)_16px_24px] gap-2.5 compact:gap-1.5 ${off ? "[--cap:#5d6373]" : ""}`}
@@ -170,13 +338,17 @@ function Toggle({
   onPress: () => void;
   children: ReactNode;
 }) {
+  const size =
+    useContext(InRows) === "tracks"
+      ? "w-full flex-1 text-[10px]"
+      : "h-6 flex-1 rounded-control text-xs";
   return (
     <button
       type="button"
       aria-label={label}
       title={label}
       aria-pressed={on}
-      className={`grid h-6 flex-1 place-items-center rounded-control font-semibold text-xs ${on ? `${color} text-ink` : "bg-key hover:bg-key-up"}`}
+      className={`grid place-items-center font-semibold leading-none ${size} ${on ? `${color} text-ink` : "bg-key hover:bg-key-up"}`}
       onClick={onPress}
     >
       {children}
@@ -186,10 +358,7 @@ function Toggle({
 
 /** Half of the cap of a fader: its middle never reaches the ends. The scale and the meters follow. */
 const CAP = 7;
-const MARKS = Array.from(
-  { length: (MAX_SONG_DB - MIN_DB) / 6 + 1 },
-  (_, step) => MAX_SONG_DB - 6 * step,
-);
+const MARKS = Array.from({ length: (MAX_DB - MIN_DB) / 6 + 1 }, (_, step) => MAX_DB - 6 * step);
 /** From here on, it is close to clipping. */
 const HOT_DB = -3;
 
@@ -200,8 +369,23 @@ const heightOf = (db: number, maxDb: number) => (db - MIN_DB) / (maxDb - MIN_DB)
 const placeOf = (db: number, maxDb: number) =>
   `calc(${CAP}px + (100% - ${2 * CAP}px) * ${heightOf(db, maxDb)})`;
 
-/** Between the fader and the meter, since it is for both. */
+/** Between the fader and the meter, since it is for both. In rows, it is only for the fader. */
 function Scale({ maxDb }: { maxDb: number }) {
+  if (useContext(InRows)) {
+    return (
+      <span aria-hidden className="ruler relative h-2 text-[8px] text-soft leading-none">
+        {MARKS.filter((db) => db <= maxDb).map((db) => (
+          <span
+            key={db}
+            className={`absolute top-0 -translate-x-1/2 ${db === 0 ? "text-text" : ""} ${db % 12 === 0 ? "" : "fine"} ${db % 24 === 0 ? "" : "half"}`}
+            style={{ left: placeOf(db, maxDb) }}
+          >
+            {db > 0 ? `+${db}` : db}
+          </span>
+        ))}
+      </span>
+    );
+  }
   return (
     <span
       aria-hidden
@@ -222,6 +406,17 @@ function Scale({ maxDb }: { maxDb: number }) {
 
 /** With a line at 0 dB, behind the cap. */
 function Fader(props: Omit<ComponentProps<typeof VolumeFader>, "className">) {
+  if (useContext(InRows)) {
+    return (
+      <span className="relative flex">
+        <span
+          className="absolute inset-y-0.5 w-px bg-off"
+          style={{ left: placeOf(0, props.maxDb) }}
+        />
+        <VolumeFader className="flat relative" {...props} />
+      </span>
+    );
+  }
   return (
     <span className="relative">
       <span
@@ -237,6 +432,7 @@ function Fader(props: Omit<ComponentProps<typeof VolumeFader>, "className">) {
 function Meter({ label, level, maxDb }: { label: string; level: number; maxDb: number }) {
   const db = gainToDb(level);
   const hot = `${100 * heightOf(HOT_DB, maxDb)}%`;
+  const inRows = useContext(InRows) !== null;
   return (
     // biome-ignore lint/a11y/useSemanticElements: <meter> cannot be animated with a transform
     <span
@@ -245,9 +441,9 @@ function Meter({ label, level, maxDb }: { label: string; level: number; maxDb: n
       aria-valuemin={MIN_DB}
       aria-valuemax={0}
       aria-valuenow={Math.min(0, Math.round(db))}
-      className="w-1.25"
+      className={`w-1.25 ${inRows ? "h-5.5" : ""}`}
       style={{
-        marginBlock: CAP,
+        marginBlock: inRows ? 0 : CAP,
         background: `linear-gradient(0deg, var(--color-mint) ${hot}, var(--color-amber) ${hot})`,
       }}
     >
@@ -393,7 +589,7 @@ function Unrouted({ id, name }: { id: number; name: string }) {
 }
 
 /** Over all of its tracks. It does not change the click, which is the same in every song. */
-function SongVolume({ id, confirmed }: { id: number; confirmed: number }) {
+function useSongVolume(id: number, confirmed: number) {
   const { t } = useI18n();
   const { run } = useActions();
   const [gain, change] = useDraft(
@@ -401,24 +597,64 @@ function SongVolume({ id, confirmed }: { id: number; confirmed: number }) {
     (gain) => engine.setSongGain(id, gain),
     sequence.refresh,
   );
+  const fader = (
+    <>
+      <Fader
+        label={t("tracks.song")}
+        gain={gain}
+        maxDb={MAX_DB}
+        onChange={(gain) => run(() => change(gain))}
+      />
+      <Scale maxDb={MAX_DB} />
+      <span className="w-1.25" />
+    </>
+  );
+  return { fader, volume: useVolumeText()(gain) };
+}
+
+/** Needs a `key` with the song. */
+function SongVolume({ id, confirmed }: { id: number; confirmed: number }) {
+  const { t } = useI18n();
   return (
-    <Strip
-      name={t("mixer.song")}
-      hint={t("tracks.songHint")}
-      fader={
-        <>
-          <Fader
-            label={t("tracks.song")}
-            gain={gain}
-            maxDb={MAX_SONG_DB}
-            onChange={(gain) => run(() => change(gain))}
-          />
-          <Scale maxDb={MAX_SONG_DB} />
-          <span className="w-1.25" />
-        </>
-      }
-      volume={useVolumeText()(gain)}
-    />
+    <Strip name={t("mixer.song")} hint={t("tracks.songHint")} {...useSongVolume(id, confirmed)} />
+  );
+}
+
+/** In rows, the volume of the song is next to its name. Needs a `key` with the song. */
+function SongHeader({
+  id,
+  name,
+  note,
+  confirmed,
+  tool,
+}: {
+  id: number;
+  name: string;
+  note: string | undefined;
+  confirmed: number;
+  tool: ReactNode;
+}) {
+  const { t } = useI18n();
+  const { fader, volume } = useSongVolume(id, confirmed);
+  return (
+    <InRows value="tracks">
+      {/* The same gutter as the list below, or the columns would not match. */}
+      <div className="min-w-0 flex-1 overflow-hidden [scrollbar-gutter:stable] [scrollbar-width:thin]">
+        <div className={TRACK_COLUMNS}>
+          <span className="col-span-2 flex min-w-0 @max-[24rem]:col-span-1 items-center gap-1.5">
+            {tool}
+            <h2 className="max-w-[calc(100%-1.5rem)] shrink-0 truncate font-semibold" title={name}>
+              {name}
+            </h2>
+            {note && <Note>{note}</Note>}
+          </span>
+          <div className={ROW_FADER} title={t("tracks.songHint")}>
+            {fader}
+          </div>
+          <RowVolume volume={volume} />
+        </div>
+      </div>
+    </InRows>
   );
 }
 
@@ -546,7 +782,7 @@ function Master({ first, confirmed }: { first: number; confirmed: number[] }) {
               />
             )}
             <Scale maxDb={0} />
-            <span className="flex gap-px">
+            <span className="flex justify-end gap-px">
               {outputs.map((output) => (
                 <OutputMeter key={output} output={output} />
               ))}

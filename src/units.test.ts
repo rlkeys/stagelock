@@ -9,7 +9,6 @@ import {
   gapOf,
   isClickTrack,
   MAX_DB,
-  MAX_SONG_DB,
   MIN_DB,
   type PendingRescue,
   parseRoute,
@@ -32,7 +31,6 @@ test("converts the volume both ways, with silence at the bottom", () => {
   expect(gainToDb(dbToGain(-12))).toBeCloseTo(-12);
   // The engine refuses more than 2.
   expect(dbToGain(MAX_DB)).toBeLessThanOrEqual(2);
-  expect(dbToGain(MAX_SONG_DB)).toBeLessThanOrEqual(4);
 });
 
 test("offers only outputs that exist, and recognizes each one", () => {

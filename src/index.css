@@ -75,6 +75,19 @@
   border-radius: 3px;
   background: linear-gradient(var(--color-ink) 0 0) center / 100% 2px no-repeat var(--cap, #a4a9b7);
 }
+/* The same cap, lying down. */
+.slider.flat {
+  width: 100%;
+}
+.slider.flat::-webkit-slider-runnable-track {
+  background: var(--color-ink);
+}
+.slider.flat::-webkit-slider-thumb {
+  width: 14px;
+  border-radius: 3px;
+  background: linear-gradient(var(--color-ink) 0 0) center / 2px 100% no-repeat var(--cap, #a4a9b7);
+  box-shadow: none;
+}
 
 /* Without room for a number every 6 dB, only one every 12. */
 .scale {
@@ -82,6 +95,26 @@
 }
 @container (height < 104px) {
   .scale .fine {
+    display: none;
+  }
+}
+
+/* Lying down, the numbers need more room between them: every 6, 12 or 24 dB. */
+.ruler {
+  container-type: inline-size;
+}
+@container (width < 210px) {
+  .ruler .fine {
+    display: none;
+  }
+}
+@container (width < 104px) {
+  .ruler .half {
+    display: none;
+  }
+}
+@container (width < 60px) {
+  .ruler * {
     display: none;
   }
 }
