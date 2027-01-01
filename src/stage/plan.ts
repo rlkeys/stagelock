@@ -35,9 +35,6 @@ export interface Song {
   grid: SongBeats | null;
 }
 
-export const SNAPS = ["bar", "beat", "off"] as const;
-export type Snap = (typeof SNAPS)[number];
-
 const NEW_REPEAT_BARS = 4;
 const NEW_REPEAT_SECONDS = 8;
 /** Beats and frames are rounded in different ways. */
@@ -87,13 +84,9 @@ export function neighborsOf(entry: EntryStatus, grid: SongBeats | null, seconds:
   };
 }
 
-/** Places something may stick to. `null`: anywhere. */
-export function linesOf({ grid, length }: Song, snap: Snap): number[] | null {
-  if (!grid || snap === "off") {
-    return null;
-  }
-  const lines = snap === "beat" ? grid.beats : grid.bars.map((bar) => grid.beats[bar] ?? length);
-  return [...lines, length];
+/** The start of each bar, where things stick. `null` without a tempo: anywhere. */
+export function linesOf({ grid, length }: Song): number[] | null {
+  return grid && [...grid.bars.map((bar) => grid.beats[bar] ?? length), length];
 }
 
 export function snapTo(seconds: number, lines: number[] | null): number {
@@ -169,11 +162,54 @@ export function tidyChanges(changes: TempoChange[]): TempoChange[] {
   return tidy;
 }
 
-/** Moves something to an instant. The plan comes back as it was if it cannot be there. */
+/** How much slower than the pointer things move with Ctrl. A pixel is more than a hundredth. */
+const FINE = 0.1;
+
+/** What holds something that is being dragged. */
+export interface Grip {
+  /** Of the pointer. */
+  x: number;
+  /** Where it would be if it did not stick. */
+  seconds: number;
+  /** Where it is. */
+  shown: number;
+  fine: boolean;
+}
+
+/** Ctrl. Not Shift: pressed a few times, it makes Windows offer Sticky Keys. */
+export const isFine = ({ ctrlKey, metaKey }: { ctrlKey: boolean; metaKey: boolean }) =>
+  ctrlKey || metaKey;
+
+/**
+ * Follows the pointer. Once `fine`, until the end of the drag: if the key was released before the
+ * button, it would jump back to the bar.
+ */
+export function dragged(
+  grip: Grip,
+  x: number,
+  scale: number,
+  fine: boolean,
+  stick: (seconds: number, free: boolean) => number,
+): Grip {
+  const slow = grip.fine || fine;
+  const from = slow && !grip.fine ? grip.shown : grip.seconds;
+  const seconds = from + ((x - grip.x) / scale) * (slow ? FINE : 1);
+  return { x, seconds, shown: stick(seconds, slow), fine: slow };
+}
+
+/**
+ * Moves something to an instant: exact on a beat and, anywhere else, in hundredths of a second. The
+ * first beat is always exact, since the bars come from it, and for the next song, it is how long it
+ * overlaps this one that is rounded. The plan comes back as it was if it cannot be there.
+ */
 export function moveItem(plan: Plan, item: Item, part: Part, seconds: number, song: Song): Plan {
   const { length } = song;
   const last = length - 1 / song.sampleRate;
-  const at = framesOf(Math.min(Math.max(seconds, 0), last), song);
+  const onLine = seconds === length || song.grid?.beats.includes(seconds);
+  const isFirstBeat = item.kind === "tempo" && item.index === 0;
+  const tidy = (value: number) => (onLine || isFirstBeat ? value : Math.round(value * 100) / 100);
+  const place = tidy(seconds);
+  const at = framesOf(Math.min(Math.max(place, 0), last), song);
   if (item.kind === "marker") {
     const marker = plan.markers[item.index];
     return marker
@@ -181,8 +217,9 @@ export function moveItem(plan: Plan, item: Item, part: Part, seconds: number, so
       : plan;
   }
   if (item.kind === "next") {
-    const overlap = framesOf(length, song) - at;
-    return at > 0 && overlap > 0 ? { ...plan, atEnd: { overlap } } : plan;
+    const overlap = framesOf(tidy(length - seconds), song);
+    const fits = at > 0 && overlap > 0 && overlap < framesOf(length, song);
+    return fits ? { ...plan, atEnd: { overlap } } : plan;
   }
   if (item.kind === "tempo") {
     return moveChange(plan, item.index, seconds, at, song);
@@ -196,7 +233,7 @@ export function moveItem(plan: Plan, item: Item, part: Part, seconds: number, so
       ? { ...plan, actions: replaced(plan.actions, item.index, { stop: { at } }) }
       : plan;
   }
-  const moved = moveRepeat(action.repeat, part, seconds, song);
+  const moved = moveRepeat(action.repeat, part, place, song);
   return moved ? { ...plan, actions: replaced(plan.actions, item.index, { repeat: moved }) } : plan;
 }
 

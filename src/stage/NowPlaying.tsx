@@ -3,7 +3,7 @@ import { type EntryStatus, engine, type SongBeats } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { usePolled } from "../polling.ts";
 import { live, sequence, useRunning, useTransport } from "../status.ts";
-import { folderName, gapOf } from "../units.ts";
+import { folderName, gapOf, rounded } from "../units.ts";
 import { Icon } from "./icons.tsx";
 import { type Item, markersInOrder, plannedPasses } from "./plan.ts";
 import type { Rescue } from "./rescue.ts";
@@ -121,7 +121,7 @@ function Next({
     <span
       className={`shrink-0 rounded-control px-1.5 font-semibold text-xs ${kind === "stop" ? "bg-key text-soft" : "bg-mint/25 text-mint"}`}
     >
-      {t(`stage.next.${kind}`, { seconds: number(Math.abs(gap)) })}
+      {t(`stage.next.${kind}`, { seconds: number(rounded(Math.abs(gap), 2)) })}
     </span>
   );
   // In the order it happens: a pause comes before the song. A long name is cut, but never the label.

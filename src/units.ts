@@ -266,6 +266,9 @@ export function formatBytes(bytes: number, number: (value: number) => string): s
     : `${number(Math.round(megabytes / 100) / 10)} GB`;
 }
 
+/** Only for what is shown: one song that starts on a bar of another has endless decimals. */
+export const rounded = (value: number, decimals: number) => Number(value.toFixed(decimals));
+
 export function folderName(folder: string): string {
   return folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder;
 }

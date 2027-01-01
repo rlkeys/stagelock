@@ -4,7 +4,7 @@ import { useI18n } from "../i18n/I18nProvider.tsx";
 import { usePolled } from "../polling.ts";
 import { live, sequence, useRunning, useTransport } from "../status.ts";
 import { Button } from "../ui.tsx";
-import { folderName, gapOf, severityOf } from "../units.ts";
+import { folderName, gapOf, rounded, severityOf } from "../units.ts";
 import { Icon } from "./icons.tsx";
 import { useReasons } from "./reasons.ts";
 import { clock } from "./timing.ts";
@@ -288,7 +288,9 @@ function Song({
         {name}
         {joins && gap !== 0 && (
           <span className="ml-1.5 font-normal text-xs text-soft">
-            {t(gap < 0 ? "stage.overlap" : "stage.gap", { seconds: format(Math.abs(gap)) })}
+            {t(gap < 0 ? "stage.overlap" : "stage.gap", {
+              seconds: format(rounded(Math.abs(gap), 2)),
+            })}
           </span>
         )}
       </button>

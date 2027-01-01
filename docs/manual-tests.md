@@ -111,7 +111,7 @@ Needs a song with its tempo, a guide and the click on. Edit it on the timeline o
 4. Change it to "Repeats until released": it only goes on after Release.
 5. Add a stop in the silence after a phrase: the song pauses there by itself, without a pop, and Play goes on from the same place.
 6. Add a tempo change where the song has one, move it to the right bar and enter its BPM. For a ritardando, mark the change before it as gradual. Listen to the click over the recording until the end.
-7. Add "Next song" where the next one should start and drag it: the seconds next to the name of the song, in the list, follow it, and the next song starts there.
+7. Add "Next song" where the next one should start and drag it: the seconds next to the name of the song, in the list, follow it, and the next song starts there. Dragged, it goes from bar to bar; with Ctrl, anywhere, slowly and in hundredths of a second: put it at exactly 6 s, by the number next to its name. Press Ctrl in the middle of a drag: it goes on from the same place, and still does after Ctrl is released. Repeat with a marker, a stop and a repeat, and press the waveform with Ctrl: the song goes to that exact place. In the settings of the song, only 2 decimal places can be typed.
 8. With the song playing, only the markers and the next song can change, and dragging on the waveform does nothing. Prepare another song in the meantime, with "Edit timeline…" in its settings: nothing changes in the sound.
 9. Drag the ruler sideways and then up and down, and use the wheel, with and without Ctrl: the view moves and zooms around the pointer. While the song plays, it follows the song again after 4 s.
 10. Paused, double-click the name of a marker, a repeat and a stop: the dialog of each one opens.

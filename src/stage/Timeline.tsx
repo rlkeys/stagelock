@@ -11,7 +11,7 @@ import type { EntryStatus, LiveStatus, SongWaveform } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { live, output } from "../status.ts";
 import type { InPlace } from "./InPlace.tsx";
-import { moveItem, type Plan, same } from "./plan.ts";
+import { dragged, type Grip, isFine, moveItem, type Plan, same } from "./plan.ts";
 import type { Rescue } from "./rescue.ts";
 import { useSigns } from "./signs.ts";
 import {
@@ -53,6 +53,7 @@ interface Drag {
   startX: number;
   /** Where what is being dragged was. */
   seconds: number;
+  grip: Grip;
   /** `null` until it moves. */
   plan: Plan | null;
 }
@@ -352,7 +353,7 @@ export function Timeline({
     if (element) {
       element.hidden = !event || running || inRuler(event);
       if (event && !element.hidden) {
-        const x = stick(secondsAt(event)) * tape.scale - before.current;
+        const x = stick(secondsAt(event), isFine(event)) * tape.scale - before.current;
         element.style.transform = `translate3d(${x}px, 0, 0)`;
       }
     }
@@ -369,14 +370,15 @@ export function Timeline({
     const flag = flagAt(event);
     if (flag) {
       event.currentTarget.setPointerCapture(event.pointerId);
-      setDrag({ flag, startX: event.clientX, seconds: placeOf(flag) ?? 0, plan: null });
+      const [x, seconds] = [event.clientX, placeOf(flag) ?? 0];
+      const grip = { x, seconds, shown: seconds, fine: false };
+      setDrag({ flag, startX: x, seconds, grip, plan: null });
     } else if (!running) {
       // While it plays, this would be a jump: those only come from what is meant for them.
-      sent.current = stick(secondsAt(event));
+      const target = stick(secondsAt(event), isFine(event));
+      sent.current = target;
       lookAt(before.current / tape.scale);
-      void rescue.goTo(
-        Math.round(stick(secondsAt(event)) * (live.get()?.transport.sampleRate ?? 0)),
-      );
+      void rescue.goTo(Math.round(target * (live.get()?.transport.sampleRate ?? 0)));
     }
   };
   const onPointerMove = (event: PointerEvent<HTMLElement>) => {
@@ -400,13 +402,12 @@ export function Timeline({
     const distance = event.clientX - drag.startX;
     if (!running && (drag.plan || Math.abs(distance) >= DRAG_START)) {
       const { item, part } = drag.flag;
-      const target = stick(drag.seconds + distance / tape.scale);
-      const moved = moveItem(inPlace.plan, item, part, target, song);
+      const grip = dragged(drag.grip, event.clientX, tape.scale, isFine(event), stick);
+      const moved = moveItem(inPlace.plan, item, part, grip.shown, song);
       // Where it cannot be, it stays in the last place where it could.
       const next = moved === inPlace.plan ? (drag.plan ?? moved) : moved;
-      if (!drag.plan || !same(next, drag.plan)) {
-        setDrag({ ...drag, plan: next });
-      }
+      const isSame = drag.plan !== null && same(next, drag.plan);
+      setDrag({ ...drag, grip, plan: isSame ? drag.plan : next });
     }
   };
   const onPointerUp = () => {

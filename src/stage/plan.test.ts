@@ -6,6 +6,8 @@ import {
   addRepeat,
   addStop,
   barAt,
+  dragged,
+  type Grip,
   hasLooseRepeat,
   linesOf,
   moveItem,
@@ -39,11 +41,11 @@ const repeat = (start: number, end: number, passes: number | null = 2) => ({
   repeat: { start, end, passes },
 });
 
-test("sticks to the nearest bar or beat, and to the end of the song", () => {
-  const snap = (seconds: number, to: "bar" | "beat" | "off") => snapTo(seconds, linesOf(song, to));
-  expect([snap(0, "bar"), snap(3.9, "bar"), snap(4.1, "bar")]).toEqual([1, 3, 5]);
-  expect([snap(3.9, "beat"), snap(3.9, "off"), snap(21.4, "bar")]).toEqual([4, 3.9, 21.5]);
-  expect(linesOf({ ...song, grid: null }, "bar")).toBeNull();
+test("sticks to the nearest bar and to the end of the song, unless it is free", () => {
+  const snap = (seconds: number) => snapTo(seconds, linesOf(song));
+  expect([snap(0), snap(3.9), snap(4.1), snap(21.4)]).toEqual([1, 3, 5, 21.5]);
+  expect(snapTo(3.9, null)).toBe(3.9);
+  expect(linesOf({ ...song, grid: null })).toBeNull();
 });
 
 test("a place and its bar are the same thing", () => {
@@ -93,11 +95,37 @@ test("a section moves whole or by its ends, and stays in the song", () => {
   expect(move("whole", 21)).toEqual(repeat(3000, 7000));
 });
 
+test("with Ctrl, a drag goes on slowly from where it was, and no longer sticks", () => {
+  const stick = (seconds: number, free: boolean) => snapTo(seconds, free ? null : linesOf(song));
+  const follow = (grip: Grip, x: number, fine: boolean) => dragged(grip, x, 80, fine, stick);
+
+  const start = { x: 0, seconds: 15, shown: 15, fine: false };
+  const onBar = follow(start, 100, false);
+  expect(onBar.shown).toBe(17);
+  const fine = follow(onBar, 100, true);
+  expect(fine.shown).toBe(17);
+  // Every hundredth can be reached: a pixel is much less than that.
+  expect(follow(fine, 101, true).shown).toBeCloseTo(17.00125);
+  // The key was released before the button.
+  expect(follow(fine, 180, false).shown).toBeCloseTo(17.1);
+});
+
 test("the point where the next song starts moves the overlap", () => {
   const plan: Plan = { ...empty, atEnd: { overlap: 500 } };
   const next = { kind: "next", index: 0 } as const;
   expect(moveItem(plan, next, "whole", 19, song).atEnd).toEqual({ overlap: 2500 });
   expect(moveItem(plan, next, "whole", 0, song)).toBe(plan);
+  // Exact on a beat, and in hundredths of a second anywhere else.
+  const grid = { beats: [1, 19.0268], bars: [0, 1] };
+  const sticks = (seconds: number) => snapTo(seconds, linesOf({ ...song, grid }));
+  const onBeat = moveItem(plan, next, "whole", sticks(18.9), { ...song, grid });
+  expect(onBeat.atEnd).toEqual({ overlap: 2473 });
+  expect(moveItem(plan, next, "whole", 16.4968, song).atEnd).toEqual({ overlap: 5000 });
+  const marked: Plan = { ...empty, markers: [{ name: "A", at: 0 }] };
+  const marker = { kind: "marker", index: 0 } as const;
+  expect(moveItem(marked, marker, "whole", 3.9068, song).markers[0]?.at).toBe(3910);
+  expect(moveItem(plan, next, "whole", 21.499, song)).toBe(plan);
+  expect(moveItem(plan, next, "whole", 0.001, song)).toBe(plan);
   expect(removeItem(plan, next).atEnd).toBe("continue");
 });
 

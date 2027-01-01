@@ -12,9 +12,8 @@ import {
 import { type EntryStatus, engine, type TempoChange } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { usePolled } from "../polling.ts";
-import { usePreference } from "../preferences.ts";
 import { live, useRunning } from "../status.ts";
-import { Button, pressProps, Select, useActions } from "../ui.tsx";
+import { Button, pressProps, useActions } from "../ui.tsx";
 import { folderName } from "../units.ts";
 import { Dialog } from "./Dialog.tsx";
 import { Icon, type IconName } from "./icons.tsx";
@@ -25,8 +24,11 @@ import {
   type Addable,
   addItem,
   changeSeconds,
+  dragged,
+  type Grip,
   hasLooseRepeat,
   type Item,
+  isFine,
   linesOf,
   moveItem,
   overlapOf,
@@ -34,11 +36,11 @@ import {
   type Plan,
   rateOf,
   removeItem,
-  SNAPS,
   type Song,
   same,
   snapTo,
 } from "./plan.ts";
+import { useNextText } from "./signs.ts";
 import {
   COMING,
   drawTape,
@@ -69,8 +71,7 @@ interface Drag {
   part: Part;
   /** Where the pointer was pressed, along the song. */
   startX: number;
-  /** Where what is being dragged was. */
-  seconds: number;
+  grip: Grip;
   moved: boolean;
   plan: Plan;
 }
@@ -132,8 +133,7 @@ function Editor({
   const song: Song = { sampleRate: rateOf(entry.settings), length, grid };
   const { plan: saved, apply, undo } = usePlan(entry);
 
-  const [snap, setSnap] = usePreference("snap", SNAPS);
-  const lines = useMemo(() => linesOf({ sampleRate: 1, length, grid }, snap), [length, grid, snap]);
+  const lines = useMemo(() => linesOf({ sampleRate: 1, length, grid }), [length, grid]);
   const [selected, setSelected] = useState<Item | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const plan = drag?.plan ?? saved;
@@ -216,8 +216,8 @@ function Editor({
     };
   }, []);
 
-  const goTo = (seconds: number) => {
-    const target = Math.min(Math.max(snapTo(seconds, lines), 0), length);
+  const goTo = (seconds: number, free: boolean) => {
+    const target = Math.min(Math.max(snapTo(seconds, free ? null : lines), 0), length);
     setSelected(null);
     if (!isCurrent) {
       setCursor(target);
@@ -278,7 +278,9 @@ function Editor({
       setSelected(item);
       if (canChange(item.kind, running)) {
         event.currentTarget.setPointerCapture(event.pointerId);
-        setDrag({ item, part, startX: along(event), seconds, moved: false, plan: saved });
+        const x = along(event);
+        const grip = { x, seconds, shown: seconds, fine: false };
+        setDrag({ item, part, startX: x, grip, moved: false, plan: saved });
       }
     },
     onPointerMove: (event: PointerEvent) => {
@@ -288,11 +290,13 @@ function Editor({
       const distance = along(event) - drag.startX;
       if (drag.moved || Math.abs(distance) >= DRAG_START) {
         // The first beat is where the bars come from: it cannot stick to them.
-        const free = item.kind === "tempo" && item.index === 0;
-        const target = snapTo(drag.seconds + distance / scale, free ? null : lines);
-        const plan = moveItem(saved, drag.item, drag.part, target, song);
+        const isFirstBeat = item.kind === "tempo" && item.index === 0;
+        const grip = dragged(drag.grip, along(event), scale, isFine(event), (seconds, free) =>
+          snapTo(seconds, free || isFirstBeat ? null : lines),
+        );
+        const plan = moveItem(saved, drag.item, drag.part, grip.shown, song);
         // Where it cannot be, it stays in the last place where it could.
-        setDrag({ ...drag, moved: true, plan: plan === saved ? drag.plan : plan });
+        setDrag({ ...drag, grip, moved: true, plan: plan === saved ? drag.plan : plan });
       }
     },
     onPointerUp: () => {
@@ -307,6 +311,7 @@ function Editor({
   });
 
   const isSelected = ({ kind, index }: Item) => selected?.kind === kind && selected.index === index;
+  const nextText = useNextText();
   const needsTempo = grid ? undefined : t("editor.needsTempo");
   const overlap = overlapOf(plan.atEnd);
   const nextAt = Math.max(0, length - (overlap ?? 0) / song.sampleRate);
@@ -341,22 +346,7 @@ function Editor({
         <Button title={t("editor.nextHint")} onClick={() => add("next")}>
           {t("editor.next")}
         </Button>
-        <span className="ml-auto text-soft">{t("editor.snap")}</span>
-        <Select
-          aria-label={t("editor.snap")}
-          title={needsTempo}
-          disabled={!grid}
-          value={snap}
-          onChange={({ target }) =>
-            setSnap(SNAPS.find((snap) => snap === target.value) ?? SNAPS[0])
-          }
-        >
-          {SNAPS.map((snap) => (
-            <option key={snap} value={snap}>
-              {t(`editor.snap.${snap}`)}
-            </option>
-          ))}
-        </Select>
+        <span className="ml-auto" />
         <Tool icon="farther" text={t("editor.farther")} onPress={() => changeZoom(1 / ZOOM_STEP)} />
         <Tool icon="closer" text={t("editor.closer")} onPress={() => changeZoom(ZOOM_STEP)} />
         <Tool
@@ -377,8 +367,6 @@ function Editor({
           place={menu}
           song={song}
           running={running}
-          snap={snap}
-          onSnap={setSnap}
           onAdd={(kind) => addAt(kind, menu.seconds)}
           // What is selected is edited right below.
           onEdit={null}
@@ -401,7 +389,7 @@ function Editor({
             scale={scale}
             area={area}
             width={width}
-            onPress={(x) => goTo(x / scale)}
+            onPress={(x, free) => goTo(x / scale, free)}
             onPull={(from, pixels, seconds, x) => {
               const next = limit(zoomed(from, pixels, length, width));
               anchor.current = { seconds, x };
@@ -481,7 +469,7 @@ function Editor({
               selected={isSelected({ kind: "next", index: 0 })}
               {...handle({ kind: "next", index: 0 }, "whole", nextAt)}
             >
-              {t("stage.sign.next")}
+              {nextText(overlap / song.sampleRate)}
             </Chip>
           )}
 
@@ -542,6 +530,7 @@ function Editor({
                     ? "editor.hint.current"
                     : "editor.hint.other",
               )}
+              {grid && !running && ` ${t("editor.dragHint")}`}
             </span>
           </>
         )}
@@ -573,8 +562,8 @@ function Strip({
   scale: number;
   area: { current: HTMLDivElement | null };
   width: number;
-  /** In pixels of the song. */
-  onPress: (x: number) => void;
+  /** In pixels of the song. `free`: not at the nearest bar. */
+  onPress: (x: number, free: boolean) => void;
   /** The ruler is dragged: `seconds` stays at `x`, and across it changes the zoom. */
   onPull: (scale: number, pixels: number, seconds: number, x: number) => void;
 }) {
@@ -667,7 +656,7 @@ function Strip({
           const seconds = (event.clientX - left) / scale;
           pull.current = { seconds, startY: event.clientY, scale };
         } else {
-          onPress(event.clientX - left);
+          onPress(event.clientX - left, isFine(event));
         }
       }}
       onPointerMove={(event) => {

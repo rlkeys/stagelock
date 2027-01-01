@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import type { EntryStatus } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
-import { usePreference } from "../preferences.ts";
 import { useRunning } from "../status.ts";
 import { Button } from "../ui.tsx";
 import { Dialog } from "./Dialog.tsx";
@@ -16,7 +15,6 @@ import {
   linesOf,
   rateOf,
   removeItem,
-  SNAPS,
   type Song,
   snapTo,
 } from "./plan.ts";
@@ -41,11 +39,11 @@ export function useInPlace({
   const running = useRunning();
   const grid = useBeats(entry);
   const length = entry?.seconds ?? 0;
-  const [snap, setSnap] = usePreference("snap", SNAPS);
   const [menu, setMenu] = useState<MenuPlace | null>(null);
   const song: Song = { sampleRate: entry ? rateOf(entry.settings) : 48_000, length, grid };
-  const lines = useMemo(() => linesOf({ sampleRate: 1, length, grid }, snap), [length, grid, snap]);
-  const stick = (seconds: number) => Math.min(Math.max(snapTo(seconds, lines), 0), length);
+  const lines = useMemo(() => linesOf({ sampleRate: 1, length, grid }), [length, grid]);
+  const stick = (seconds: number, free = false) =>
+    Math.min(Math.max(snapTo(seconds, free ? null : lines), 0), length);
 
   const add = (kind: Addable, seconds: number, ask: boolean) => {
     const name = `${t("editor.marker")} ${plan.markers.length + 1}`;
@@ -68,6 +66,7 @@ export function useInPlace({
     apply,
     song,
     running,
+    /** To the nearest bar, unless it is `free`. */
     stick,
     openItem: onItem,
     openMenu: (place: MenuPlace) => {
@@ -80,8 +79,6 @@ export function useInPlace({
         place={menu}
         song={song}
         running={running}
-        snap={snap}
-        onSnap={setSnap}
         onAdd={(kind) => add(kind, menu.seconds, true)}
         onEdit={onItem}
         onDelete={(item) => apply(removeItem(plan, item))}

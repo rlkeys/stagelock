@@ -19,6 +19,7 @@ import {
   formatBytes,
   gapOf,
   MAX_DB,
+  rounded,
   soundsWhileHeld,
   tappedBpm,
 } from "../units.ts";
@@ -231,7 +232,7 @@ function End({ entry }: { entry: EntryStatus }) {
   const { run } = useActions();
   const { atEnd, sampleRate } = entry.settings;
   const kind = typeof atEnd === "string" ? atEnd : "overlap" in atEnd ? "overlap" : "continueAfter";
-  const saved = Math.abs(gapOf(entry.settings));
+  const saved = rounded(Math.abs(gapOf(entry.settings)), 2);
   const [gap, setGap] = useState(String(saved || DEFAULT_GAP));
 
   const send = (atEnd: AtEnd) =>
@@ -278,7 +279,8 @@ function End({ entry }: { entry: EntryStatus }) {
             aria-label={t(kind === "overlap" ? "end.overlapSeconds" : "end.seconds")}
             className={fits(kind, toNumber(gap)) ? "" : "text-alert"}
             value={gap}
-            onChange={({ target }) => time(kind, target.value)}
+            // Hundredths of a second, as when it is dragged with Ctrl.
+            onChange={({ target }) => time(kind, target.value.replace(/(\.\d\d)\d+$/, "$1"))}
           />
           {t("setup.seconds")}
         </>
