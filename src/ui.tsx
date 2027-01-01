@@ -9,7 +9,8 @@ import {
 } from "react";
 import type { OutputRoute } from "./engine.ts";
 import { useI18n } from "./i18n/I18nProvider.tsx";
-import { dbToGain, gainToDb, MIN_DB, parseRoute, routeKey, routesOf } from "./units.ts";
+import { useOutputNames } from "./status.ts";
+import { dbToGain, gainToDb, MIN_DB, parseRoute, routeKey, routeLabel, routesOf } from "./units.ts";
 
 export function Button({
   look = "plain",
@@ -113,8 +114,15 @@ export function useRouteName(): (route: OutputRoute) => string {
       : t("route.mono", { output: route.mono + 1 });
 }
 
+/** The same, with the name given by the driver, if there is one: `Outputs 1-2 · Main L/R`. */
+export function useFullRouteName(): (route: OutputRoute) => string {
+  const name = useRouteName();
+  const names = useOutputNames();
+  return (route) => [name(route), routeLabel(route, names)].filter(Boolean).join(" · ");
+}
+
 /** `1-2` or `3` */
-const shortRoute = (route: OutputRoute) =>
+export const shortRoute = (route: OutputRoute) =>
   "pair" in route ? `${route.pair + 1}-${route.pair + 2}` : String(route.mono + 1);
 
 export function RouteSelect({
@@ -131,8 +139,8 @@ export function RouteSelect({
   route: OutputRoute | null;
   channels: number;
   disabled?: boolean;
-  /** Only the numbers. */
-  short?: boolean;
+  /** Once chosen, only the numbers or, with room for it, also the name given by the driver. */
+  short?: boolean | "named";
   className?: string;
   title?: string;
   onChange: (route: OutputRoute) => void;
@@ -143,12 +151,13 @@ export function RouteSelect({
   if (route && !routes.some((other) => routeKey(other) === routeKey(route))) {
     routes.push(route);
   }
-  const name = useRouteName();
-  return (
+  const name = useFullRouteName();
+  const names = useOutputNames();
+  const select = (
     <Select
       aria-label={label}
-      title={title ?? label}
-      className={`${short ? "short" : ""} ${className}`}
+      title={title ?? (route ? `${label}: ${name(route)}` : label)}
+      className={short ? "short w-full text-transparent" : className}
       value={route ? routeKey(route) : ""}
       disabled={disabled}
       onChange={({ target }) => {
@@ -158,13 +167,31 @@ export function RouteSelect({
         }
       }}
     >
-      {!route && <option value="">{short ? "–" : t("route.choose")}</option>}
+      {!route && <option value="">{t("route.choose")}</option>}
       {routes.map((route) => (
-        <option key={routeKey(route)} value={routeKey(route)}>
-          {short ? shortRoute(route) : name(route)}
+        <option key={routeKey(route)} value={routeKey(route)} className="text-text">
+          {name(route)}
         </option>
       ))}
     </Select>
+  );
+  if (!short) {
+    return select;
+  }
+  // A <select> always shows the whole text of its option, so this one is drawn over it.
+  return (
+    <span className={`relative inline-flex ${className}`}>
+      {select}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-0 right-4 left-1.5 flex items-center gap-1.5 whitespace-nowrap"
+      >
+        {route ? shortRoute(route) : "–"}
+        {route && short === "named" && (
+          <span className="truncate text-soft">{routeLabel(route, names)}</span>
+        )}
+      </span>
+    </span>
   );
 }
 

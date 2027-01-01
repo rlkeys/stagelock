@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import type { TextKey } from "../i18n/translate.ts";
 import { usePolled } from "../polling.ts";
-import { lifeTone, output } from "../status.ts";
+import { lifeTone, output, useRunning } from "../status.ts";
 import { useActions } from "../ui.tsx";
 import { Icon, Logo } from "./icons.tsx";
 import { POPOVER_BUTTON } from "./Popover.tsx";
@@ -57,6 +57,9 @@ export function TitleBar({
   );
 }
 
+/** Long enough to read, and gone by itself: nobody should have to close it during the show. */
+const REASON_MS = 4000;
+
 const ITEM =
   "flex h-6.5 min-w-0 items-center gap-1.75 rounded-control px-2.5 enabled:hover:bg-key-up disabled:text-off";
 
@@ -78,6 +81,15 @@ function Interface({ disabled, onPress }: { disabled: boolean; onPress: () => vo
   const state = usePolled(output, ({ state }) => state);
   const name = usePolled(output, ({ info }) => info?.name ?? null);
   const failed = usePolled(output, ({ lastError }) => lastError !== null);
+  const running = useRunning();
+  /** Counts the presses while a song plays, so that each one shows the reason for the whole time. */
+  const [refused, setRefused] = useState(0);
+  useEffect(() => {
+    if (refused > 0) {
+      const timer = setTimeout(() => setRefused(0), REASON_MS);
+      return () => clearTimeout(timer);
+    }
+  }, [refused]);
   if (!state) {
     return null;
   }
@@ -88,16 +100,26 @@ function Interface({ disabled, onPress }: { disabled: boolean; onPress: () => vo
       ? name
       : t(state === "opening" ? "output.state.opening" : "output.none");
   return (
-    <button
-      type="button"
-      className={`${ITEM} ${TEXT[light]}`}
-      title={`${t("output.title")}: ${text}`}
-      disabled={disabled}
-      onClick={onPress}
-    >
-      <Dot light={light} />
-      <span className="max-w-60 truncate">{text}</span>
-    </button>
+    <span className="relative flex min-w-0">
+      <button
+        type="button"
+        className={`${ITEM} ${TEXT[light]}`}
+        title={`${t("output.title")}: ${text}`}
+        disabled={disabled}
+        onClick={running ? () => setRefused(refused + 1) : onPress}
+      >
+        <Dot light={light} />
+        <span className="max-w-60 truncate">{text}</span>
+      </button>
+      {running && refused > 0 && (
+        <span
+          role="status"
+          className="absolute top-full right-0 z-30 mt-1.5 whitespace-nowrap rounded-control bg-key-up px-3 py-2 shadow-black/60 shadow-xl"
+        >
+          {t("output.whilePlaying")}
+        </span>
+      )}
+    </span>
   );
 }
 

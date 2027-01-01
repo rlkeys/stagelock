@@ -56,6 +56,10 @@ pub struct OutputInfo {
     pub name: String,
     pub host: &'static str,
     pub channels: u16,
+    /// Given by the driver, in order. Empty if the system has none.
+    pub output_names: Vec<String>,
+    /// The ones it accepts. Empty if they are only known from the listing.
+    pub sample_rates: Vec<u32>,
     pub sample_rate: u32,
     pub buffer_frames: Option<u32>,
     pub sample_format: String,
@@ -147,6 +151,8 @@ fn try_open(request: &OutputRequest, renderer: Renderer) -> Result<OpenOutput, O
             name: device.description()?.name().to_owned(),
             host: id.host().name(),
             channels: config.channels,
+            output_names: Vec::new(),
+            sample_rates: Vec::new(),
             sample_rate: config.sample_rate,
             buffer_frames: stream.buffer_size().ok(),
             sample_format: native.sample_format().to_string(),
@@ -278,6 +284,8 @@ pub mod simulated {
                 name: "Simulated".into(),
                 host: "Test",
                 channels: 2,
+                output_names: Vec::new(),
+                sample_rates: Vec::new(),
                 sample_rate: request.sample_rate,
                 buffer_frames: request.buffer_frames,
                 sample_format: SampleFormat::F32.to_string(),

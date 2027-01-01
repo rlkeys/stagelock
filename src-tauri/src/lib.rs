@@ -313,6 +313,13 @@ fn saved_output(settings: State<'_, Settings>) -> Option<SavedOutput> {
     settings.output()
 }
 
+/// Opens the panel of the ASIO driver in use and only returns when it is closed.
+#[tauri::command]
+async fn open_driver_panel(audio: State<'_, AudioControl>) -> Result<(), Message> {
+    let audio = audio.inner().clone();
+    blocking(move || audio.open_panel()).await
+}
+
 #[tauri::command]
 async fn close_output(audio: State<'_, AudioControl>) -> Result<(), Message> {
     let audio = audio.inner().clone();
@@ -538,6 +545,7 @@ pub fn run() {
             check_show,
             open_output,
             saved_output,
+            open_driver_panel,
             close_output,
             output_status,
             go_to_song,

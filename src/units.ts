@@ -1,4 +1,5 @@
 import type {
+  BufferSizeRange,
   EntrySettings,
   EntryStatus,
   OutputRoute,
@@ -72,6 +73,32 @@ export function trackByName(
 ): EntrySettings["tracks"][number] | undefined {
   const wanted = name.toLowerCase();
   return tracks.find((track) => track.name.toLowerCase() === wanted);
+}
+
+/**
+ * What the driver calls it. The names of a pair become one: `Main L/R`, `Line 3-4` or, with nothing
+ * in common, `Main / Phones`.
+ */
+export function routeLabel(route: OutputRoute, names: string[]): string {
+  if ("mono" in route) {
+    return names[route.mono] ?? "";
+  }
+  const [left = "", right = ""] = names.slice(route.pair, route.pair + 2);
+  if (!left || !right || left === right) {
+    return left || right;
+  }
+  const ending = /^(.*[^a-z\d])([a-z]+|\d+)$/i;
+  const [, start, first] = left.match(ending) ?? [];
+  const [, other, last] = right.match(ending) ?? [];
+  if (!start || start !== other) {
+    return `${left} / ${right}`;
+  }
+  return `${left}${Number(first) + 1 === Number(last) ? "-" : "/"}${last}`;
+}
+
+/** Sizes of buffer to choose from: the powers of 2 that the interface accepts. */
+export function bufferSizes({ min, max }: BufferSizeRange): number[] {
+  return [32, 64, 128, 256, 512, 1024, 2048, 4096].filter((size) => size >= min && size <= max);
 }
 
 /** Identifies a route in a `<select>`. */

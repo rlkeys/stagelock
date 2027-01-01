@@ -3,7 +3,7 @@ import { engine } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { usePolled } from "../polling.ts";
 import { lifeTone, useChannels } from "../status.ts";
-import { Button, NumberInput, Select, useActions } from "../ui.tsx";
+import { Button, NumberInput, Select, useActions, useFullRouteName } from "../ui.tsx";
 import { Line, Popover } from "./Popover.tsx";
 
 /** Only turned on by a button: a tone in the wrong output could reach the audience. */
@@ -11,6 +11,7 @@ export function TonePanel({ onClose }: { onClose: () => void }) {
   const { t } = useI18n();
   const { run } = useActions();
   const channels = useChannels();
+  const name = useFullRouteName();
   const status = usePolled(lifeTone, (status) => status);
   const [chosen, setChosen] = useState<number | null>(null);
   const [typed, setTyped] = useState<string | null>(null);
@@ -43,12 +44,12 @@ export function TonePanel({ onClose }: { onClose: () => void }) {
           </option>
           {tone !== null && tone >= channels && (
             // Not in this interface, or there is none open.
-            <option value={tone}>{t("route.mono", { output: tone + 1 })}</option>
+            <option value={tone}>{name({ mono: tone })}</option>
           )}
           {Array.from({ length: channels }, (_, output) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: the index is the output itself
             <option key={output} value={output}>
-              {t("route.mono", { output: output + 1 })}
+              {name({ mono: output })}
             </option>
           ))}
         </Select>

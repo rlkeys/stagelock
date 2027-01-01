@@ -1,7 +1,11 @@
 //! Audio engine.
 
 #[cfg(windows)]
+mod asio_panel;
+#[cfg(windows)]
 pub mod asio_probe;
+#[cfg(windows)]
+mod asio_sdk;
 mod awake;
 pub mod click;
 #[cfg(windows)]

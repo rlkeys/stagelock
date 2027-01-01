@@ -50,6 +50,27 @@ The bar at the top has the interface, the life tone and the settings (the gear).
 4. Save a show that uses outputs above 2, open an interface with only 2, close the app and start it again: the second interface opens, and the tracks without an output are listed.
 5. With the first app open and playing, start a second one: the sound of the first does not change, and the second one does not open the interface by itself.
 
+### Driver panel and output names
+
+Repeat it with each ASIO driver, above all the ones of Roland and ASIO4ALL.
+
+Do not open the advanced options of ASIO4ALL: see the result below.
+
+1. Start the app and, with a song stopped, open the interface dialog: the sample rate can be changed right away. Change it and press OK: the songs load again and play clean at the new rate. Try both.
+2. Press the button of the driver panel: it opens in front of the app, without having to stop using the interface, and the screen says so.
+3. With the panel open, close the dialog and try to play with the button, with Space and with the pedal: nothing plays, and the message tells why. Close the panel: within about 1 s, or 5 s if it was closed right after opening, the warning goes away and Play works.
+4. Change the buffer in the panel and close it: the interface is reopened by itself, if the driver asks for it, and the dialog shows the new buffer. Play a song: the sound is clean.
+5. Play a song: the interface dialog does not open. Stop it and open the dialog: Play, Live Rescue, their keys and the pedal do nothing until it is closed, with Esc or Cancel. With the life tone on, the button of the panel is off.
+6. Open the panel and press Stop using: the panel closes and the interface is released. Open it again and close the app: both close.
+   After each one, play something in another program, such as VLC, through the same sound card: it must still have sound. If not, restart Windows and write it down.
+7. In the mixer, in the dialog of the outputs of a song and in the life tone, the outputs have the same names as in another program. On WASAPI there are only numbers.
+
+| Date | Driver | Result |
+| --- | --- | --- |
+| 2027-01-01 | ASIO4ALL v2 | **Failed:** the panel opened and closed as expected, but no program had sound until Windows restarted, twice: after tests that killed helper processes, and, with the app already closing the panel without killing it, after opening the advanced options of ASIO4ALL without changing anything. Cause not known. Besides, the songs were noisy at 44.1 kHz, also without opening the panel and with a song recorded at that rate. At 48 kHz the sound is clean. Ableton Live plays the same file clean with ASIO4ALL at 44.1 kHz, and ASIO4ALL had one option of the card different for each program, probably "Always Resample 44.1<->48 kHz". With the same options as Ableton Live, StageLock is clean at 44.1 kHz too, and VLC has sound after closing it. All of this was with the panel in a helper process, since replaced |
+| 2027-01-01 | ASIO4ALL v2, panel opened by the app itself | Passed, without the advanced options: the rate changes right away, nothing plays with the panel open, the sound is clean after closing it, and VLC has sound after closing the app with the panel open. The interface showed as unavailable for a moment after closing the panel: fixed and confirmed. Not tried: the pedal, and changing the buffer |
+| | Roland DUO-CAPTURE EX | Not tested yet |
+
 ### Adding songs
 
 1. With a song playing, add another folder. Stop, Pause and Live Rescue can still be used with the outputs on the screen, and nothing changes in the sound.

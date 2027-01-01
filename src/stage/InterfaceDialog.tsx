@@ -2,11 +2,15 @@ import { useCallback, useEffect, useState } from "react";
 import { type DeviceList, engine, type SavedOutput } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { usePolled } from "../polling.ts";
-import { lifeTone, live, mixer, output, sequence, useRunning } from "../status.ts";
+import { lifeTone, live, mixer, output, sequence } from "../status.ts";
 import { Button, Row, Select, useActions } from "../ui.tsx";
+import { bufferSizes } from "../units.ts";
 import { Dialog } from "./Dialog.tsx";
 
-/** Interface and sample rate. The buffer is set in the panel of the driver. */
+/**
+ * Interface and sample rate. Never open while a song plays, and no song starts while it is open. On Windows, the buffer is set in the panel of the driver, or by the
+ * system.
+ */
 export function InterfaceDialog({ onClose }: { onClose: () => void }) {
   const { t, explain, number } = useI18n();
   const { run } = useActions();
@@ -16,9 +20,12 @@ export function InterfaceDialog({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [chosen, setChosen] = useState<string | null>(null);
   const [rate, setRate] = useState<number | null>(null);
-  const running = useRunning();
+  /** `0` is the default of the system. */
+  const [buffer, setBuffer] = useState<number | null>(null);
   const status = usePolled(output, (status) => status);
+  const hasTone = usePolled(lifeTone, ({ settings }) => settings !== null) ?? false;
   const isOpen = status?.state === "open";
+  const panelOpen = status?.panelOpen ?? false;
 
   const search = useCallback(async () => {
     setSearching(true);
@@ -33,7 +40,9 @@ export function InterfaceDialog({ onClose }: { onClose: () => void }) {
   }, [run, search]);
 
   // Starts from what is in use or, without it, from the interface of the last session.
-  const inUse = isOpen ? (status?.info?.deviceId ?? null) : null;
+  const isOpening = status?.state === "opening";
+  // A change in the panel of the driver reopens it by itself: it is still the one in use.
+  const inUse = isOpen || isOpening ? (status?.info?.deviceId ?? null) : null;
   const unavailable = (list?.issues ?? []).flatMap(({ host, device, message }) =>
     device === null ? [] : [{ id: `unavailable:${host}:${device}`, host, name: device, message }],
   );
@@ -46,7 +55,7 @@ export function InterfaceDialog({ onClose }: { onClose: () => void }) {
   const last = saved?.request.deviceId === deviceId ? saved : null;
   // Before the list is ready, or ASIO drivers, which are not listed while one is in use.
   const unlisted = device ? null : last;
-  const isMissing = unlisted !== null && list !== null && !searching && inUse !== deviceId;
+  const isMissing = unlisted !== null && list !== null && !searching && !busy && inUse !== deviceId;
   const openRate = inUse === deviceId ? (status?.info?.sampleRate ?? null) : null;
   const sampleRate =
     rate ??
@@ -55,7 +64,10 @@ export function InterfaceDialog({ onClose }: { onClose: () => void }) {
     device?.defaultSampleRate ??
     device?.sampleRates[0] ??
     null;
-  const rates = device?.sampleRates ?? (unlisted && sampleRate ? [sampleRate] : []);
+  // The ASIO drivers are not listed while one is in use, but that one has already told its rates.
+  const known = inUse === deviceId ? (status?.info?.sampleRates ?? []) : [];
+  const rates =
+    device?.sampleRates ?? (known.length > 0 ? known : unlisted && sampleRate ? [sampleRate] : []);
   const host = device?.host ?? issue?.host ?? unlisted?.host;
   const problem = issue
     ? explain(issue.message)
@@ -64,7 +76,11 @@ export function InterfaceDialog({ onClose }: { onClose: () => void }) {
       : !isOpen && status?.state !== "opening" && status?.lastError
         ? explain(status.lastError)
         : null;
-  const isCurrent = inUse !== null && inUse === deviceId && openRate === sampleRate;
+  const sizes = host === "CoreAudio" && device?.bufferSize ? bufferSizes(device.bufferSize) : [];
+  const savedBuffer = last?.request.bufferFrames ?? 0;
+  const bufferFrames = sizes.length > 0 ? (buffer ?? savedBuffer) : savedBuffer;
+  const isCurrent =
+    inUse !== null && inUse === deviceId && openRate === sampleRate && bufferFrames === savedBuffer;
   const usable = Boolean(device || (unlisted && !isMissing)) && sampleRate !== null;
 
   // One group for each kind of driver. What cannot be used now comes last.
@@ -84,10 +100,25 @@ export function InterfaceDialog({ onClose }: { onClose: () => void }) {
     setBusy(false);
     return done;
   }
+  const close = async () => {
+    if (await change(engine.closeOutput)) {
+      // The ASIO drivers are not listed while one of them is in use.
+      await search();
+    }
+  };
+  const request = sampleRate && { deviceId, sampleRate, bufferFrames: bufferFrames || null };
   const open = async () => {
-    const request = sampleRate && { deviceId, sampleRate, bufferFrames: null };
     if (request && (await change(() => engine.openOutput(request)))) {
       onClose();
+    }
+  };
+  const isAsio = host === "ASIO" && !issue && !isMissing;
+  const openPanel = async () => {
+    // Only the driver in use has a panel.
+    if (request && (isCurrent || (await change(() => engine.openOutput(request))))) {
+      await run(engine.openDriverPanel);
+      // The driver may be about to reopen: it must show at once.
+      await output.refresh();
     }
   };
 
@@ -100,8 +131,8 @@ export function InterfaceDialog({ onClose }: { onClose: () => void }) {
           <Button disabled={searching} onClick={search}>
             {t(searching ? "devices.searching" : "devices.refresh")}
           </Button>
-          {isOpen && (
-            <Button disabled={busy || running} onClick={() => change(engine.closeOutput)}>
+          {inUse !== null && (
+            <Button disabled={busy || isOpening} onClick={close}>
               {t("output.close")}
             </Button>
           )}
@@ -110,7 +141,7 @@ export function InterfaceDialog({ onClose }: { onClose: () => void }) {
           </Button>
           <Button
             look="main"
-            disabled={busy || (!isCurrent && (running || !usable))}
+            disabled={busy || isOpening || (!isCurrent && !usable)}
             onClick={isCurrent ? onClose : open}
           >
             {t(busy ? "output.working" : "output.ok")}
@@ -124,9 +155,11 @@ export function InterfaceDialog({ onClose }: { onClose: () => void }) {
             className={`w-full ${issue || isMissing ? "text-alert" : ""}`}
             aria-label={t("output.device")}
             value={options.some(({ id }) => id === deviceId) ? deviceId : ""}
+            disabled={busy}
             onChange={({ target }) => {
               setChosen(target.value);
               setRate(null);
+              setBuffer(null);
             }}
           >
             <option value="" disabled>
@@ -150,12 +183,28 @@ export function InterfaceDialog({ onClose }: { onClose: () => void }) {
             <Select
               aria-label={t("output.rate")}
               value={sampleRate ?? ""}
-              disabled={!device}
+              disabled={busy || rates.length < 2}
               onChange={({ target }) => setRate(Number(target.value))}
             >
               {rates.map((rate) => (
                 <option key={rate} value={rate}>
                   {number(rate)} Hz
+                </option>
+              ))}
+            </Select>
+          </Row>
+        )}
+        {sizes.length > 0 && (
+          <Row label={t("output.bufferSize")}>
+            <Select
+              aria-label={t("output.bufferSize")}
+              value={bufferFrames}
+              onChange={({ target }) => setBuffer(Number(target.value))}
+            >
+              <option value={0}>{t("output.bufferDefault")}</option>
+              {sizes.map((size) => (
+                <option key={size} value={size}>
+                  {size}
                 </option>
               ))}
             </Select>
@@ -171,6 +220,15 @@ export function InterfaceDialog({ onClose }: { onClose: () => void }) {
             {inUse === deviceId &&
               status?.info?.bufferFrames &&
               `, ${t("output.buffer", { buffer: status.info.bufferFrames })}`}
+            {isAsio && (
+              <Button
+                className="ml-auto"
+                disabled={busy || isOpening || hasTone || !usable}
+                onClick={openPanel}
+              >
+                {t("output.panel")}
+              </Button>
+            )}
           </Row>
         )}
       </div>
@@ -183,7 +241,6 @@ export function InterfaceDialog({ onClose }: { onClose: () => void }) {
       {(status?.state === "opening" ||
         status?.state === "reconnecting" ||
         status?.state === "notResponding") && <p>{t(`output.state.${status.state}`)}</p>}
-      {running && <p className="text-soft">{t("output.whilePlaying")}</p>}
       {list?.devices.length === 0 && <p>{t("devices.none")}</p>}
       {list?.issues.map(
         ({ host, device, message }) =>
@@ -193,8 +250,10 @@ export function InterfaceDialog({ onClose }: { onClose: () => void }) {
             </p>
           ),
       )}
-      {host === "ASIO" && !issue && !isMissing && (
-        <p className="text-soft">{t("output.panelWarning")}</p>
+      {isAsio && (
+        <p className={panelOpen ? "text-amber" : "text-soft"}>
+          {t(panelOpen ? "output.panelOpen" : hasTone ? "output.panelBlocked" : "output.panelHint")}
+        </p>
       )}
     </Dialog>
   );

@@ -156,7 +156,7 @@ export function OutputsDialog({
             </span>
             <RouteSelect
               label={t("tracks.outputOf", { name })}
-              className="w-40"
+              className="w-56"
               route={route}
               channels={channels}
               disabled={busy}

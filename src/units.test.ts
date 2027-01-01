@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import type { EntrySettings, EntryStatus, TransportStatus } from "./engine.ts";
 import {
   addTap,
+  bufferSizes,
   dbToGain,
   defaultRoute,
   formatBytes,
@@ -16,6 +17,7 @@ import {
   rescueTime,
   routeExists,
   routeKey,
+  routeLabel,
   routesOf,
   severityOf,
   showName,
@@ -226,6 +228,26 @@ test("a new song follows the outputs of the previous one", () => {
   expect(suggestRoute({ pair: 2 }, 2, null)).toBeNull();
   expect(suggestRoute({ pair: 2 }, 4, 3)).toBeNull();
   expect(suggestRoute({ mono: 2 }, 4, 3)).toEqual({ mono: 2 });
+});
+
+test("joins the names the driver gives to a pair", () => {
+  const pair = (left: string, right: string) => routeLabel({ pair: 0 }, [left, right]);
+
+  expect(pair("Main L", "Main R")).toBe("Main L/R");
+  expect(pair("Line 9", "Line 10")).toBe("Line 9-10");
+  expect(pair("ADAT 1", "ADAT 5")).toBe("ADAT 1/5");
+  expect(pair("Main", "Phones")).toBe("Main / Phones");
+  expect(pair("Out", "Out")).toBe("Out");
+  expect(pair("", "Phones")).toBe("Phones");
+  expect(routeLabel({ mono: 1 }, ["Main L", "Main R"])).toBe("Main R");
+  // WASAPI has no names.
+  expect(routeLabel({ pair: 2 }, [])).toBe("");
+});
+
+test("offers only the buffer sizes of the interface", () => {
+  expect(bufferSizes({ min: 15, max: 300, preferred: null, step: null })).toEqual([
+    32, 64, 128, 256,
+  ]);
 });
 
 test("shows memory in MB up to 1 GB", () => {

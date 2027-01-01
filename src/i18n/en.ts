@@ -161,8 +161,13 @@ export const en = {
   "output.state.reconnecting": "Interface lost: trying to reconnect…",
   "output.state.notResponding": "The driver is not responding",
   "output.info": "{host}, outputs: {count}",
-  "output.panelWarning":
-    "Do not open the driver panel during the show: each confirmation cuts the sound for about 1 s and leaves the song paused. In Roland's panel, Apply and OK count as two.",
+  "output.bufferSize": "Buffer",
+  "output.bufferDefault": "Default",
+  "output.panel": "Driver panel…",
+  "output.panelHint":
+    "The buffer is set in the driver panel. Do not change it from elsewhere during the show: the sound stops and the song is left paused.",
+  "output.panelOpen": "The driver panel is open. Close it to play.",
+  "output.panelBlocked": "To open the driver panel, turn off the life tone first.",
   "route.choose": "Choose the output…",
   "route.mono": "Output {output}",
   "route.pair": "Outputs {left}-{right}",

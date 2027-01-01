@@ -14,6 +14,7 @@ How StageLock is built and the decisions that are not obvious from the code. The
 - **`src-tauri/src/audio/`**:
   - `control.rs`: the `audio-control` thread, which owns the devices, opens the output and recovers it when it is lost.
   - `device.rs`, `asio_probe.rs`: listing of the interfaces.
+  - `asio_panel.rs`: the panel of the ASIO driver in use. `asio_sdk.rs`: what the app uses from the ASIO SDK and `asio-sys` does not expose.
   - `loader/`: reads, decodes and resamples the stems into memory, and keeps them there. It also examines the files of songs that are not loaded.
   - `sequence.rs`: order of the show, settings of each song and preloading.
   - `click/`: tempo map and click sounds.
@@ -104,7 +105,7 @@ How StageLock is built and the decisions that are not obvious from the code. The
   - Dragging the ruler moves the view and, up or down, changes the zoom. The wheel and Ctrl with the wheel do the same, and a double click on the ruler goes back to normal. While the song plays, the view follows it again after 4 s.
   - Markers, stops and sections are kept in frames of the recording, not in bars: a new tempo moves the bars under them. A section left off the beats would break the count, so it is pointed out, never moved by itself.
 - Until the app draws its screen, `index.html` shows the logo on the background of the app (`backgroundColor` in `tauri.conf.json`): the WebView would be white.
-- Dialogs are in the middle of the window and cover the setlist and the song, but never the controls: Stop, Pause and Live Rescue must always be at hand. Esc first cancels a waiting jump, and only then closes what is open.
+- Dialogs are in the middle of the window and cover the setlist and the song, but never the controls: Stop, Pause and Live Rescue must always be at hand. The interface dialog is the exception: it does not open while a song plays and, while it is open, the controls, their keys and the pedal do nothing, except for Esc. Esc first cancels a waiting jump, and only then closes what is open.
 - The warnings are between the name of the song and its markers: the markers and the timeline are the same thing at two scales, so nothing goes between them. The urgent ones, about the engine, the interface and the life tone, are repeated in the dialogs, which cover them (`CoveredAlerts`).
 - The app draws its own title bar (`stage/TitleBar.tsx`), except for the buttons of the window on macOS (`tauri.macos.conf.json`). It has what belongs to the app: the interface and the life tone, always in sight, and the settings. What belongs to the show stays with the setlist. The menu bar of the system was ruled out: while it is open, the shortcuts of the show would not work.
 - Pressing outside a small panel (`Popover`) closes it, and that press still counts: Stop never needs two.
@@ -112,11 +113,19 @@ How StageLock is built and the decisions that are not obvious from the code. The
 - The meter of each track comes from its waveform, at the position being played and with the volumes applied: the engine only measures what leaves each output. The ones of the outputs are real.
 - The mixer has two layouts (`InRows`, in `Mixer.tsx`), chosen by the operator and kept on this computer:
   - In rows, the default, there is room for long names, and the volume of the song is next to its name. The scale is only for the fader, and the meter is small. With more than 2 pairs of outputs, they are in rows too, and a button gives them most of the width for a while.
+  - The names of the outputs take room from the ones of the tracks, which go on to a second line, and never from the faders. In columns there is only room for the numbers in the buttons.
   - In columns, the scale between a fader and its meter is for both, so they must stay aligned (`CAP`).
 - When the window is short, the mixer and the waveform shrink: the controls must never leave the screen.
 - Changing the tempo in the settings of a song only replaces its first change: the others stay.
 - The interface dialog also lists what cannot be used now, with the reason only when it is chosen. It must be found again before it can be used.
-- The interface dialog has no buffer: it is asked for the default of the driver, which is set in its panel.
+- On Windows, the interface dialog has no buffer: it is asked for the default of the driver, which is set in its panel, and on WASAPI the system decides. On macOS there is a field.
+- A button opens the panel of the ASIO driver, with the interface in use, as in other audio programs. A change there may stop the sound, so it is refused while a song plays or the life tone is on, and nothing plays until the panel is closed (`Engine::block_for_panel`), whatever asks for it: the screen, a key or the pedal.
+  - The panel was first opened in a helper process, which needed the interface to be released before. It was not worth it: with nothing playing, a panel that hangs cannot stop a show.
+  - The app finds out that it was closed by its windows, in the app itself (ASIO4ALL) or in a program the driver starts (Roland). One opened from outside the app is not noticed.
+  - When the driver asks to be reopened, this waits for the panel to be closed, since it unloads the driver. It is shown as opening, and not as an interface that was lost, unless it does not come back. The same happens as soon as the panel is closed, for 0.7 s, since the request may still be on its way.
+- While the interface opens, a cover blocks the whole screen (`OpeningCover`). Never while one that was lost is being recovered: that may take long, and the show needs its controls. Changing or closing the output closes the panel first.
+  - With ASIO4ALL, the sound card of a laptop was twice silent in every program until Windows restarted: after tests that killed helper processes, and after someone opened the advanced options of its panel. The cause is not known.
+- The outputs are shown by number, and next to it is the name given by the driver, which ASIO tells when the interface is opened. WASAPI has none, and the ones of CoreAudio are not read yet. The tracks are still bound to numbers: names may repeat or change with the driver.
 - The time of a Live Rescue is measured by the master clock, from the arrival of the command to the exact frame where the callback changed course, plus the latency the driver reports. The few milliseconds from the press to the backend are not counted.
 
 ## Tech stack

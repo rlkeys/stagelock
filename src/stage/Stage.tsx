@@ -4,7 +4,7 @@ import { useFirstSong } from "../firstSong.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { usePolled } from "../polling.ts";
 import { usePreference } from "../preferences.ts";
-import { live, mixer, output, sequence, useTransport } from "../status.ts";
+import { live, mixer, output, sequence, useRunning, useTransport } from "../status.ts";
 import { useActions } from "../ui.tsx";
 import { Alerts, UrgentAlerts } from "./Alerts.tsx";
 import { useBrightness } from "./brightness.ts";
@@ -16,6 +16,7 @@ import { Icon } from "./icons.tsx";
 import { MeasurementsDialog } from "./MeasurementsDialog.tsx";
 import { Mixer } from "./Mixer.tsx";
 import { NowPlaying, SongLine } from "./NowPlaying.tsx";
+import { OpeningCover } from "./OpeningCover.tsx";
 import { type Draft, OutputsDialog } from "./OutputsDialog.tsx";
 import { PedalDialog } from "./PedalDialog.tsx";
 import { usePedal } from "./pedal.ts";
@@ -72,6 +73,15 @@ export function Stage() {
   const { cueFirst, cueIfEmpty } = useFirstSong();
   const [brightness, setBrightness] = useBrightness();
   const [open, setOpen] = useState<Open | null>(null);
+  const running = useRunning();
+  const changing = open?.kind === "interface";
+  const opening = usePolled(output, ({ state }) => state === "opening") === true && !running;
+  useEffect(() => {
+    // Play was pressed at the same moment: the controls must never be off while a song plays.
+    if (running && changing) {
+      setOpen(null);
+    }
+  }, [running, changing]);
   /** Until the outputs can be chosen: a second folder would take their place. */
   const [picking, setPicking] = useState(false);
 
@@ -83,7 +93,7 @@ export function Stage() {
 
   const inPlace = useInPlace({
     entry,
-    enabled: open === null && !picking,
+    enabled: open === null && !picking && !opening,
     onItem: (item) => setOpen({ kind: "item", item }),
   });
 
@@ -146,7 +156,11 @@ export function Stage() {
     setOpen(null);
   }
 
-  const chooseInterface = () => setOpen({ kind: "interface" });
+  const chooseInterface = () => {
+    if (!running) {
+      setOpen({ kind: "interface" });
+    }
+  };
   const sampleRate = useTransport("sampleRate");
 
   async function add() {
@@ -202,7 +216,7 @@ export function Stage() {
       <div className="flex h-screen [--side:310px] compact:[--side:236px] select-none flex-col overflow-hidden bg-desk text-[13px] text-text tabular-nums leading-[1.35]">
         <TitleBar
           panel={open?.kind === "tone" || open?.kind === "settings" ? open.kind : null}
-          disabled={choosing}
+          disabled={choosing || opening}
           onInterface={chooseInterface}
           onPanel={(kind) => setOpen(open?.kind === kind ? null : { kind })}
         />
@@ -211,7 +225,7 @@ export function Stage() {
             <ShowHeader
               entries={entries}
               panel={open?.kind === "show" ? open.panel : null}
-              disabled={choosing}
+              disabled={choosing || changing || opening}
               onPanel={(panel) => setOpen(panel && { kind: "show", panel })}
               onChanged={() => {
                 setlist.forget();
@@ -251,6 +265,7 @@ export function Stage() {
               )}
               <Setlist
                 setlist={setlist}
+                locked={changing || opening}
                 current={entry?.id ?? null}
                 onSetup={choosing ? null : (id) => setOpen({ kind: "song", id })}
               />
@@ -282,6 +297,8 @@ export function Stage() {
               entry={entry}
               rescue={rescue}
               pedal={pedal}
+              locked={(changing && !running) || opening}
+              covered={opening}
               mixing={mixing}
               onMixer={() => setMixerChoice(mixing ? "closed" : "open")}
               onEscape={close}
@@ -352,6 +369,7 @@ export function Stage() {
             onClose={close}
           />
         )}
+        {opening && <OpeningCover />}
       </div>
     </CoveredAlerts>
   );

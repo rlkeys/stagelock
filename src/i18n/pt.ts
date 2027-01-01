@@ -163,8 +163,13 @@ export const pt: Record<keyof typeof en, string> = {
   "output.state.reconnecting": "Interface perdida: tentando reconectar…",
   "output.state.notResponding": "O driver não está respondendo",
   "output.info": "{host}, saídas: {count}",
-  "output.panelWarning":
-    "Não abra o painel do driver durante o show: cada confirmação corta o som por cerca de 1 s e deixa a música pausada. No painel da Roland, Aplicar e OK contam como duas.",
+  "output.bufferSize": "Buffer",
+  "output.bufferDefault": "Padrão",
+  "output.panel": "Painel do driver…",
+  "output.panelHint":
+    "O buffer é escolhido no painel do driver. Não mexa nele por fora do app durante o show: o som para e a música fica pausada.",
+  "output.panelOpen": "O painel do driver está aberto. Feche-o para tocar.",
+  "output.panelBlocked": "Para abrir o painel do driver, desligue antes o Tom de Vida.",
   "route.choose": "Escolha a saída…",
   "route.mono": "Saída {output}",
   "route.pair": "Saídas {left}-{right}",
@@ -342,6 +347,7 @@ export const pt: Record<keyof typeof en, string> = {
 export const ptMessages: Record<string, string> = {
   "app.internal": "falha interna: {detail}",
 
+  "control.panel": "não foi possível abrir o painel do driver: {reason}",
   "control.stopped": "o controle de áudio foi encerrado; reinicie o StageLock",
   "control.notResponding":
     "o driver de áudio não está respondendo; se continuar assim, reinicie o StageLock",
@@ -356,6 +362,7 @@ export const ptMessages: Record<string, string> = {
   "driver.format": "formato de amostra não suportado: {format}",
   "driver.load": "o driver não pôde ser carregado: {detail}",
   "driver.noOutputs": "o driver não tem saídas de áudio",
+  "driver.noPanel": "o driver não tem um painel próprio",
   "driver.notPresent": "a interface está desligada ou desconectada",
   "driver.reply": "o driver deu uma resposta inválida: {detail}",
   "driver.spawn": "não foi possível iniciar a consulta: {detail}",
@@ -374,6 +381,8 @@ export const ptMessages: Record<string, string> = {
   "engine.notResponding": "a saída de áudio não está respondendo",
   "engine.outOfSong": "o destino está fora da música",
   "engine.outputInUse": "a saída {output} já está em uso; o Tom de Vida precisa de uma só para ele",
+  "engine.panelBlocked": "pare a música e desligue o Tom de Vida antes de abrir o painel do driver",
+  "engine.panelOpen": "feche antes o painel do driver",
   "engine.playing": "pare a reprodução antes de trocar ou fechar a saída de áudio",
   "engine.reservedOutput": "a saída {output} é exclusiva do Tom de Vida",
   "engine.route": "a saída escolhida para a faixa {track} não existe nesta interface",

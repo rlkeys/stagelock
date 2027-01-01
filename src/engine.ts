@@ -55,6 +55,10 @@ export interface OutputInfo {
   name: string;
   host: string;
   channels: number;
+  /** Given by the driver, in order. Empty if the system has none. */
+  outputNames: string[];
+  /** The ones it accepts. Empty if they are only known from the listing. */
+  sampleRates: number[];
   sampleRate: number;
   bufferFrames: number | null;
   sampleFormat: string;
@@ -77,6 +81,8 @@ export interface OutputStatus {
   info: OutputInfo | null;
   lastError: Message | null;
   reconnections: number;
+  /** The panel of the driver is open: nothing plays. */
+  panelOpen: boolean;
   health: HealthStatus | null;
 }
 
@@ -314,6 +320,8 @@ export const engine = {
   listDevices: () => invoke<DeviceList>("list_audio_devices"),
   openOutput: (request: OutputRequest) => invoke<OutputInfo>("open_output", { request }),
   savedOutput: () => invoke<SavedOutput | null>("saved_output"),
+  /** Of the interface in use. Only returns when the panel is closed. */
+  openDriverPanel: () => invoke<void>("open_driver_panel"),
   closeOutput: () => invoke<void>("close_output"),
   outputStatus: () => invoke<OutputStatus>("output_status"),
   liveStatus: () => invoke<LiveStatus>("live_status"),

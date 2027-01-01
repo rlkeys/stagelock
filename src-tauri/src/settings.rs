@@ -97,6 +97,8 @@ mod tests {
             name: "Interface".into(),
             host: "Test",
             channels: 4,
+            output_names: Vec::new(),
+            sample_rates: Vec::new(),
             sample_rate: 48_000,
             buffer_frames: Some(320),
             sample_format: "i32".into(),

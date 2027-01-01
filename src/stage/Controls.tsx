@@ -39,6 +39,8 @@ export function Controls({
   entry,
   rescue,
   pedal,
+  locked,
+  covered,
   mixing,
   onMixer,
   onEscape,
@@ -47,6 +49,10 @@ export function Controls({
   entry: EntryStatus | undefined;
   rescue: Rescue;
   pedal: Pedal;
+  /** The interface is being changed: only Esc works. */
+  locked: boolean;
+  /** Nothing on the screen can be used, and no key works. */
+  covered: boolean;
   /** The mixer is open. */
   mixing: boolean;
   onMixer: () => void;
@@ -124,6 +130,9 @@ export function Controls({
     return order?.kind === action ? "waiting" : "none";
   };
   const isOff = (action: (typeof RESCUES)[number]) => {
+    if (locked) {
+      return true;
+    }
     if (action === "previous" || action === "next") {
       return rescue[action] === null;
     }
@@ -132,7 +141,7 @@ export function Controls({
 
   const press = useEffectEvent((trigger: Trigger) => {
     const action = pedal.press(trigger);
-    if (action) {
+    if (action && !locked) {
       actions[action]();
     }
   });
@@ -157,6 +166,12 @@ export function Controls({
       event.preventDefault();
       event.stopPropagation();
     };
+    if (covered) {
+      if (!event.altKey) {
+        handled();
+      }
+      return;
+    }
     if (learning) {
       handled();
       if (key === "Escape") {
@@ -195,7 +210,7 @@ export function Controls({
     const action = marker ? () => rescue.goToMarker(marker.index, marker.name) : shortcuts[key];
     if (action) {
       handled();
-      if (!repeat) {
+      if (!repeat && (!locked || key === "Escape")) {
         action();
       }
     }
@@ -214,18 +229,20 @@ export function Controls({
         <button
           type="button"
           className={`grid h-12 w-24 shrink-0 place-items-center rounded-control disabled:bg-key disabled:text-off compact:h-11 compact:w-18 ${running ? "bg-mint/25 text-mint hover:bg-mint/35" : "bg-mint text-ink enabled:hover:brightness-110"}`}
-          title={`${t(running ? "transport.pause" : "transport.play")}${playKey}`}
+          title={
+            locked ? undefined : `${t(running ? "transport.pause" : "transport.play")}${playKey}`
+          }
           aria-label={t(running ? "transport.pause" : "transport.play")}
-          {...pressProps(toggle, song === null)}
+          {...pressProps(toggle, song === null || locked)}
         >
           <Icon name={running ? "pause" : "play"} size={26} />
         </button>
         <button
           type="button"
-          className="grid h-12 w-12 shrink-0 place-items-center rounded-control bg-key text-alert hover:bg-key-up disabled:text-off compact:h-11 compact:w-11"
-          title={t("transport.stop")}
+          className="grid h-12 w-12 shrink-0 place-items-center rounded-control bg-key text-alert enabled:hover:bg-key-up disabled:text-off compact:h-11 compact:w-11"
+          title={locked ? undefined : t("transport.stop")}
           aria-label={t("transport.stop")}
-          {...pressProps(actions.stop, song === null)}
+          {...pressProps(actions.stop, song === null || locked)}
         >
           <Icon name="stop" />
         </button>
@@ -240,7 +257,7 @@ export function Controls({
             <button
               key={action}
               type="button"
-              title={hintOf(action)}
+              title={locked ? undefined : hintOf(action)}
               aria-label={t(releases ? "rescue.release" : `rescue.${action}`)}
               className={`grid h-12 w-14.5 place-items-center rounded-control compact:h-11 compact:w-12 ${LOOKS[lookOf(action)]}`}
               {...pressProps(actions[action], isOff(action))}

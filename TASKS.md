@@ -242,10 +242,12 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - **Revised on 2027-01-01:** the first version had a number of bars for each action and a button to undo the last correction. In the app, the numbers looked like a number field, and the user doubted that anyone would use the undo, so both were removed.
   - The ideas at the top of this file, such as the warning voice and the microphone, were left as ideas: Hold already keeps the current bars while the operator decides, and markers already take the band to a part.
 
-- [ ] **2.7 Audio Interface Settings:**
-  - Output names: show the ones given by the driver next to the number, as other programs do. ASIO has them (`ASIOGetChannelInfo`), but `asio-sys` does not expose them: read them in the helper process that queries the drivers. WASAPI has no name for each output. (Requested on 2026-12-30.)
-  - On Windows, the buffer is set only in the driver, so the screen just shows the one in use and has no field for it. On ASIO the app could only ask for more than the driver panel allows, and on WASAPI Windows decides. Keep the field on macOS. (Decided on 2026-12-30.)
-  - Add a button to open the driver panel, blocked while the output is open. Run it in a helper process, like the ASIO queries: the SDK already has `ASIOControlPanel`, but `asio-sys` does not expose it. Try it with the Roland panel and ASIO4ALL.
+- [ ] **2.7 Audio Interface Settings:** (Programmed on 2027-01-01, with the look chosen by the user. The driver panel passed with ASIO4ALL. It is only done after it also passes the steps in "Driver panel and output names", in `docs/manual-tests.md`, with the DUO-CAPTURE EX. Opening the advanced options of the panel of ASIO4ALL is not recommended: the computer was twice without sound until it restarted, and the cause is not known.)
+  - The names the driver gives to the outputs are next to their numbers, in the mixer, the outputs of a song and the life tone. They are read by the helper process that queries the ASIO drivers. WASAPI has no name for each output.
+  - In the mixer, the names of the tracks give room to them, with up to two lines: the faders keep their width.
+  - A button in the interface dialog opens the driver panel, with the interface in use. Nothing plays while it is open, and it does not open while a song plays or the life tone is on. (It was first in a helper process, which needed the interface to be released before.)
+  - The sample rate can be changed as soon as the dialog opens, with the song stopped or paused.
+  - On Windows, the buffer is set only in the driver, so the screen just shows the one in use. On macOS there is a field for it, never tried on a real machine.
 
 - [ ] **2.8 Large Shows and Live Changes:**
   - The size of the show must not be limited by RAM: only the current song and the upcoming ones that fit stay in memory. Test it with a setlist much larger than the memory.

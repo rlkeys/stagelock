@@ -10,9 +10,24 @@ import {
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { useDraft, usePolled } from "../polling.ts";
 import { usePreference } from "../preferences.ts";
-import { lifeTone, live, mixer, sequence, useChannels } from "../status.ts";
-import { RouteSelect, useActions, useVolumeText, VolumeFader } from "../ui.tsx";
-import { folderName, gainToDb, MAX_DB, MIN_DB, routeExists, soundsWhileHeld } from "../units.ts";
+import { lifeTone, live, mixer, sequence, useChannels, useOutputNames } from "../status.ts";
+import {
+  RouteSelect,
+  shortRoute,
+  useActions,
+  useFullRouteName,
+  useVolumeText,
+  VolumeFader,
+} from "../ui.tsx";
+import {
+  folderName,
+  gainToDb,
+  MAX_DB,
+  MIN_DB,
+  routeExists,
+  routeLabel,
+  soundsWhileHeld,
+} from "../units.ts";
 import { Icon } from "./icons.tsx";
 import { levelAt } from "./waveform.ts";
 
@@ -48,6 +63,12 @@ export function Mixer({
   const [wideOutputs, setWideOutputs] = useState(false);
   const wide = outputsInRows && wideOutputs;
   const width = wide ? "narrow" : "widen";
+  const named = useOutputNames().some(Boolean);
+  // Room for the names of the outputs, in the button of each track and in the outputs in rows.
+  const room = {
+    "--route": named ? "124px" : "68px",
+    "--given": named && outputsInRows ? "32px" : "0px",
+  } as ComponentProps<"section">["style"];
   const note = playing ? undefined : t("tracks.notCurrent");
   const tool = (
     <button
@@ -63,6 +84,7 @@ export function Mixer({
   return (
     <section
       aria-label={t("mixer.title")}
+      style={room}
       className="flex h-[clamp(21rem,50vh,44rem)] min-h-56 justify-between gap-4 border-ink border-t bg-panel px-6 py-3.5 compact:h-[clamp(18rem,45vh,44rem)] compact:gap-3 compact:px-4 compact:py-2"
     >
       {entry ? (
@@ -166,7 +188,7 @@ export function Mixer({
 const SLIDE =
   "max-w-5xl shrink-0 transition-[width] duration-200 ease-out motion-reduce:transition-none";
 // Without `vw`, which would also make the width slide behind the window while it is resized.
-const NARROW = "w-[clamp(20rem,31%,30rem)] compact:w-70";
+const NARROW = "w-[calc(clamp(20rem,31%,30rem)+var(--given))] compact:w-70";
 const WIDE = "w-[calc(99%-clamp(18rem,34%,34rem))] compact:w-[calc(100%-18.25rem)]";
 
 const STRIPS =
@@ -197,10 +219,14 @@ const Note = ({ children }: { children: string }) => (
 
 /**
  * The song, in the header, is aligned with its tracks. When the outputs take most of the
- * width, and the song is too narrow, the tracks do not show where they go.
+ * width, and the song is too narrow, the tracks do not show where they go. The names of the outputs
+ * take room only from the ones of the tracks, which have two lines: never from the fader.
  */
 const TRACK_COLUMNS =
-  "grid items-center gap-2 px-3 grid-cols-[minmax(0,1.8fr)_68px_minmax(80px,1fr)_32px_24px] @max-[24rem]:grid-cols-[minmax(0,1.8fr)_minmax(80px,1fr)_32px_24px]";
+  "grid items-center gap-2 px-3 grid-cols-[minmax(0,1fr)_var(--route)_max(80px,(100%-156px+var(--given))/2.8)_32px_24px] @max-[30rem]:grid-cols-[minmax(0,1fr)_min(var(--route),104px)_80px_32px_24px] @max-[24rem]:grid-cols-[minmax(0,1.8fr)_minmax(80px,1fr)_32px_24px]";
+
+/** At most, in the height of a row. */
+const TWO_LINES = "line-clamp-2 [overflow-wrap:anywhere] leading-[14px]";
 
 /** Channels that belong together, under the name of what they belong to. */
 function Group({
@@ -265,7 +291,7 @@ function Strip({
   if (rows) {
     const title = (
       <span
-        className={`truncate font-semibold ${off ? "opacity-50" : ""} ${alert ? "text-alert" : ""}`}
+        className={`font-semibold ${rows === "tracks" ? TWO_LINES : "shrink-0"} ${off ? "opacity-50" : ""} ${alert ? "text-alert" : ""}`}
         title={hint}
       >
         {name}
@@ -276,7 +302,7 @@ function Strip({
         className={`max-h-11 min-h-8 flex-1 compact:min-h-7.5 ${off ? "[--cap:#5d6373]" : ""} ${
           rows === "tracks"
             ? TRACK_COLUMNS
-            : "grid grid-cols-[104px_minmax(0,1fr)_32px_24px] items-center gap-2 px-3"
+            : "grid grid-cols-[calc(104px+var(--given))_minmax(0,1fr)_32px_24px] compact:grid-cols-[104px_minmax(0,1fr)_32px_24px] items-center gap-2 px-3"
         }`}
       >
         {rows === "tracks" ? (
@@ -286,9 +312,9 @@ function Strip({
           </>
         ) : (
           // Only the click has an output to choose, and its name is short.
-          <span className="flex min-w-0 items-center gap-2 whitespace-nowrap">
+          <span className="flex min-w-0 items-center gap-2">
             {title}
-            <span className="min-w-0 flex-1 truncate empty:hidden">{route}</span>
+            <span className="min-w-0 flex-1 empty:hidden">{route}</span>
           </span>
         )}
         <div className={`${ROW_FADER} ${rows === "outputs" ? "[&>:last-child]:min-w-2.75" : ""}`}>
@@ -498,7 +524,7 @@ function Track({
       off={!sounds}
       route={
         <RouteSelect
-          short
+          short={useContext(InRows) ? "named" : true}
           className={`w-full text-xs ${exists ? "" : "text-alert"}`}
           label={t("tracks.outputOf", { name })}
           title={exists ? undefined : t("tracks.unavailable")}
@@ -656,7 +682,10 @@ function SongHeader({
         <div className={TRACK_COLUMNS}>
           <span className="col-span-2 flex min-w-0 @max-[24rem]:col-span-1 items-center gap-1.5">
             {tool}
-            <h2 className="max-w-[calc(100%-1.5rem)] shrink-0 truncate font-semibold" title={name}>
+            <h2
+              className={`max-w-[calc(100%-1.5rem)] shrink-0 font-semibold ${TWO_LINES}`}
+              title={name}
+            >
               {name}
             </h2>
             {note && <Note>{note}</Note>}
@@ -694,7 +723,7 @@ function Click({ confirmed }: { confirmed: ShowClick }) {
       off={muted || problem !== undefined}
       route={
         <RouteSelect
-          short
+          short={useContext(InRows) ? "named" : true}
           className={`w-full text-xs ${problem ? "text-alert" : ""}`}
           label={t("tracks.outputOf", { name })}
           title={problem}
@@ -739,6 +768,9 @@ function Master({ first, confirmed }: { first: number; confirmed: number[] }) {
   const { run } = useActions();
   const [separate, setSeparate] = useState(false);
   const volumeText = useVolumeText();
+  const names = useOutputNames();
+  const fullName = useFullRouteName();
+  const inRows = useContext(InRows) !== null;
   const tone = usePolled(lifeTone, ({ settings }) => settings?.output ?? null);
   const clipped =
     usePolled(mixer, ({ clippedSamples }) =>
@@ -771,17 +803,27 @@ function Master({ first, confirmed }: { first: number; confirmed: number[] }) {
     const numbers = outputs.map((output) => output + 1).join("-");
     const [gain = 1] = group;
     const isTone = hasTone && output === tone;
+    const route = linked ? { pair: output } : { mono: output };
+    const given = routeLabel(route, names);
     return (
       <Strip
         key={numbers}
         name={
-          linked
-            ? t("route.pair", { left: output + 1, right: output + 2 })
-            : t("route.mono", { output: output + 1 })
+          inRows && given
+            ? shortRoute(route)
+            : linked
+              ? t("route.pair", { left: output + 1, right: output + 2 })
+              : t("route.mono", { output: output + 1 })
         }
-        hint={clipped > 0 ? t("outputs.clipped", { count: clipped }) : t("outputs.title")}
+        hint={`${fullName(route)}\n${clipped > 0 ? t("outputs.clipped", { count: clipped }) : t("outputs.title")}`}
         alert={clipped > 0}
-        route={isTone && <span className="text-soft text-xs">{t("outputs.lifeTone")}</span>}
+        route={
+          (isTone || given) && (
+            <span className={`text-soft text-xs ${TWO_LINES}`} title={fullName(route)}>
+              {isTone ? t("outputs.lifeTone") : given}
+            </span>
+          )
+        }
         fader={
           <>
             {!isTone && (

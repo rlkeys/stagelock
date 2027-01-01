@@ -15,9 +15,10 @@ use asio_sys::{AsioError, AsioSampleType, BufferPreference, LoadDriverError};
 use cpal::{DeviceId, HostId};
 use serde::{Deserialize, Serialize};
 
+use super::asio_sdk;
 use super::device::{
-    BufferSizeRange, DeviceIssue, DeviceList, DriverError, OutputDevice, SHOW_SAMPLE_RATES,
-    known_rate,
+    BufferSizeRange, DeviceIssue, DeviceList, DriverError, OutputDetails, OutputDevice,
+    SHOW_SAMPLE_RATES, known_rate,
 };
 
 const PROBE_ARG: &str = "--asio-probe";
@@ -31,6 +32,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct DriverReport {
     output_channels: u16,
+    output_names: Vec<String>,
     sample_rates: Vec<u32>,
     current_sample_rate: u32,
     buffer_min: u32,
@@ -50,10 +52,13 @@ pub fn list_drivers() -> DeviceList {
 
 /// Checks that the driver loads and responds before opening it in the app, where a failure would be
 /// final.
-pub fn check_driver(name: &str) -> Result<(), DriverError> {
+pub fn check_driver(name: &str) -> Result<OutputDetails, DriverError> {
     match probe_driver(name)? {
         report if report.output_channels == 0 => Err(DriverError::NoOutputs),
-        _ => Ok(()),
+        report => Ok(OutputDetails {
+            names: report.output_names,
+            sample_rates: report.sample_rates,
+        }),
     }
 }
 
@@ -229,9 +234,14 @@ fn inspect(driver: &asio_sys::Driver) -> Reply {
         u32::try_from(size).map_err(|_| DriverError::Reply(format!("buffer of {size}")))
     };
 
+    let output_channels = u16::try_from(channels.outs)
+        .map_err(|_| DriverError::Reply(format!("{} outputs", channels.outs)))?;
+
     Ok(DriverReport {
-        output_channels: u16::try_from(channels.outs)
-            .map_err(|_| DriverError::Reply(format!("{} outputs", channels.outs)))?,
+        output_channels,
+        output_names: (0..output_channels)
+            .map(|output| asio_sdk::output_name(driver, output))
+            .collect(),
         sample_rates: SHOW_SAMPLE_RATES
             .into_iter()
             .filter(|&rate| driver.can_sample_rate(rate.into()).unwrap_or(false))
@@ -269,6 +279,7 @@ mod tests {
     fn report() -> DriverReport {
         DriverReport {
             output_channels: 4,
+            output_names: ["Main L", "Main R", "", "Fones"].map(Into::into).to_vec(),
             sample_rates: vec![44_100, 48_000],
             current_sample_rate: 48_000,
             buffer_min: 64,

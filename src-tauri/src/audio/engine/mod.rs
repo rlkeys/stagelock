@@ -88,6 +88,10 @@ pub enum EngineError {
     Timeline(#[from] TimelineError),
     #[error("stop playback before changing or closing the audio output")]
     Playing,
+    #[error("close the panel of the driver first")]
+    PanelOpen,
+    #[error("stop the song and turn off the life tone before opening the panel of the driver")]
+    PanelBlocked,
 }
 
 impl Explain for EngineError {
@@ -127,6 +131,8 @@ impl Explain for EngineError {
             Self::TooLate => Message::new("engine.tooLate", self),
             Self::Timeline(error) => error.explain(),
             Self::Playing => Message::new("engine.playing", self),
+            Self::PanelOpen => Message::new("engine.panelOpen", self),
+            Self::PanelBlocked => Message::new("engine.panelBlocked", self),
         }
     }
 }
@@ -348,6 +354,8 @@ struct Control {
     last_serial: u64,
     next_id: SongId,
     life_tone: Option<LifeToneSettings>,
+    /// A change in the panel of the driver may stop the sound: nothing plays while it is open.
+    panel_open: bool,
     outputs_opened: u64,
     /// Last jump sent to the callback, which only tells whether it is still waiting.
     last_jump: Option<(SongId, Jump)>,
@@ -370,6 +378,7 @@ impl Default for Control {
             last_serial: 0,
             next_id: SongId::FIRST,
             life_tone: None,
+            panel_open: false,
             outputs_opened: 0,
             last_jump: None,
             cued_at: 0,
@@ -668,6 +677,23 @@ impl Engine {
         Ok(())
     }
 
+    /// Before opening the panel of the driver. Nothing plays until `panel_closed`.
+    pub fn block_for_panel(&self) -> Result<(), EngineError> {
+        let (mut control, now) = self.synced();
+        if control.output.is_none() {
+            return Err(EngineError::NoOutput);
+        }
+        if now.state.is_running() || control.life_tone.is_some() {
+            return Err(EngineError::PanelBlocked);
+        }
+        control.panel_open = true;
+        Ok(())
+    }
+
+    pub fn panel_closed(&self) {
+        self.control().panel_open = false;
+    }
+
     /// Gathers a song and its settings for `cue` and `set_queue`.
     ///
     /// Requires settings for every track: the guide and the click never go to a default output.
@@ -862,6 +888,9 @@ impl Engine {
     pub fn set_life_tone(&self, settings: Option<LifeToneSettings>) -> Result<(), EngineError> {
         let mut control = self.control();
         if let Some(LifeToneSettings { output, level_db }) = settings {
+            if control.panel_open {
+                return Err(EngineError::PanelOpen);
+            }
             let link = control.output.as_ref().ok_or(EngineError::NoOutput)?;
             if usize::from(output) >= link.stats.clips.channels() {
                 return Err(EngineError::ToneRoute);
@@ -991,7 +1020,14 @@ impl Engine {
     }
 
     pub fn play(&self) -> Result<(), EngineError> {
-        self.send_with_song(Command::Play)
+        // Checked under the same lock that sends the command: the panel cannot open in between.
+        self.send_if(Command::Play, |control| {
+            if control.panel_open {
+                Err(EngineError::PanelOpen)
+            } else {
+                Ok(())
+            }
+        })
     }
 
     pub fn pause(&self) -> Result<(), EngineError> {
@@ -1219,7 +1255,16 @@ impl Engine {
     }
 
     fn send_with_song(&self, command: Command) -> Result<(), EngineError> {
+        self.send_if(command, |_| Ok(()))
+    }
+
+    fn send_if(
+        &self,
+        command: Command,
+        check: impl FnOnce(&Control) -> Result<(), EngineError>,
+    ) -> Result<(), EngineError> {
         let mut control = self.control();
+        check(&control)?;
         let has_song = control.current.is_some();
         let output = control.output.as_mut().ok_or(EngineError::NoOutput)?;
         if !has_song {
@@ -1457,6 +1502,45 @@ mod tests {
         assert_eq!(engine.status().sample_rate, Some(48_000));
         assert_eq!(engine.disconnect(true), Ok(()));
         assert_eq!(engine.play(), Err(EngineError::NoOutput));
+    }
+
+    #[test]
+    fn nothing_plays_while_the_panel_of_the_driver_is_open() {
+        let engine = Engine::default();
+        assert_eq!(engine.block_for_panel(), Err(EngineError::NoOutput));
+        let (mut renderer, commands) = engine.prepare(48_000);
+        engine.connect(commands, 48_000, stats(3));
+        engine
+            .cue_song(song(48_000), &[track(Pair(0))])
+            .expect("cue");
+        let mut run = || {
+            renderer.take_commands();
+            renderer.process(&mut [0.0; 30], 3);
+        };
+        let tone = Some(LifeToneSettings {
+            output: 2,
+            level_db: -12.0,
+        });
+
+        engine.play().expect("play");
+        run();
+        assert_eq!(engine.block_for_panel(), Err(EngineError::PanelBlocked));
+        engine.pause().expect("pause");
+        run();
+        engine.set_life_tone(tone).expect("turn on");
+        assert_eq!(engine.block_for_panel(), Err(EngineError::PanelBlocked));
+        engine.set_life_tone(None).expect("turn off");
+
+        engine.block_for_panel().expect("nothing sounds");
+        assert_eq!(engine.play(), Err(EngineError::PanelOpen));
+        assert_eq!(engine.set_life_tone(tone), Err(EngineError::PanelOpen));
+        run();
+        assert_eq!(engine.status().state, TransportState::Paused);
+
+        engine.panel_closed();
+        engine.play().expect("play again");
+        run();
+        assert_eq!(engine.status().state, TransportState::Playing);
     }
 
     #[test]

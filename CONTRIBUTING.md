@@ -31,7 +31,7 @@ A glitch in the middle of a show cannot be undone, so these rules have no except
    - **Device clock:** monotonic, never goes back.
    - **Transport position:** derived from the clock, changes with seek/stop.
    - UI and video compensate for the output latency. `StreamInstant` from `cpal` may at most be used to estimate latency, never as a clock.
-6. **A single `audio-control` thread**, alive until the app exits, does all `cpal` access (enumerate, open, close). Tauri commands talk to it through a channel; never call `cpal` directly from a command. **Listing ASIO drivers** is the exception: each one is queried through `asio-sys` in a helper process (`--asio-probe`), run by that thread, so a faulty driver cannot hang or crash the app.
+6. **A single `audio-control` thread**, alive until the app exits, does all `cpal` access (enumerate, open, close). Tauri commands talk to it through a channel; never call `cpal` directly from a command. **Listing ASIO drivers** is the exception: each one is queried through `asio-sys` in a helper process (`--asio-probe`), run by that thread, so a faulty driver cannot hang or crash the app. The panel of a driver also has its own thread (`audio/asio_panel.rs`), started by that one: nothing plays and the driver is not unloaded while it is open.
 7. **One output device per engine.** Two interfaces have different clocks and drift apart. Do not create, pause or destroy streams during playback: play/pause/stop are internal engine states.
 8. **The life tone** is independent of volume, mute, solo and transport, and goes **silent** when the watchdog detects a fault: silence is what triggers the switch to the backup.
    - Its output is exclusive: no track or click may use it.

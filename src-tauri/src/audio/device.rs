@@ -49,6 +49,14 @@ pub struct DeviceIssue {
 }
 
 /// Why an ASIO driver cannot be used. Also sent by the helper process that queries it.
+/// What a driver tells about its outputs before being opened.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OutputDetails {
+    /// In order.
+    pub names: Vec<String>,
+    pub sample_rates: Vec<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 pub enum DriverError {
     #[error("could not start the query: {0}")]
@@ -67,6 +75,8 @@ pub enum DriverError {
     Format(String),
     #[error("the driver has no audio outputs")]
     NoOutputs,
+    #[error("the driver has no panel of its own")]
+    NoPanel,
 }
 
 impl Explain for DriverError {
@@ -80,6 +90,7 @@ impl Explain for DriverError {
             Self::Reply(detail) => Message::new("driver.reply", self).with("detail", detail),
             Self::Format(format) => Message::new("driver.format", self).with("format", format),
             Self::NoOutputs => Message::new("driver.noOutputs", self),
+            Self::NoPanel => Message::new("driver.noPanel", self),
         }
     }
 }

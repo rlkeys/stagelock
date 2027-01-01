@@ -13,15 +13,17 @@ use serde::Serialize;
 
 use super::EngineInfo;
 #[cfg(windows)]
+use super::asio_panel::DriverPanel;
+#[cfg(windows)]
 use super::asio_probe;
 use super::awake::KeepAwake;
-use super::device::{self, DeviceList};
+use super::device::{self, DeviceList, DriverError, OutputDetails};
 use super::engine::health::HealthStatus;
 use super::engine::output::{self, OpenOutput, OutputError, OutputInfo, OutputRequest};
 use super::engine::{Engine, EngineError, Renderer};
 use crate::message::{Explain, Message};
 
-/// How often replaced songs are freed and the open output is checked.
+/// How often replaced songs are freed and the open output and the panel of its driver are checked.
 const HOUSEKEEPING: Duration = Duration::from_millis(100);
 /// A hung driver must not keep the app from closing.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
@@ -32,6 +34,12 @@ const STUCK_CHECK: Duration = Duration::from_millis(100);
 const STALL_LIMIT: Duration = Duration::from_secs(1);
 /// The same, up to the first buffer: some drivers take a while to start.
 const START_LIMIT: Duration = Duration::from_secs(5);
+/// After the panel of the driver is closed, time for the driver to ask to be reopened: `cpal` only
+/// tells it after 500 ms.
+const SETTLE: Duration = Duration::from_millis(700);
+/// Until this long after the panel of the driver is closed, a driver that asks to be reopened is only
+/// applying a change: nothing was lost.
+const PANEL_RESET_LIMIT: Duration = Duration::from_secs(3);
 /// Wait before each attempt to reopen a lost output. The last one repeats.
 const RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(1),
@@ -47,6 +55,8 @@ pub enum AudioControlError {
     Stopped,
     #[error("the audio driver is not responding; if this persists, restart StageLock")]
     NotResponding,
+    #[error("could not open the panel of the driver: {0}")]
+    Panel(DriverError),
     #[error(transparent)]
     Engine(#[from] EngineError),
     #[error(transparent)]
@@ -58,6 +68,9 @@ impl Explain for AudioControlError {
         match self {
             Self::Spawn(_) | Self::Stopped => Message::new("control.stopped", self),
             Self::NotResponding => Message::new("control.notResponding", self),
+            Self::Panel(error) => {
+                Message::new("control.panel", self).with("reason", error.explain())
+            }
             Self::Engine(error) => error.explain(),
             Self::Output(error) => error.explain(),
         }
@@ -87,6 +100,8 @@ pub struct OutputStatus {
     pub last_error: Option<Message>,
     /// How many times the output has been recovered since the app started.
     pub reconnections: u32,
+    /// The panel of the driver is open: nothing plays.
+    pub panel_open: bool,
     /// `None` without an open output.
     pub health: Option<HealthStatus>,
 }
@@ -200,6 +215,10 @@ enum Command {
     RestoreOutput {
         request: OutputRequest,
     },
+    OpenPanel {
+        /// Only sent after the panel is closed.
+        reply: Reply<Result<(), AudioControlError>>,
+    },
     CloseOutput {
         /// Closes even during playback.
         force: bool,
@@ -283,6 +302,12 @@ impl AudioControl {
         }
     }
 
+    /// Opens the panel of the ASIO driver in use and blocks until it is closed, by the operator or
+    /// because the output is going to change. Takes the place of the one before.
+    pub fn open_panel(&self) -> Result<(), AudioControlError> {
+        self.request(|reply| Command::OpenPanel { reply })?
+    }
+
     /// Also gives up on recovering a lost output.
     pub fn close_output(&self) -> Result<(), AudioControlError> {
         self.request(|reply| Command::CloseOutput {
@@ -318,29 +343,50 @@ impl AudioControl {
 /// Access to the devices, replaced in tests.
 trait Devices {
     /// Checks that the device responds, without risking the app. Has its own time limit.
-    fn check(&mut self, request: &OutputRequest) -> Result<(), OutputError>;
+    fn check(&mut self, request: &OutputRequest) -> Result<OutputDetails, OutputError>;
     fn open(
         &mut self,
         request: &OutputRequest,
         renderer: Renderer,
     ) -> Result<OpenOutput, OutputError>;
+    /// Of a device that is open.
+    fn open_panel(&mut self, device_id: &str) -> Result<Box<dyn Panel>, DriverError>;
+}
+
+/// Open panel of a driver.
+trait Panel {
+    /// `None` while it is open.
+    fn result(&mut self) -> Option<Result<(), DriverError>>;
+    /// False if it does not close.
+    fn close(&mut self) -> bool;
+}
+
+#[cfg(windows)]
+impl Panel for DriverPanel {
+    fn result(&mut self) -> Option<Result<(), DriverError>> {
+        self.result()
+    }
+
+    fn close(&mut self) -> bool {
+        self.close()
+    }
 }
 
 struct SystemDevices;
 
 impl Devices for SystemDevices {
     #[cfg(windows)]
-    fn check(&mut self, request: &OutputRequest) -> Result<(), OutputError> {
+    fn check(&mut self, request: &OutputRequest) -> Result<OutputDetails, OutputError> {
         let id: cpal::DeviceId = request.device_id.parse()?;
         if id.host() == HostId::Asio {
-            asio_probe::check_driver(id.id())?;
+            return Ok(asio_probe::check_driver(id.id())?);
         }
-        Ok(())
+        Ok(OutputDetails::default())
     }
 
     #[cfg(not(windows))]
-    fn check(&mut self, _request: &OutputRequest) -> Result<(), OutputError> {
-        Ok(())
+    fn check(&mut self, _request: &OutputRequest) -> Result<OutputDetails, OutputError> {
+        Ok(OutputDetails::default())
     }
 
     fn open(
@@ -350,11 +396,24 @@ impl Devices for SystemDevices {
     ) -> Result<OpenOutput, OutputError> {
         output::open(request, renderer)
     }
+
+    #[cfg(windows)]
+    fn open_panel(&mut self, device_id: &str) -> Result<Box<dyn Panel>, DriverError> {
+        match device_id.parse::<cpal::DeviceId>() {
+            Ok(id) if id.host() == HostId::Asio => Ok(Box::new(DriverPanel::open()?)),
+            _ => Err(DriverError::NoPanel),
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn open_panel(&mut self, _device_id: &str) -> Result<Box<dyn Panel>, DriverError> {
+        Err(DriverError::NoPanel)
+    }
 }
 
 enum Connection {
     Closed,
-    Open(OpenConnection),
+    Open(Box<OpenConnection>),
     Lost(LostConnection),
 }
 
@@ -365,6 +424,8 @@ struct OpenConnection {
     advanced_at: Instant,
     frames: u64,
     started: bool,
+    /// Why it must be reopened, which waits for the panel of the driver to be closed.
+    failure: Option<Message>,
 }
 
 struct LostConnection {
@@ -385,6 +446,11 @@ impl LostConnection {
     }
 }
 
+struct OpenPanel {
+    panel: Box<dyn Panel>,
+    reply: Reply<Result<(), AudioControlError>>,
+}
+
 /// State of the `audio-control` thread.
 struct Worker<D> {
     engine: Engine,
@@ -392,6 +458,10 @@ struct Worker<D> {
     monitor: Arc<Monitor>,
     limits: Limits,
     connection: Connection,
+    panel: Option<OpenPanel>,
+    panel_closed_at: Option<Instant>,
+    /// Until then, the driver may still ask to be reopened, so nothing plays.
+    settles_at: Option<Instant>,
     /// Exists while an output is open or being recovered.
     awake: Option<KeepAwake>,
     #[cfg(windows)]
@@ -406,6 +476,9 @@ impl<D: Devices> Worker<D> {
             monitor,
             limits,
             connection: Connection::Closed,
+            panel: None,
+            panel_closed_at: None,
+            settles_at: None,
             awake: None,
             #[cfg(windows)]
             asio: AsioInventory::default(),
@@ -432,6 +505,7 @@ impl<D: Devices> Worker<D> {
             let Ok(command) = command else {
                 return;
             };
+            self.check_panel(Instant::now());
             self.check_output(Instant::now());
             match command {
                 Some(command) => self.handle(command),
@@ -471,9 +545,89 @@ impl<D: Devices> Worker<D> {
                 let result = self.close_output(force);
                 reply.send(result);
             }
+            Command::OpenPanel { reply } if !reply.is_abandoned() => {
+                self.open_panel(reply);
+            }
             Command::ListDevices { .. }
             | Command::OpenOutput { .. }
+            | Command::OpenPanel { .. }
             | Command::CloseOutput { .. } => {}
+        }
+    }
+
+    fn open_panel(&mut self, reply: Reply<Result<(), AudioControlError>>) {
+        match self.try_open_panel() {
+            Ok(panel) => {
+                self.panel = Some(OpenPanel { panel, reply });
+                lock(&self.monitor.status).panel_open = true;
+            }
+            Err(error) => {
+                reply.send(Err(error));
+            }
+        }
+    }
+
+    fn try_open_panel(&mut self) -> Result<Box<dyn Panel>, AudioControlError> {
+        // Brings a forgotten one back to the front.
+        self.close_panel()?;
+        let Connection::Open(open) = &self.connection else {
+            return Err(EngineError::NoOutput.into());
+        };
+        self.engine.block_for_panel()?;
+        self.devices
+            .open_panel(&open.request.device_id)
+            .map_err(|error| {
+                self.engine.panel_closed();
+                AudioControlError::Panel(error)
+            })
+    }
+
+    /// Answers whoever opened the panel, if it was closed.
+    fn check_panel(&mut self, now: Instant) {
+        if self.settles_at.is_some_and(|settles_at| now >= settles_at) {
+            self.settle();
+            lock(&self.monitor.status).state = OutputState::Open;
+        }
+        let Some(result) = self.panel.as_mut().and_then(|open| open.panel.result()) else {
+            return;
+        };
+        if result.is_ok() {
+            // Shown right away: the operator must not find out later that it was not ready.
+            self.settles_at = Some(now + SETTLE);
+            lock(&self.monitor.status).state = OutputState::Opening;
+        }
+        self.panel_closed(result.map_err(AudioControlError::Panel));
+    }
+
+    /// The output is staying as it is, or about to change.
+    fn settle(&mut self) {
+        self.settles_at = None;
+        self.engine.panel_closed();
+    }
+
+    /// The driver cannot be unloaded with its panel open.
+    fn close_panel(&mut self) -> Result<(), AudioControlError> {
+        if self.settles_at.is_some() {
+            self.settle();
+            lock(&self.monitor.status).state = OutputState::Open;
+        }
+        if let Some(open) = &mut self.panel {
+            if !open.panel.close() {
+                return Err(EngineError::PanelOpen.into());
+            }
+            self.panel_closed(Ok(()));
+        }
+        Ok(())
+    }
+
+    fn panel_closed(&mut self, result: Result<(), AudioControlError>) {
+        if self.settles_at.is_none() {
+            self.engine.panel_closed();
+        }
+        self.panel_closed_at = Some(Instant::now());
+        lock(&self.monitor.status).panel_open = false;
+        if let Some(open) = self.panel.take() {
+            open.reply.send(result);
         }
     }
 
@@ -490,12 +644,11 @@ impl<D: Devices> Worker<D> {
             return;
         };
         self.engine.collect_unused();
-        let mut failure = None;
         while let Ok(error) = open.output.errors.pop() {
             tracing::warn!(%error, "audio output error");
             if is_fatal(error.kind()) {
                 let message = Message::new("output.failed", &error);
-                failure = Some(message.with("detail", error.to_string()));
+                open.failure = Some(message.with("detail", error.to_string()));
             }
         }
         let frames = self.engine.status().device_frames;
@@ -504,18 +657,22 @@ impl<D: Devices> Worker<D> {
             open.advanced_at = now;
             open.started = true;
         }
+        if self.panel.is_some() {
+            // Reopening unloads the driver.
+            return;
+        }
         let limit = if open.started {
             STALL_LIMIT
         } else {
             START_LIMIT
         };
-        if failure.is_none() && now.saturating_duration_since(open.advanced_at) > limit {
-            failure = Some(Message::new(
+        if open.failure.is_none() && now.saturating_duration_since(open.advanced_at) > limit {
+            open.failure = Some(Message::new(
                 "output.stalled",
                 "the interface stopped asking for audio",
             ));
         }
-        if let Some(reason) = failure {
+        if let Some(reason) = open.failure.take() {
             self.lose_output(reason, now);
         }
     }
@@ -525,17 +682,29 @@ impl<D: Devices> Worker<D> {
         else {
             return;
         };
+        let OpenConnection {
+            output, request, ..
+        } = *open;
         tracing::error!(%reason, "audio output lost");
+        self.settle();
         {
             let mut status = lock(&self.monitor.status);
-            status.state = OutputState::Reconnecting;
-            status.last_error = Some(reason);
+            let changed = self
+                .panel_closed_at
+                .is_some_and(|closed| now.saturating_duration_since(closed) < PANEL_RESET_LIMIT);
+            if changed {
+                status.state = OutputState::Opening;
+                status.last_error = None;
+            } else {
+                status.state = OutputState::Reconnecting;
+                status.last_error = Some(reason);
+            }
         }
         self.engine.release_output();
         self.monitor.watch(self.limits.close, || {
-            self.engine.close_lost_output(open.output);
+            self.engine.close_lost_output(output);
         });
-        let request = open.request.for_reopening();
+        let request = request.for_reopening();
         self.connection = Connection::Lost(LostConnection::new(request, 0, now));
     }
 
@@ -552,7 +721,11 @@ impl<D: Devices> Worker<D> {
             Ok(_) => lock(&self.monitor.status).reconnections += 1,
             Err(error) => {
                 tracing::warn!(%error, attempts, "the audio output is not back yet");
-                lock(&self.monitor.status).last_error = Some(error.into());
+                {
+                    let mut status = lock(&self.monitor.status);
+                    status.state = OutputState::Reconnecting;
+                    status.last_error = Some(error.into());
+                }
                 // The attempt may have taken a while: the wait counts from its end.
                 let after = now.max(Instant::now());
                 self.connection = Connection::Lost(LostConnection::new(request, attempts, after));
@@ -561,6 +734,7 @@ impl<D: Devices> Worker<D> {
     }
 
     fn open_output(&mut self, request: OutputRequest) -> Result<OutputInfo, AudioControlError> {
+        self.close_panel()?;
         if matches!(self.connection, Connection::Open(_)) {
             self.close_output(false)?;
         }
@@ -577,22 +751,25 @@ impl<D: Devices> Worker<D> {
     }
 
     fn connect(&mut self, request: OutputRequest) -> Result<OutputInfo, OutputError> {
-        self.devices.check(&request)?;
+        let details = self.devices.check(&request)?;
         let devices = &mut self.devices;
-        let output = self.monitor.watch(self.limits.open, || {
+        let mut output = self.monitor.watch(self.limits.open, || {
             self.engine.open_output(request.sample_rate, |renderer| {
                 devices.open(&request, renderer)
             })
         })?;
+        output.info.output_names = details.names;
+        output.info.sample_rates = details.sample_rates;
         let info = output.info.clone();
         tracing::info!(?info, "audio output opened");
-        self.connection = Connection::Open(OpenConnection {
+        self.connection = Connection::Open(Box::new(OpenConnection {
             output,
             request,
             advanced_at: Instant::now(),
             frames: self.engine.status().device_frames,
             started: false,
-        });
+            failure: None,
+        }));
         let mut status = lock(&self.monitor.status);
         status.state = OutputState::Open;
         status.info = Some(info.clone());
@@ -600,6 +777,10 @@ impl<D: Devices> Worker<D> {
     }
 
     fn close_output(&mut self, force: bool) -> Result<(), AudioControlError> {
+        let closed = self.close_panel();
+        if !force {
+            closed?;
+        }
         if matches!(self.connection, Connection::Open(_)) {
             self.engine.disconnect(force)?;
         }
@@ -704,6 +885,11 @@ mod tests {
         requests: Vec<OutputRequest>,
         /// While there is a value, opening blocks until the other side releases it.
         hang: Option<Receiver<()>>,
+        /// Result of the panel, once the operator closes it.
+        panel: Option<Result<(), DriverError>>,
+        open_panels: usize,
+        /// The panel ignores the request to close.
+        stubborn: bool,
     }
 
     #[derive(Clone)]
@@ -731,11 +917,14 @@ mod tests {
     }
 
     impl Devices for FakeDevices {
-        fn check(&mut self, request: &OutputRequest) -> Result<(), OutputError> {
+        fn check(&mut self, request: &OutputRequest) -> Result<OutputDetails, OutputError> {
             let mut shared = lock(&self.0);
             shared.requests.push(request.clone());
             if shared.present {
-                Ok(())
+                Ok(OutputDetails {
+                    names: vec!["Main L".into(), "Main R".into()],
+                    sample_rates: vec![44_100, RATE],
+                })
             } else {
                 Err(OutputError::NotFound)
             }
@@ -754,6 +943,29 @@ mod tests {
             let (output, device) = simulated::open(request, renderer);
             lock(&self.0).device = Some(device);
             Ok(output)
+        }
+
+        fn open_panel(&mut self, _device_id: &str) -> Result<Box<dyn Panel>, DriverError> {
+            lock(&self.0).open_panels += 1;
+            Ok(Box::new(FakePanel(Arc::clone(&self.0))))
+        }
+    }
+
+    struct FakePanel(Arc<Mutex<Shared>>);
+
+    impl Panel for FakePanel {
+        fn result(&mut self) -> Option<Result<(), DriverError>> {
+            lock(&self.0).panel.take()
+        }
+
+        fn close(&mut self) -> bool {
+            !lock(&self.0).stubborn
+        }
+    }
+
+    impl Drop for FakePanel {
+        fn drop(&mut self) {
+            lock(&self.0).open_panels -= 1;
         }
     }
 
@@ -934,6 +1146,134 @@ mod tests {
         assert_eq!(control.output_status().state, OutputState::Closed);
         control.open_output(request()).expect("open again");
         assert_eq!(control.output_status().state, OutputState::Open);
+    }
+
+    #[test]
+    fn the_panel_blocks_play_and_closes_before_the_output_changes() {
+        let devices = FakeDevices::new();
+        let mut worker = worker(&devices);
+        let ask = |worker: &mut Worker<FakeDevices>| {
+            let (reply, pending) = reply_channel();
+            worker.handle(Command::OpenPanel { reply });
+            worker.check_panel(Instant::now());
+            pending.receiver
+        };
+        let panels = || lock(&devices.0).open_panels;
+        let is_shown = |worker: &Worker<FakeDevices>| lock(&worker.monitor.status).panel_open;
+
+        assert!(matches!(
+            ask(&mut worker).try_recv(),
+            Ok(Err(AudioControlError::Engine(EngineError::NoOutput)))
+        ));
+        let info = worker.open_output(request()).expect("open");
+        assert_eq!(info.output_names, ["Main L", "Main R"]);
+        assert_eq!(info.sample_rates, [44_100, RATE]);
+
+        let first = ask(&mut worker);
+        assert!(first.try_recv().is_err(), "still open");
+        assert!(is_shown(&worker));
+        assert_eq!(worker.engine.play(), Err(EngineError::PanelOpen));
+        let second = ask(&mut worker);
+        assert!(matches!(first.try_recv(), Ok(Ok(()))), "replaced");
+        assert_eq!(panels(), 1);
+
+        lock(&devices.0).panel = Some(Err(DriverError::NoPanel));
+        worker.check_panel(Instant::now());
+        assert!(matches!(
+            second.try_recv(),
+            Ok(Err(AudioControlError::Panel(DriverError::NoPanel)))
+        ));
+        assert!(!is_shown(&worker) && panels() == 0);
+        assert_eq!(worker.engine.play(), Err(EngineError::NoSong));
+
+        let forgotten = ask(&mut worker);
+        lock(&devices.0).stubborn = true;
+        assert!(worker.open_output(request()).is_err());
+        assert!(devices.is_open() && panels() == 1, "nothing changed");
+        lock(&devices.0).stubborn = false;
+        worker.open_output(request()).expect("open again");
+        assert!(matches!(forgotten.try_recv(), Ok(Ok(()))));
+        assert!(!is_shown(&worker) && panels() == 0);
+    }
+
+    #[test]
+    fn an_output_that_fails_is_only_reopened_after_the_panel_is_closed() {
+        let devices = FakeDevices::new();
+        let mut worker = worker(&devices);
+        worker.open_output(request()).expect("open");
+        let (reply, _pending) = reply_channel();
+        worker.open_panel(reply);
+        let later = Instant::now() + START_LIMIT * 2;
+
+        worker.check_output(later);
+        assert!(devices.is_open());
+        assert_eq!(state(&worker), OutputState::Open);
+
+        lock(&devices.0).panel = Some(Ok(()));
+        worker.check_panel(Instant::now());
+        worker.check_output(later);
+        assert_eq!(state(&worker), OutputState::Reconnecting);
+    }
+
+    #[test]
+    fn nothing_plays_until_the_driver_had_time_to_ask_to_be_reopened() {
+        let devices = FakeDevices::new();
+        let mut worker = worker(&devices);
+        worker.open_output(request()).expect("open");
+        let now = Instant::now();
+        let close_panel = |worker: &mut Worker<FakeDevices>| {
+            let (reply, pending) = reply_channel();
+            worker.open_panel(reply);
+            lock(&devices.0).panel = Some(Ok(()));
+            worker.check_panel(now);
+            assert!(matches!(pending.receiver.try_recv(), Ok(Ok(()))));
+            assert_eq!(state(worker), OutputState::Opening);
+            assert_eq!(worker.engine.play(), Err(EngineError::PanelOpen));
+        };
+
+        close_panel(&mut worker);
+        worker.check_panel(now + SETTLE / 2);
+        assert_eq!(state(&worker), OutputState::Opening);
+        worker.check_panel(now + SETTLE);
+        assert_eq!(state(&worker), OutputState::Open);
+        assert_eq!(worker.engine.play(), Err(EngineError::NoSong));
+
+        close_panel(&mut worker);
+        worker.close_output(false).expect("close");
+        worker.check_panel(now + SETTLE);
+        assert_eq!(state(&worker), OutputState::Closed);
+    }
+
+    #[test]
+    fn a_change_in_the_panel_is_not_shown_as_a_lost_interface() {
+        let devices = FakeDevices::new();
+        let mut worker = worker(&devices);
+        let panel = |worker: &mut Worker<FakeDevices>| {
+            let (reply, _pending) = reply_channel();
+            worker.open_panel(reply);
+            let fail = |device: &mut SimulatedDevice| device.fail(ErrorKind::StreamInvalidated);
+            fail(lock(&devices.0).device.as_mut().expect("device"));
+            worker.check_output(Instant::now());
+            assert!(devices.is_open(), "waits for the panel");
+            lock(&devices.0).panel = Some(Ok(()));
+            worker.check_panel(Instant::now());
+            worker.check_output(Instant::now());
+            let status = lock(&worker.monitor.status).clone();
+            assert_eq!(status.state, OutputState::Opening);
+            assert_eq!(status.last_error, None);
+        };
+        worker.open_output(request()).expect("open");
+
+        panel(&mut worker);
+        worker.reconnect(Instant::now() + RETRY_DELAYS[0]);
+        assert_eq!(state(&worker), OutputState::Open);
+
+        panel(&mut worker);
+        lock(&devices.0).present = false;
+        worker.reconnect(Instant::now() + RETRY_DELAYS[0]);
+        let status = lock(&worker.monitor.status).clone();
+        assert_eq!(status.state, OutputState::Reconnecting);
+        assert!(status.last_error.is_some());
     }
 
     #[cfg(windows)]

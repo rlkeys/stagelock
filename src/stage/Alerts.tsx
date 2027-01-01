@@ -87,6 +87,7 @@ function useUrgent(onInterface: (() => void) | undefined): Alert[] {
   const state = usePolled(output, ({ state }) => state);
   const outputError = usePolled(output, ({ lastError }) => lastError);
   const fault = usePolled(lifeTone, ({ fault }) => fault);
+  const panelOpen = usePolled(output, ({ panelOpen }) => panelOpen);
 
   const alerts: Alert[] = [];
   if (lost) {
@@ -105,6 +106,9 @@ function useUrgent(onInterface: (() => void) | undefined): Alert[] {
           ? { name: "stage.chooseOutput", run: onInterface }
           : undefined,
     });
+  }
+  if (panelOpen) {
+    alerts.push({ text: t("output.panelOpen"), isOutput: true });
   }
   if (fault) {
     const rearm = () =>

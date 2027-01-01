@@ -29,11 +29,14 @@ export function Setlist({
   setlist,
   current,
   onSetup,
+  locked,
 }: {
   setlist: SetlistActions;
   current: number | null;
   /** `null` while there is another dialog that must not be lost. */
   onSetup: ((id: number) => void) | null;
+  /** The interface is being changed: the keys do nothing. */
+  locked: boolean;
 }) {
   const { t } = useI18n();
   const running = useRunning();
@@ -57,7 +60,7 @@ export function Setlist({
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
-    if (event.altKey && step && first !== undefined && second === undefined) {
+    if (!locked && event.altKey && step && first !== undefined && second === undefined) {
       event.preventDefault();
       move(first, order.indexOf(first) + step);
     }
