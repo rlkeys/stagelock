@@ -243,8 +243,8 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - The ideas at the top of this file, such as the warning voice and the microphone, were left as ideas: Hold already keeps the current bars while the operator decides, and markers already take the band to a part.
 
 - [ ] **2.7 Audio Interface Settings:** (Programmed on 2027-01-01, with the look chosen by the user. The driver panel passed with ASIO4ALL. It is only done after it also passes the steps in "Driver panel and output names", in `docs/manual-tests.md`, with the DUO-CAPTURE EX. Opening the advanced options of the panel of ASIO4ALL is not recommended: the computer was twice without sound until it restarted, and the cause is not known.)
-  - The names the driver gives to the outputs are next to their numbers, in the mixer, the outputs of a song and the life tone. They are read by the helper process that queries the ASIO drivers. WASAPI has no name for each output.
-  - In the mixer, the names of the tracks give room to them, with up to two lines: the faders keep their width.
+  - The names the driver gives to the outputs are next to their numbers, in the outputs of a song, in the life tone and in the list of outputs of each track. The mixer itself shows only numbers: the names made it cluttered. They are read by the helper process that queries the ASIO drivers. WASAPI has no name for each output.
+  - In the mixer, the names of the tracks have up to two lines, the faders in rows have no scale numbers, and the outputs that nothing uses are in a single line, which opens when pressed.
   - A button in the interface dialog opens the driver panel, with the interface in use. Nothing plays while it is open, and it does not open while a song plays or the life tone is on. (It was first in a helper process, which needed the interface to be released before.)
   - The sample rate can be changed as soon as the dialog opens, with the song stopped or paused.
   - On Windows, the buffer is set only in the driver, so the screen just shows the one in use. On macOS there is a field for it, never tried on a real machine.

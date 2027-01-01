@@ -331,6 +331,8 @@ export const en = {
   "outputs.levelOf": "Level of output {output}",
   "outputs.linkOf": "Link outputs {left} and {right}",
   "outputs.lifeTone": "life tone",
+  "outputs.unused": "Unused outputs: {count}",
+  "outputs.hideUnused": "Hide the unused outputs",
   "outputs.clipped": "Clipped: {count}",
   "meters.title": "Measurements",
   "meters.noOutput": "No interface open.",

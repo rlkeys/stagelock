@@ -10,7 +10,7 @@ import {
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { useDraft, usePolled } from "../polling.ts";
 import { usePreference } from "../preferences.ts";
-import { lifeTone, live, mixer, sequence, useChannels, useOutputNames } from "../status.ts";
+import { lifeTone, live, mixer, sequence, useChannels } from "../status.ts";
 import {
   RouteSelect,
   shortRoute,
@@ -24,8 +24,8 @@ import {
   gainToDb,
   MAX_DB,
   MIN_DB,
+  outputsInUse,
   routeExists,
-  routeLabel,
   soundsWhileHeld,
 } from "../units.ts";
 import { Icon } from "./icons.tsx";
@@ -63,12 +63,29 @@ export function Mixer({
   const [wideOutputs, setWideOutputs] = useState(false);
   const wide = outputsInRows && wideOutputs;
   const width = wide ? "narrow" : "widen";
-  const named = useOutputNames().some(Boolean);
-  // Room for the names of the outputs, in the button of each track and in the outputs in rows.
-  const room = {
-    "--route": named ? "124px" : "68px",
-    "--given": named && outputsInRows ? "32px" : "0px",
-  } as ComponentProps<"section">["style"];
+  const collapsible = pairs.length > MAX_COLUMNS;
+  const entries = usePolled(sequence, ({ entries }) => entries);
+  const used = entries && click && outputsInUse(entries, click);
+  const tone = usePolled(lifeTone, ({ settings }) => settings?.output ?? null);
+  // Once its volume is changed, a pair stays: it must not vanish when the fader comes back to 0 dB.
+  const [changed, setChanged] = useState<number[]>([]);
+  const justChanged = pairs.filter(
+    ({ first, gains }) => gains.some((gain) => gain !== 1) && !changed.includes(first),
+  );
+  if (justChanged.length > 0) {
+    setChanged([...changed, ...justChanged.map(({ first }) => first)]);
+  }
+  const unused = pairs.filter(
+    ({ first, gains }) =>
+      collapsible &&
+      used &&
+      !changed.includes(first) &&
+      !gains.some((_, side) => used.includes(first + side) || tone === first + side),
+  );
+  // With nothing in use yet, the first pair is still there.
+  const spare = unused.length === pairs.length ? unused.slice(1) : unused;
+  const [allOutputs, setAllOutputs] = useState(false);
+  const shown = allOutputs ? pairs : pairs.filter((pair) => !spare.includes(pair));
   const note = playing ? undefined : t("tracks.notCurrent");
   const tool = (
     <button
@@ -84,7 +101,6 @@ export function Mixer({
   return (
     <section
       aria-label={t("mixer.title")}
-      style={room}
       className="flex h-[clamp(21rem,50vh,44rem)] min-h-56 justify-between gap-4 border-ink border-t bg-panel px-6 py-3.5 compact:h-[clamp(18rem,45vh,44rem)] compact:gap-3 compact:px-4 compact:py-2"
     >
       {entry ? (
@@ -148,7 +164,11 @@ export function Mixer({
       )}
       <Group
         name={t("mixer.show")}
-        className={outputsInRows ? `${SLIDE} ${wide ? WIDE : NARROW}` : "max-w-1/2 shrink-0"}
+        className={
+          outputsInRows
+            ? `${SLIDE} ${wide ? WIDE : NARROW}`
+            : `shrink-0 ${inRows ? "max-w-[min(50%,100%-26rem)]" : "max-w-1/2"}`
+        }
         line="bg-off"
         tall={inRows}
         header={
@@ -173,9 +193,16 @@ export function Mixer({
           <div className={outputsInRows ? ROWS : "contents"}>
             <div className={outputsInRows ? LIST : STRIPS}>
               {click && <Click confirmed={click} />}
-              {pairs.map(({ first, gains }) => (
+              {shown.map(({ first, gains }) => (
                 <Master key={`${first}:${gains.length}`} first={first} confirmed={gains} />
               ))}
+              {spare.length > 0 && (
+                <SpareOutputs
+                  count={spare.reduce((count, { gains }) => count + gains.length, 0)}
+                  open={allOutputs}
+                  onPress={() => setAllOutputs(!allOutputs)}
+                />
+              )}
             </div>
           </div>
         </InRows>
@@ -188,7 +215,8 @@ export function Mixer({
 const SLIDE =
   "max-w-5xl shrink-0 transition-[width] duration-200 ease-out motion-reduce:transition-none";
 // Without `vw`, which would also make the width slide behind the window while it is resized.
-const NARROW = "w-[calc(clamp(20rem,31%,30rem)+var(--given))] compact:w-70";
+// It gives way before the song gets too narrow to show where the tracks go (`TRACK_COLUMNS`).
+const NARROW = "w-[min(clamp(22.5rem,37%,36rem),100%-26rem)] compact:w-[min(19rem,100%-26rem)]";
 const WIDE = "w-[calc(99%-clamp(18rem,34%,34rem))] compact:w-[calc(100%-18.25rem)]";
 
 const STRIPS =
@@ -219,11 +247,10 @@ const Note = ({ children }: { children: string }) => (
 
 /**
  * The song, in the header, is aligned with its tracks. When the outputs take most of the
- * width, and the song is too narrow, the tracks do not show where they go. The names of the outputs
- * take room only from the ones of the tracks, which have two lines: never from the fader.
+ * width, and the song is too narrow, the tracks do not show where they go.
  */
 const TRACK_COLUMNS =
-  "grid items-center gap-2 px-3 grid-cols-[minmax(0,1fr)_var(--route)_max(80px,(100%-156px+var(--given))/2.8)_32px_24px] @max-[30rem]:grid-cols-[minmax(0,1fr)_min(var(--route),104px)_80px_32px_24px] @max-[24rem]:grid-cols-[minmax(0,1.8fr)_minmax(80px,1fr)_32px_24px]";
+  "grid items-center gap-2 px-3 grid-cols-[minmax(0,1fr)_58px_clamp(80px,22%,170px)_32px_24px] @max-[24rem]:grid-cols-[minmax(0,1fr)_80px_32px_24px]";
 
 /** At most, in the height of a row. */
 const TWO_LINES = "line-clamp-2 [overflow-wrap:anywhere] leading-[14px]";
@@ -262,9 +289,9 @@ function Group({
   );
 }
 
-/** The scale is under the fader and, as in REAPER, a small meter stands next to both. */
+/** As in REAPER, a small meter stands next to the fader. */
 const ROW_FADER =
-  "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 [&>:last-child]:col-start-2 [&>:last-child]:row-span-2 [&>:last-child]:row-start-1";
+  "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 [&>:last-child]:col-start-2";
 
 /** Name, output, fader and buttons, one above the other or, in rows, side by side. */
 function Strip({
@@ -302,7 +329,7 @@ function Strip({
         className={`max-h-11 min-h-8 flex-1 compact:min-h-7.5 ${off ? "[--cap:#5d6373]" : ""} ${
           rows === "tracks"
             ? TRACK_COLUMNS
-            : "grid grid-cols-[calc(104px+var(--given))_minmax(0,1fr)_32px_24px] compact:grid-cols-[104px_minmax(0,1fr)_32px_24px] items-center gap-2 px-3"
+            : "grid grid-cols-[96px_minmax(0,1fr)_32px_24px] items-center gap-2 px-3"
         }`}
       >
         {rows === "tracks" ? (
@@ -312,9 +339,9 @@ function Strip({
           </>
         ) : (
           // Only the click has an output to choose, and its name is short.
-          <span className="flex min-w-0 items-center gap-2">
+          <span className="flex min-w-0 items-center gap-2 whitespace-nowrap">
             {title}
-            <span className="min-w-0 flex-1 empty:hidden">{route}</span>
+            <span className="min-w-0 flex-1 truncate empty:hidden">{route}</span>
           </span>
         )}
         <div className={`${ROW_FADER} ${rows === "outputs" ? "[&>:last-child]:min-w-2.75" : ""}`}>
@@ -375,7 +402,7 @@ function Toggle({
       aria-label={label}
       title={label}
       aria-pressed={on}
-      className={`grid place-items-center font-semibold leading-none ${size} ${on ? `${color} text-ink` : "bg-key hover:bg-key-up"}`}
+      className={`grid place-items-center font-semibold leading-none ${size} ${on ? color : "bg-key hover:bg-key-up"}`}
       onClick={onPress}
     >
       {children}
@@ -396,22 +423,10 @@ const heightOf = (db: number, maxDb: number) => (db - MIN_DB) / (maxDb - MIN_DB)
 const placeOf = (db: number, maxDb: number) =>
   `calc(${CAP}px + (100% - ${2 * CAP}px) * ${heightOf(db, maxDb)})`;
 
-/** Between the fader and the meter, since it is for both. In rows, it is only for the fader. */
+/** Between the fader and the meter, since it is for both. In rows, the value is next to the fader. */
 function Scale({ maxDb }: { maxDb: number }) {
   if (useContext(InRows)) {
-    return (
-      <span aria-hidden className="ruler relative h-2 text-[8px] text-soft leading-none">
-        {MARKS.filter((db) => db <= maxDb).map((db) => (
-          <span
-            key={db}
-            className={`absolute top-0 -translate-x-1/2 ${db === 0 ? "text-text" : ""} ${db % 12 === 0 ? "" : "fine"} ${db % 24 === 0 ? "" : "half"}`}
-            style={{ left: placeOf(db, maxDb) }}
-          >
-            {db > 0 ? `+${db}` : db}
-          </span>
-        ))}
-      </span>
-    );
+    return null;
   }
   return (
     <span
@@ -524,7 +539,7 @@ function Track({
       off={!sounds}
       route={
         <RouteSelect
-          short={useContext(InRows) ? "named" : true}
+          short
           className={`w-full text-xs ${exists ? "" : "text-alert"}`}
           label={t("tracks.outputOf", { name })}
           title={exists ? undefined : t("tracks.unavailable")}
@@ -556,7 +571,7 @@ function Track({
           <Toggle
             label={t("tracks.muteOf", { name })}
             on={muted}
-            color="bg-alert"
+            color="bg-alert text-ink"
             onPress={() => set({ muted: !muted })}
           >
             M
@@ -564,7 +579,7 @@ function Track({
           <Toggle
             label={t("tracks.soloOf", { name })}
             on={solo}
-            color="bg-[#6b95d4]"
+            color="bg-[#6b95d4] text-ink"
             onPress={() => set({ solo: !solo })}
           >
             S
@@ -723,7 +738,7 @@ function Click({ confirmed }: { confirmed: ShowClick }) {
       off={muted || problem !== undefined}
       route={
         <RouteSelect
-          short={useContext(InRows) ? "named" : true}
+          short
           className={`w-full text-xs ${problem ? "text-alert" : ""}`}
           label={t("tracks.outputOf", { name })}
           title={problem}
@@ -749,7 +764,7 @@ function Click({ confirmed }: { confirmed: ShowClick }) {
         <Toggle
           label={t("tracks.muteOf", { name })}
           on={muted}
-          color="bg-alert"
+          color="bg-alert text-ink"
           onPress={() => set({ muted: !muted })}
         >
           M
@@ -768,7 +783,6 @@ function Master({ first, confirmed }: { first: number; confirmed: number[] }) {
   const { run } = useActions();
   const [separate, setSeparate] = useState(false);
   const volumeText = useVolumeText();
-  const names = useOutputNames();
   const fullName = useFullRouteName();
   const inRows = useContext(InRows) !== null;
   const tone = usePolled(lifeTone, ({ settings }) => settings?.output ?? null);
@@ -804,12 +818,11 @@ function Master({ first, confirmed }: { first: number; confirmed: number[] }) {
     const [gain = 1] = group;
     const isTone = hasTone && output === tone;
     const route = linked ? { pair: output } : { mono: output };
-    const given = routeLabel(route, names);
     return (
       <Strip
         key={numbers}
         name={
-          inRows && given
+          inRows
             ? shortRoute(route)
             : linked
               ? t("route.pair", { left: output + 1, right: output + 2 })
@@ -817,13 +830,7 @@ function Master({ first, confirmed }: { first: number; confirmed: number[] }) {
         }
         hint={`${fullName(route)}\n${clipped > 0 ? t("outputs.clipped", { count: clipped }) : t("outputs.title")}`}
         alert={clipped > 0}
-        route={
-          (isTone || given) && (
-            <span className={`text-soft text-xs ${TWO_LINES}`} title={fullName(route)}>
-              {isTone ? t("outputs.lifeTone") : given}
-            </span>
-          )
-        }
+        route={isTone && <span className="text-soft text-xs">{t("outputs.lifeTone")}</span>}
         fader={
           <>
             {!isTone && (
@@ -852,7 +859,7 @@ function Master({ first, confirmed }: { first: number; confirmed: number[] }) {
             <Toggle
               label={t("outputs.linkOf", { left: first + 1, right: first + 2 })}
               on={linked}
-              color="bg-soft"
+              color="text-soft hover:bg-key-up"
               onPress={toggle}
             >
               <Icon name="link" size={14} />
@@ -862,6 +869,35 @@ function Master({ first, confirmed }: { first: number; confirmed: number[] }) {
       />
     );
   });
+}
+
+/** The outputs that nothing in the show uses, in a single line. In rows, it stays in sight while they are open. */
+function SpareOutputs({
+  count,
+  open,
+  onPress,
+}: {
+  count: number;
+  open: boolean;
+  onPress: () => void;
+}) {
+  const { t } = useI18n();
+  const inRows = useContext(InRows) !== null;
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      className={`flex shrink-0 items-center gap-1.5 bg-bar text-soft text-xs hover:text-text ${
+        inRows ? "sticky bottom-0 h-8 px-3" : "w-19 flex-col justify-center text-center"
+      }`}
+      onClick={onPress}
+    >
+      <span className={inRows ? (open ? "rotate-180" : "") : open ? "rotate-90" : "-rotate-90"}>
+        <Icon name="more" size={14} />
+      </span>
+      {open ? t("outputs.hideUnused") : t("outputs.unused", { count })}
+    </button>
+  );
 }
 
 function OutputMeter({ output }: { output: number }) {

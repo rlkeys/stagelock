@@ -4,6 +4,7 @@ import type {
   EntryStatus,
   OutputRoute,
   RescueMoment,
+  ShowClick,
   TransportStatus,
 } from "./engine.ts";
 
@@ -41,6 +42,18 @@ export function defaultRoute(channels: number, lifeTone: number | null): OutputR
 export function routeExists(route: OutputRoute, channels: number): boolean {
   const last = "pair" in route ? route.pair + 1 : route.mono;
   return channels === 0 || last < channels;
+}
+
+/** Physical outputs that any song or the click sends something to, even while muted. */
+export function outputsInUse(entries: Pick<EntryStatus, "settings">[], click: ShowClick): number[] {
+  const tracks = entries.flatMap(({ settings }) => settings.tracks);
+  const routes = [click.output, ...tracks.map(({ settings }) => settings.output)];
+  return routes.flatMap((route) => {
+    if (!route) {
+      return [];
+    }
+    return "pair" in route ? [route.pair, route.pair + 1] : [route.mono];
+  });
 }
 
 /** The song before may have used an output that this interface does not have or that is now reserved. */

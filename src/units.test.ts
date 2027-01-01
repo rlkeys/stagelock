@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import type { EntrySettings, EntryStatus, TransportStatus } from "./engine.ts";
+import type { EntrySettings, EntryStatus, OutputRoute, TransportStatus } from "./engine.ts";
 import {
   addTap,
   bufferSizes,
@@ -11,6 +11,7 @@ import {
   isClickTrack,
   MAX_DB,
   MIN_DB,
+  outputsInUse,
   type PendingRescue,
   parseRoute,
   pendingOf,
@@ -261,4 +262,19 @@ test("the guide and the click go on while holding in silence, unless the operato
   expect(sounds("Drums.wav")).toBe(false);
   expect(sounds("Drums.wav", true)).toBe(true);
   expect(sounds("Guide.wav", false)).toBe(false);
+});
+
+test("finds the outputs in use in any song and by the click", () => {
+  const track = (output: OutputRoute) => ({
+    name: "a.wav",
+    settings: { gain: 1, muted: true, solo: false, output },
+  });
+  const song = (...outputs: OutputRoute[]) => ({
+    settings: { tracks: outputs.map(track) } as EntrySettings,
+  });
+  const click = { gain: 1, muted: false, output: null };
+  expect(outputsInUse([], click)).toEqual([]);
+  expect(
+    outputsInUse([song({ pair: 2 }), song({ mono: 7 })], { ...click, output: { mono: 4 } }),
+  ).toEqual([4, 2, 3, 7]);
 });

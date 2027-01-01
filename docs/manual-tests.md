@@ -63,7 +63,8 @@ Do not open the advanced options of ASIO4ALL: see the result below.
 5. Play a song: the interface dialog does not open. Stop it and open the dialog: Play, Live Rescue, their keys and the pedal do nothing until it is closed, with Esc or Cancel. With the life tone on, the button of the panel is off.
 6. Open the panel and press Stop using: the panel closes and the interface is released. Open it again and close the app: both close.
    After each one, play something in another program, such as VLC, through the same sound card: it must still have sound. If not, restart Windows and write it down.
-7. In the mixer, in the dialog of the outputs of a song and in the life tone, the outputs have the same names as in another program. On WASAPI there are only numbers.
+7. In the dialog of the outputs of a song, in the life tone and in the list that opens in the output of a track, in the mixer, the outputs have the same names as in another program. The mixer itself shows only numbers. On WASAPI there are no names.
+8. With an interface of more than 4 outputs, the mixer has the ones that nothing uses in a single line. Press it, lower one of them and press it again: that one stays in sight. Send a track to another one: it appears too.
 
 | Date | Driver | Result |
 | --- | --- | --- |

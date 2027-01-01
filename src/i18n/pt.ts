@@ -331,6 +331,8 @@ export const pt: Record<keyof typeof en, string> = {
   "outputs.levelOf": "Nível da saída {output}",
   "outputs.linkOf": "Unir as saídas {left} e {right}",
   "outputs.lifeTone": "Tom de Vida",
+  "outputs.unused": "Saídas sem uso: {count}",
+  "outputs.hideUnused": "Ocultar as saídas sem uso",
   "outputs.clipped": "Cortes: {count}",
   "meters.title": "Medições",
   "meters.noOutput": "Nenhuma interface aberta.",

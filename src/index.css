@@ -100,26 +100,6 @@
   }
 }
 
-/* Lying down, the numbers need more room between them: every 6, 12 or 24 dB. */
-.ruler {
-  container-type: inline-size;
-}
-@container (width < 210px) {
-  .ruler .fine {
-    display: none;
-  }
-}
-@container (width < 104px) {
-  .ruler .half {
-    display: none;
-  }
-}
-@container (width < 60px) {
-  .ruler * {
-    display: none;
-  }
-}
-
 /*
  * The arrow of the system has a margin of its own, which no padding changes. This one is
  * `chevron-down`, from Lucide.

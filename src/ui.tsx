@@ -139,8 +139,8 @@ export function RouteSelect({
   route: OutputRoute | null;
   channels: number;
   disabled?: boolean;
-  /** Once chosen, only the numbers or, with room for it, also the name given by the driver. */
-  short?: boolean | "named";
+  /** Once chosen, only the numbers. The names are in the options. */
+  short?: boolean;
   className?: string;
   title?: string;
   onChange: (route: OutputRoute) => void;
@@ -152,7 +152,6 @@ export function RouteSelect({
     routes.push(route);
   }
   const name = useFullRouteName();
-  const names = useOutputNames();
   const select = (
     <Select
       aria-label={label}
@@ -184,12 +183,9 @@ export function RouteSelect({
       {select}
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute inset-y-0 right-4 left-1.5 flex items-center gap-1.5 whitespace-nowrap"
+        className="pointer-events-none absolute inset-y-0 right-4 left-1.5 flex items-center whitespace-nowrap"
       >
         {route ? shortRoute(route) : "–"}
-        {route && short === "named" && (
-          <span className="truncate text-soft">{routeLabel(route, names)}</span>
-        )}
       </span>
     </span>
   );

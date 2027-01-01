@@ -112,8 +112,9 @@ How StageLock is built and the decisions that are not obvious from the code. The
 - The interface dialog opens by itself only at the start, when no interface was ever chosen or the last one does not open. If it is lost later, there is just a warning while the app reconnects: a dialog would cover the song in the middle of the show.
 - The meter of each track comes from its waveform, at the position being played and with the volumes applied: the engine only measures what leaves each output. The ones of the outputs are real.
 - The mixer has two layouts (`InRows`, in `Mixer.tsx`), chosen by the operator and kept on this computer:
-  - In rows, the default, there is room for long names, and the volume of the song is next to its name. The scale is only for the fader, and the meter is small. With more than 2 pairs of outputs, they are in rows too, and a button gives them most of the width for a while.
-  - The names of the outputs take room from the ones of the tracks, which go on to a second line, and never from the faders. In columns there is only room for the numbers in the buttons.
+  - In rows, the default, there is room for long names, and the volume of the song is next to its name. There are no scale numbers, since the value is next to each fader, and the meter is small. With more than 2 pairs of outputs, they are in rows too, and a button gives them most of the width for a while.
+  - The outputs have only numbers there. Their names, next to the numbers, were tried and removed: with a driver such as ASIO4ALL, which repeats long names, they cluttered the whole mixer. They appear while choosing an output and with the mouse over it.
+  - With more than 2 pairs, the ones that nothing uses are in a single line, which opens when pressed. A pair is only there if no song, not even a muted track, nor the click or the life tone uses it, and its volume was not changed: nothing that changes the sound is hidden.
   - In columns, the scale between a fader and its meter is for both, so they must stay aligned (`CAP`).
 - When the window is short, the mixer and the waveform shrink: the controls must never leave the screen.
 - Changing the tempo in the settings of a song only replaces its first change: the others stay.
@@ -125,7 +126,7 @@ How StageLock is built and the decisions that are not obvious from the code. The
   - When the driver asks to be reopened, this waits for the panel to be closed, since it unloads the driver. It is shown as opening, and not as an interface that was lost, unless it does not come back. The same happens as soon as the panel is closed, for 0.7 s, since the request may still be on its way.
 - While the interface opens, a cover blocks the whole screen (`OpeningCover`). Never while one that was lost is being recovered: that may take long, and the show needs its controls. Changing or closing the output closes the panel first.
   - With ASIO4ALL, the sound card of a laptop was twice silent in every program until Windows restarted: after tests that killed helper processes, and after someone opened the advanced options of its panel. The cause is not known.
-- The outputs are shown by number, and next to it is the name given by the driver, which ASIO tells when the interface is opened. WASAPI has none, and the ones of CoreAudio are not read yet. The tracks are still bound to numbers: names may repeat or change with the driver.
+- The outputs are shown by number, and, where one is chosen, next to it is the name given by the driver, which ASIO tells when the interface is opened. WASAPI has none, and the ones of CoreAudio are not read yet. The tracks are still bound to numbers: names may repeat or change with the driver.
 - The time of a Live Rescue is measured by the master clock, from the arrival of the command to the exact frame where the callback changed course, plus the latency the driver reports. The few milliseconds from the press to the backend are not counted.
 
 ## Tech stack

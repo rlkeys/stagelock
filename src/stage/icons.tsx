@@ -1,5 +1,6 @@
 import {
   Check,
+  ChevronDown,
   CircleAlert,
   Columns3,
   Copy,
@@ -46,6 +47,7 @@ const ICONS = {
   rows: Rows3,
   widen: Maximize2,
   narrow: Minimize2,
+  more: ChevronDown,
   /** Something will not play. */
   error: TriangleAlert,
   /** Something may be missing. */
