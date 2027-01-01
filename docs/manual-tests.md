@@ -16,18 +16,19 @@ The bar at the top has the interface, the life tone and the settings (the gear).
 2. Press Go back with the mouse and then Space: the song pauses, and does not go back again.
 3. Follow BPM, time signature, bar and beat on a song you know, including one with a tempo change.
 4. With a song playing, drag another one up and down the list, swap two (click one, Ctrl+click the other) and undo: the sound does not change, and the next song is the one on the screen.
-5. With a song playing, play another one with its Play button: the first fades out quickly and the new one starts from the beginning. Repeat with one that is not loaded yet: a warning appears and the current one goes on.
-6. Unplug the interface: the warning appears at once, above the markers, with the reason, and no dialog opens by itself. Open the settings of a song: the warning is there too. Plug it back in: the warning goes away.
-7. Follow the timeline of a song with a tempo: at the start the line moves until near the middle, then the waveform passes smoothly under it, without jerks, and at the end the line moves again; the loud beats cross it when they are heard, and the lines of the bars match them. In a song with a tempo change, it is drawn below the waveform.
-8. Skip ahead 4 bars: the bar where it will land is outlined, or its number appears at the edge. Hold: the held bars are outlined, and the waveform goes back to their start at each turn.
-9. Mute and unmute a track: the waveform leaves it out. The guide and the recorded clicks never appear.
+5. Pause a song in the middle and press another one in the list: its timeline and mixer appear, in silence. Press the button to go back: the first one is at the same position. Double-click another one: it appears too, and nothing plays. With a song playing, press and double-click another one: the sound and the timeline do not change.
+6. Pause a song, press another one and then Play: the new one starts from the beginning. Repeat with one that is not loaded yet: it appears by itself when it is ready.
+7. Unplug the interface: the warning appears at once, above the markers, with the reason, and no dialog opens by itself. Open the settings of a song: the warning is there too. Plug it back in: the warning goes away.
+8. Follow the timeline of a song with a tempo: at the start the line moves until near the middle, then the waveform passes smoothly under it, without jerks, and at the end the line moves again; the loud beats cross it when they are heard, and the lines of the bars match them. In a song with a tempo change, it is drawn below the waveform.
+9. Skip ahead 4 bars: the bar where it will land is outlined, or its number appears at the edge. Hold: the held bars are outlined, and the waveform goes back to their start at each turn.
+10. Mute and unmute a track: the waveform leaves it out. The guide and the recorded clicks never appear.
 
-10. With a song playing and its settings open, press Left: the jump is scheduled. Esc cancels it, and Esc again closes the settings.
-11. Move a fader with the mouse, choose an output and type a tempo, each followed by Space: the song pauses or goes on every time.
-12. Remove a song and undo: it comes back to the same place, with the same settings.
-13. Change the brightness of the screen in the settings, close the app and open it again: it is the same.
-14. With a song playing, drag the window by the bar at the top, also to the edges of the screen, double-click the bar, minimize and restore: the sound does not change. Resize the window by its edges. The interface and the life tone in the bar follow what happens to them.
-15. With an ASIO interface connected, open the interface dialog and close the app while it still searches: the app must close within about 5 s. Do it again with the interface open and no song playing: it must close at once.
+11. With a song playing and its settings open, press Left: the jump is scheduled. Esc cancels it, and Esc again closes the settings.
+12. Move a fader with the mouse, choose an output and type a tempo, each followed by Space: the song pauses or goes on every time.
+13. Remove a song and undo: it comes back to the same place, with the same settings.
+14. Change the brightness of the screen in the settings, close the app and open it again: it is the same.
+15. With a song playing, drag the window by the bar at the top, also to the edges of the screen, double-click the bar, minimize and restore: the sound does not change. Resize the window by its edges. The interface and the life tone in the bar follow what happens to them.
+16. With an ASIO interface connected, open the interface dialog and close the app while it still searches: the app must close within about 5 s. Do it again with the interface open and no song playing: it must close at once.
 
 ### Outputs and mixer
 
@@ -75,6 +76,22 @@ Needs two songs with a tempo, the second with a count-in or a guide at its start
 4. During the overlap, press Go back, Hold and Skip ahead: only the second song changes. Select the first one in the list and move one of its faders: only it changes.
 5. Shortly before the point, press Hold: the second song does not start. Release: it starts at its point.
 6. Save the show, close the app and open it again: the overlap is the same.
+
+### Song timeline
+
+Needs a song with its tempo, a guide and the click on. Edit it on the timeline of the stage screen, with the right button or the keys that its menu shows.
+
+1. With the song playing, press M on the first beat of the verse and of the chorus: each marker goes to the right bar. Pause and rename them, with the right button on each one and Edit….
+2. Press Play and then 1 and 2: the song jumps to each marker at the end of the bar, or on the next beat, if that was chosen, without pops and with the click on time. Esc cancels a jump that waits.
+3. Paused, press M: the name is ready to be typed, and Enter closes the dialog. Press R, choose 3 times and close it, and drag the ends of the repeat to make 4 bars. Play from a little before: it plays exactly 3 times, without pops and with the click on time. Do it again and press Release on the first time: it goes on after the end of the section.
+4. Change it to "Repeats until released": it only goes on after Release.
+5. Add a stop in the silence after a phrase: the song pauses there by itself, without a pop, and Play goes on from the same place.
+6. Add a tempo change where the song has one, move it to the right bar and enter its BPM. For a ritardando, mark the change before it as gradual. Listen to the click over the recording until the end.
+7. Add "Next song" where the next one should start and drag it: the seconds next to the name of the song, in the list, follow it, and the next song starts there.
+8. With the song playing, only the markers and the next song can change, and dragging on the waveform does nothing. Prepare another song in the meantime, with "Edit timeline…" in its settings: nothing changes in the sound.
+9. Drag the ruler sideways and then up and down, and use the wheel, with and without Ctrl: the view moves and zooms around the pointer. While the song plays, it follows the song again after 4 s.
+10. Paused, double-click the name of a marker, a repeat and a stop: the dialog of each one opens.
+11. Undo each change with Ctrl+Z. Save the show, close the app and open it again: the timeline is the same.
 
 ### Click of the show
 

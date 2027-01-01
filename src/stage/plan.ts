@@ -1,0 +1,397 @@
+import type {
+  Action,
+  AtEnd,
+  EntrySettings,
+  EntryStatus,
+  Marker,
+  Repeat,
+  SongBeats,
+  TempoChange,
+  TempoMap,
+  TransportStatus,
+} from "../engine.ts";
+import { placeAt, tempoAt } from "./timing.ts";
+
+/** What the timeline of a song has, which is what its editor changes. */
+export interface Plan {
+  markers: Marker[];
+  actions: Action[];
+  tempo: TempoMap | null;
+  atEnd: AtEnd;
+}
+
+/** Something on the timeline, by its place in the plan. `next` is where the next song starts. */
+export type Item =
+  { kind: "marker" | "action" | "tempo"; index: number } | { kind: "next"; index: 0 };
+
+/** What of a repeated section moves. Everything else moves whole. */
+export type Part = "start" | "end" | "whole";
+
+/** What is needed to turn seconds into frames and bars. */
+export interface Song {
+  sampleRate: number;
+  /** In seconds. */
+  length: number;
+  grid: SongBeats | null;
+}
+
+export const SNAPS = ["bar", "beat", "off"] as const;
+export type Snap = (typeof SNAPS)[number];
+
+const NEW_REPEAT_BARS = 4;
+const NEW_REPEAT_SECONDS = 8;
+/** Beats and frames are rounded in different ways. */
+const CLOSE = 0.001;
+
+export function planOf({ markers, actions, tempo, atEnd }: EntrySettings): Plan {
+  return { markers, actions, tempo, atEnd };
+}
+
+/** The rate used to count the frames of these settings. */
+export const rateOf = ({ sampleRate }: EntrySettings) => sampleRate || 48_000;
+
+const framesOf = (seconds: number, { sampleRate }: Song) => Math.round(seconds * sampleRate);
+
+/** The markers inside the song, in the order they are heard, with their place in the settings. */
+export function markersInOrder({ settings, seconds }: EntryStatus) {
+  const total = (seconds ?? 0) * rateOf(settings);
+  return settings.markers
+    .map((marker, index) => ({ ...marker, index }))
+    .filter(({ at }) => at < total)
+    .sort((a, b) => a.at - b.at);
+}
+
+/** Places something may stick to. `null`: anywhere. */
+export function linesOf({ grid, length }: Song, snap: Snap): number[] | null {
+  if (!grid || snap === "off") {
+    return null;
+  }
+  const lines = snap === "beat" ? grid.beats : grid.bars.map((bar) => grid.beats[bar] ?? length);
+  return [...lines, length];
+}
+
+export function snapTo(seconds: number, lines: number[] | null): number {
+  if (!lines) {
+    return seconds;
+  }
+  return lines.reduce(
+    (best, line) => (Math.abs(line - seconds) < Math.abs(best - seconds) ? line : best),
+    lines[0] ?? seconds,
+  );
+}
+
+/** Bar and beat of a place, from 0. The end of the song counts as the start of one more bar. */
+export function barAt(song: Song, seconds: number): { bar: number; beat: number } | null {
+  if (!song.grid) {
+    return null;
+  }
+  if (seconds > song.length - CLOSE) {
+    return { bar: song.grid.bars.length, beat: 0 };
+  }
+  return placeAt(song.grid, seconds + CLOSE);
+}
+
+/** The opposite of `barAt`. `null` if the song does not have that beat. */
+export function secondsAt({ grid, length }: Song, bar: number, beat: number): number | null {
+  if (!grid || !Number.isInteger(bar) || !Number.isInteger(beat) || beat < 0) {
+    return null;
+  }
+  if (bar === grid.bars.length && beat === 0) {
+    return length;
+  }
+  const start = grid.bars[bar];
+  const end = grid.bars[bar + 1] ?? grid.beats.length;
+  return start === undefined || start + beat >= end ? null : (grid.beats[start + beat] ?? null);
+}
+
+/** `null` if it is past the end of the song, where it never applies. */
+export function changeSeconds(tempo: TempoMap, index: number, song: Song): number | null {
+  const change = tempo.changes[index];
+  if (!change || index === 0) {
+    // Also while it is being dragged, when the beats still are where they were.
+    return tempo.firstBeat / song.sampleRate;
+  }
+  const seconds = secondsAt(song, change.bar, change.beat);
+  return seconds === song.length ? null : seconds;
+}
+
+/** How long before the end of the song the next one starts, in frames. */
+export const overlapOf = (atEnd: AtEnd): number | null =>
+  typeof atEnd === "object" && "overlap" in atEnd ? atEnd.overlap : null;
+
+const replaced = <T>(list: T[], index: number, value: T) =>
+  list.map((old, place) => (place === index ? value : old));
+
+const sameSignature = (a: TempoChange | undefined, b: TempoChange) =>
+  a?.beats === b.beats && a.unit === b.unit;
+
+/**
+ * Keeps what a map needs to be valid: a time signature only changes at the start of a bar, and the
+ * last change has nowhere to move to gradually.
+ */
+export function tidyChanges(changes: TempoChange[]): TempoChange[] {
+  const tidy: TempoChange[] = [];
+  for (const change of changes) {
+    const { beats, unit } = (change.beat > 0 && tidy.at(-1)) || change;
+    tidy.push({
+      ...change,
+      beats,
+      unit,
+      gradual: change.gradual && tidy.length < changes.length - 1,
+    });
+  }
+  return tidy;
+}
+
+/** Moves something to an instant. The plan comes back as it was if it cannot be there. */
+export function moveItem(plan: Plan, item: Item, part: Part, seconds: number, song: Song): Plan {
+  const { length } = song;
+  const last = length - 1 / song.sampleRate;
+  const at = framesOf(Math.min(Math.max(seconds, 0), last), song);
+  if (item.kind === "marker") {
+    const marker = plan.markers[item.index];
+    return marker
+      ? { ...plan, markers: replaced(plan.markers, item.index, { ...marker, at }) }
+      : plan;
+  }
+  if (item.kind === "next") {
+    const overlap = framesOf(length, song) - at;
+    return at > 0 && overlap > 0 ? { ...plan, atEnd: { overlap } } : plan;
+  }
+  if (item.kind === "tempo") {
+    return moveChange(plan, item.index, seconds, at, song);
+  }
+  const action = plan.actions[item.index];
+  if (!action) {
+    return plan;
+  }
+  if ("stop" in action) {
+    return at > 0
+      ? { ...plan, actions: replaced(plan.actions, item.index, { stop: { at } }) }
+      : plan;
+  }
+  const moved = moveRepeat(action.repeat, part, seconds, song);
+  return moved ? { ...plan, actions: replaced(plan.actions, item.index, { repeat: moved }) } : plan;
+}
+
+function moveRepeat(repeat: Repeat, part: Part, seconds: number, song: Song): Repeat | null {
+  const total = framesOf(song.length, song);
+  const to = Math.min(Math.max(framesOf(seconds, song), 0), total);
+  if (part === "start") {
+    return to < repeat.end ? { ...repeat, start: to } : null;
+  }
+  if (part === "end") {
+    return to > repeat.start ? { ...repeat, end: to } : null;
+  }
+  // The same number of bars, which may not take the same time somewhere else.
+  const [start, end] = [repeat.start, repeat.end].map((frame) =>
+    barAt(song, frame / song.sampleRate),
+  );
+  const target = barAt(song, seconds);
+  const whole = start && end && target && start.beat === end.beat && target.beat === start.beat;
+  const until = whole
+    ? secondsAt(song, target.bar + end.bar - start.bar, target.beat)
+    : seconds + (repeat.end - repeat.start) / song.sampleRate;
+  if (until === null || framesOf(until, song) > total) {
+    return null;
+  }
+  return { ...repeat, start: to, end: framesOf(until, song) };
+}
+
+function moveChange(plan: Plan, index: number, seconds: number, at: number, song: Song): Plan {
+  const { tempo } = plan;
+  const change = tempo?.changes[index];
+  if (!tempo || !change) {
+    return plan;
+  }
+  if (index === 0) {
+    return { ...plan, tempo: { ...tempo, firstBeat: at } };
+  }
+  const place = barAt(song, seconds);
+  const before = tempo.changes[index - 1];
+  const after = tempo.changes[index + 1];
+  if (!place || !song.grid || place.bar >= song.grid.bars.length) {
+    return plan;
+  }
+  const { bar } = place;
+  const beat = sameSignature(before, change) ? place.beat : 0;
+  const isAfter = (other: TempoChange) =>
+    bar > other.bar || (bar === other.bar && beat > other.beat);
+  const isBefore = (other: TempoChange) =>
+    bar < other.bar || (bar === other.bar && beat < other.beat);
+  // One change never crosses another: what is gradual would move to somewhere else.
+  if ((before && !isAfter(before)) || (after && !isBefore(after))) {
+    return plan;
+  }
+  const changes = replaced(tempo.changes, index, { ...change, bar, beat });
+  return { ...plan, tempo: { ...tempo, changes: tidyChanges(changes) } };
+}
+
+export function removeItem(plan: Plan, { kind, index }: Item): Plan {
+  const without = <T>(list: T[]) => list.filter((_, place) => place !== index);
+  switch (kind) {
+    case "marker":
+      return { ...plan, markers: without(plan.markers) };
+    case "action":
+      return { ...plan, actions: without(plan.actions) };
+    case "next":
+      // It still starts by itself, but only at the end.
+      return { ...plan, atEnd: "continue" };
+    case "tempo":
+      // The first one is the tempo of the song.
+      return plan.tempo && index > 0
+        ? { ...plan, tempo: { ...plan.tempo, changes: tidyChanges(without(plan.tempo.changes)) } }
+        : plan;
+  }
+}
+
+/** The plan with something new and what to select: the one already there, if there is. */
+export type Added = { plan: Plan; item: Item } | null;
+
+export function addMarker(plan: Plan, name: string, seconds: number, song: Song): Added {
+  const at = framesOf(seconds, song);
+  if (at < 0 || at >= framesOf(song.length, song)) {
+    return null;
+  }
+  const same = plan.markers.findIndex((marker) => marker.at === at);
+  return same >= 0
+    ? { plan, item: { kind: "marker", index: same } }
+    : {
+        plan: { ...plan, markers: [...plan.markers, { name, at }] },
+        item: { kind: "marker", index: plan.markers.length },
+      };
+}
+
+export function addStop(plan: Plan, seconds: number, song: Song): Added {
+  const at = framesOf(seconds, song);
+  if (at <= 0 || at >= framesOf(song.length, song)) {
+    return null;
+  }
+  const same = plan.actions.findIndex((action) => "stop" in action && action.stop.at === at);
+  return same >= 0
+    ? { plan, item: { kind: "action", index: same } }
+    : withAction(plan, { stop: { at } });
+}
+
+const withAction = (plan: Plan, action: Action): Added => ({
+  plan: { ...plan, actions: [...plan.actions, action] },
+  item: { kind: "action", index: plan.actions.length },
+});
+
+/** A few bars, played twice, without touching the section that comes next. */
+export function addRepeat(plan: Plan, seconds: number, song: Song): Added {
+  const start = framesOf(seconds, song);
+  const repeats = plan.actions.map((action) => ("repeat" in action ? action.repeat : null));
+  const inside = repeats.findIndex((other) => other && start >= other.start && start < other.end);
+  if (inside >= 0) {
+    return { plan, item: { kind: "action", index: inside } };
+  }
+  const place = barAt(song, seconds);
+  const bars = place && secondsAt(song, place.bar + NEW_REPEAT_BARS, place.beat);
+  const wanted = place ? (bars ?? song.length) : seconds + NEW_REPEAT_SECONDS;
+  const following = repeats.flatMap((other) => (other && other.start > start ? [other.start] : []));
+  const end = Math.min(framesOf(Math.min(wanted, song.length), song), ...following);
+  return end > start ? withAction(plan, { repeat: { start, end, passes: 2 } }) : null;
+}
+
+/** A change to the tempo that was already there, to be edited. */
+export function addChange(plan: Plan, seconds: number, song: Song): Added {
+  const { tempo } = plan;
+  const place = barAt(song, seconds);
+  const now = tempo && song.grid && tempoAt(tempo, song.grid, seconds + CLOSE);
+  if (!now || !place || !song.grid || place.bar >= song.grid.bars.length) {
+    return null;
+  }
+  const same = tempo.changes.findIndex(({ bar, beat }) => bar === place.bar && beat === place.beat);
+  if (same >= 0) {
+    return { plan, item: { kind: "tempo", index: same } };
+  }
+  const before = tempo.changes.filter(
+    ({ bar, beat }) => bar < place.bar || (bar === place.bar && beat < place.beat),
+  );
+  // Inside a gradual change, what is left of it goes on being gradual.
+  const gradual = before.at(-1)?.gradual ?? false;
+  const change = { ...place, ...now, bpm: Math.round(now.bpm * 100) / 100, gradual };
+  const changes = [...before, change, ...tempo.changes.slice(before.length)];
+  return {
+    plan: { ...plan, tempo: { ...tempo, changes: tidyChanges(changes) } },
+    item: { kind: "tempo", index: before.length },
+  };
+}
+
+/**
+ * Whether some section starts or ends between two beats, where the count would break. A new tempo
+ * moves the beats, but not what was already on the timeline.
+ */
+export function hasLooseRepeat({ actions }: Plan, { grid, sampleRate }: Song): boolean {
+  const beats = grid?.beats ?? [];
+  const loose = (frame: number) => {
+    const seconds = frame / sampleRate;
+    return Math.abs(snapTo(seconds, beats) - seconds) > CLOSE;
+  };
+  return (
+    beats.length > 0 &&
+    actions.some(
+      (action) => "repeat" in action && (loose(action.repeat.start) || loose(action.repeat.end)),
+    )
+  );
+}
+
+/** How many times the section being repeated plays, if that was prepared. */
+export function plannedPasses(
+  settings: EntrySettings,
+  { section, sampleRate }: Pick<TransportStatus, "section" | "sampleRate">,
+): number | null {
+  if (!section || !sampleRate) {
+    return null;
+  }
+  const same = (planned: number, now: number) =>
+    Math.abs(planned / rateOf(settings) - now / sampleRate) < CLOSE;
+  for (const action of settings.actions) {
+    if (
+      "repeat" in action &&
+      same(action.repeat.start, section[0]) &&
+      same(action.repeat.end, section[1])
+    ) {
+      return action.repeat.passes;
+    }
+  }
+  return null;
+}
+
+/** What can be put on a timeline, by the key that does it. */
+export const ADDABLE = { m: "marker", s: "stop", r: "repeat", t: "tempo", n: "next" } as const;
+export type Addable = (typeof ADDABLE)[keyof typeof ADDABLE];
+
+/** The first tempo is the one of the whole song: there is always one. */
+export const canRemove = (item: Item) => item.kind !== "tempo" || item.index > 0;
+
+export function addItem(
+  plan: Plan,
+  kind: Addable,
+  seconds: number,
+  song: Song,
+  /** Of a marker, until the operator chooses another one. */
+  name: string,
+): Added {
+  switch (kind) {
+    case "marker":
+      return addMarker(plan, name, seconds, song);
+    case "stop":
+      return addStop(plan, seconds, song);
+    case "repeat":
+      return addRepeat(plan, seconds, song);
+    case "tempo":
+      return addChange(plan, seconds, song);
+    case "next": {
+      const item: Item = { kind: "next", index: 0 };
+      const moved = moveItem(plan, item, "whole", seconds, song);
+      return moved === plan ? null : { plan: moved, item };
+    }
+  }
+}
+
+/** The engine takes these ready made: they only change with the song stopped or paused. */
+export const needsPause = (kind: Item["kind"] | Addable) => kind !== "marker" && kind !== "next";
+
+export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);

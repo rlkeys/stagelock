@@ -10,27 +10,32 @@ import { Alerts, UrgentAlerts } from "./Alerts.tsx";
 import { useBrightness } from "./brightness.ts";
 import { Controls } from "./Controls.tsx";
 import { CoveredAlerts } from "./Dialog.tsx";
+import { ItemDialog, useInPlace } from "./InPlace.tsx";
 import { InterfaceDialog } from "./InterfaceDialog.tsx";
 import { Icon } from "./icons.tsx";
 import { MeasurementsDialog } from "./MeasurementsDialog.tsx";
 import { Mixer } from "./Mixer.tsx";
 import { NowPlaying, SongLine } from "./NowPlaying.tsx";
 import { type Draft, OutputsDialog } from "./OutputsDialog.tsx";
+import type { Item } from "./plan.ts";
 import { useRescue } from "./rescue.ts";
 import { Setlist } from "./Setlist.tsx";
 import { SettingsPanel } from "./SettingsPanel.tsx";
 import { ShowHeader, type ShowPanel } from "./ShowHeader.tsx";
 import { SongDialog } from "./SongDialog.tsx";
 import { Timeline } from "./Timeline.tsx";
+import { TimelineEditor } from "./TimelineEditor.tsx";
 import { TitleBar } from "./TitleBar.tsx";
 import { TonePanel } from "./TonePanel.tsx";
+import { heardAt } from "./usePlan.ts";
 import { useSetlist } from "./useSetlist.ts";
 import { useWaveform } from "./waveform.ts";
 
 type Open =
   | { kind: "tone" | "settings" | "interface" | "measurements" }
   | { kind: "show"; panel: ShowPanel }
-  | { kind: "song"; id: number }
+  | { kind: "song" | "timeline"; id: number }
+  | { kind: "item"; item: Item }
   | { kind: "outputs"; draft: Draft };
 
 /** Room for the mixer without squeezing the timeline. */
@@ -72,6 +77,12 @@ export function Stage() {
   const mixing = mixerChoice === "auto" ? tall : mixerChoice === "open";
   const [only, another] = setlist.selected;
   const mixed = (another === undefined && entries.find(({ id }) => id === only)) || entry;
+
+  const inPlace = useInPlace({
+    entry,
+    enabled: open === null && !picking,
+    onItem: (item) => setOpen({ kind: "item", item }),
+  });
 
   /** Its outputs must be confirmed or given up first. */
   const choosing = open?.kind === "outputs" || picking;
@@ -248,11 +259,24 @@ export function Stage() {
               <div className="mt-2 max-h-2/5 shrink-0 overflow-y-auto has-[>ul:empty]:hidden">
                 <Alerts entries={entries} onInterface={chooseInterface} />
               </div>
-              <SongLine entry={entry} rescue={rescue} />
-              {entry && <Timeline entry={entry} waveform={waveform} rescue={rescue} />}
+              <SongLine
+                entry={entry}
+                rescue={rescue}
+                onItem={inPlace.openItem}
+                onEdit={
+                  open === null && !picking
+                    ? ({ clientX: x, clientY: y }) =>
+                        inPlace.openMenu({ x, y, seconds: heardAt(), item: null })
+                    : null
+                }
+              />
+              {entry && (
+                <Timeline entry={entry} waveform={waveform} rescue={rescue} inPlace={inPlace} />
+              )}
             </div>
             {mixing && <Mixer entry={mixed} playing={mixed === entry ? { waveform } : null} />}
             <Controls
+              entry={entry}
               rescue={rescue}
               mixing={mixing}
               onMixer={() => setMixerChoice(mixing ? "closed" : "open")}
@@ -261,6 +285,8 @@ export function Stage() {
           </main>
         </div>
         {(open?.kind === "song" ||
+          open?.kind === "timeline" ||
+          open?.kind === "item" ||
           open?.kind === "outputs" ||
           open?.kind === "interface" ||
           open?.kind === "measurements") && (
@@ -272,6 +298,7 @@ export function Stage() {
                 entries={entries}
                 id={open.id}
                 isCurrent={open.id === last}
+                onTimeline={() => setOpen({ kind: "timeline", id: open.id })}
                 onUpdateTracks={updateTracks}
                 onRemove={() => {
                   close();
@@ -279,6 +306,18 @@ export function Stage() {
                 }}
                 onClose={close}
               />
+            )}
+            {open?.kind === "timeline" && (
+              <TimelineEditor
+                key={open.id}
+                entry={entries.find(({ id }) => id === open.id)}
+                isCurrent={open.id === entry?.id}
+                onSettings={() => setOpen({ kind: "song", id: open.id })}
+                onClose={close}
+              />
+            )}
+            {open?.kind === "item" && (
+              <ItemDialog item={open.item} inPlace={inPlace} onClose={close} />
             )}
             {open?.kind === "outputs" && (
               <OutputsDialog
@@ -295,6 +334,7 @@ export function Stage() {
             )}
           </div>
         )}
+        {inPlace.menu}
         {open?.kind === "tone" && <TonePanel onClose={close} />}
         {open?.kind === "settings" && (
           <SettingsPanel

@@ -18,7 +18,7 @@ use super::click::tempo::{BeatGrid, TempoMap};
 use super::engine::clock::{SongId, TransportState};
 use super::engine::life_tone::LifeToneSettings;
 use super::engine::mixer::{OutputRoute, TrackSettings};
-use super::engine::timeline::{Action, AtEnd, convert_frame};
+use super::engine::timeline::{Action, AtEnd, Timeline, convert_frame};
 use super::engine::{ClickSetup, Engine, EngineError, RescueMoment, SongSetup};
 use super::loader::memory::{Fit, Need, Room};
 use super::loader::priority::LowPriority;
@@ -130,6 +130,16 @@ impl Default for EntrySettings {
             without_click: false,
             sample_rate: 0,
         }
+    }
+}
+
+impl EntrySettings {
+    /// The actions of a song of this length, counted at its rate.
+    fn actions_at(&self, sample_rate: u32, song_frames: u64) -> Vec<Action> {
+        let actions = self.actions.iter();
+        actions
+            .map(|action| action.at_rate(self.sample_rate, sample_rate, song_frames))
+            .collect()
     }
 }
 
@@ -689,8 +699,7 @@ impl Entry {
         }
         let (from, to) = (self.settings.sample_rate, song.sample_rate);
         let frames = song.frames() as u64;
-        let actions = self.settings.actions.iter();
-        let actions: Vec<_> = actions.map(|a| a.at_rate(from, to, frames)).collect();
+        let actions = self.settings.actions_at(to, frames);
         let at_end = self.settings.at_end.at_rate(from, to);
         let click = match (&self.settings.tempo, sounds) {
             (Some(_), None) => {
@@ -900,7 +909,7 @@ impl Sequence {
     }
 
     /// Replaces the settings. If the song is in the engine, use `set_track`, `set_gain`, `set_at_end`,
-    /// `set_markers`, `set_tempo` and `set_without_click`.
+    /// `set_markers`, `set_actions`, `set_tempo` and `set_without_click`.
     pub fn configure(&self, id: EntryId, settings: EntrySettings) -> Result<(), SequenceError> {
         self.edit(|state, engine| {
             if engine.current().is_some_and(|(_, tag)| tag == id.0) {
@@ -937,9 +946,51 @@ impl Sequence {
         })
     }
 
-    /// Replaces the tempo map. The song in the engine must not be playing; it
-    /// stays stopped at the same position.
+    /// Replaces the tempo map, under the conditions of `replan`.
     pub fn set_tempo(&self, id: EntryId, tempo: Option<TempoMap>) -> Result<(), SequenceError> {
+        self.replan(
+            id,
+            |settings| settings.tempo = tempo,
+            |settings, frames, rate| match &settings.tempo {
+                Some(tempo) => BeatGrid::new(tempo, settings.sample_rate, frames, rate)
+                    .map(drop)
+                    .map_err(Into::into),
+                None => Ok(()),
+            },
+        )
+    }
+
+    /// Replaces the stops and the repeated sections, under the conditions of `replan`.
+    pub fn set_actions(&self, id: EntryId, actions: Vec<Action>) -> Result<(), SequenceError> {
+        self.replan(
+            id,
+            |settings| settings.actions = actions,
+            |settings, frames, rate| {
+                Timeline::new(
+                    &settings.actions_at(rate, frames),
+                    AtEnd::Stop,
+                    frames,
+                    rate,
+                )
+                .map(drop)
+                .map_err(Into::into)
+            },
+        )
+    }
+
+    /// Changes what the engine receives ready made. The song in the engine must not be playing; it
+    /// stays stopped at the same position.
+    ///
+    /// A change that could not be played is refused and nothing changes. `check` receives the
+    /// length of the song and its rate, and is only for what changed: the rest may be waiting for
+    /// its own correction. Until the files are examined, the length is not known and it is stored
+    /// as it is.
+    fn replan(
+        &self,
+        id: EntryId,
+        change: impl FnOnce(&mut EntrySettings),
+        check: impl FnOnce(&EntrySettings, u64, u32) -> Result<(), Message>,
+    ) -> Result<(), SequenceError> {
         self.edit(|state, engine| {
             let click = state.show_click;
             let sounds = state.click.as_ref().map(|click| Arc::clone(&click.sounds));
@@ -948,16 +999,27 @@ impl Sequence {
             if in_engine && status.state.is_running() {
                 return Err(SequenceError::Playing);
             }
-            let song = state.song(&state.entries[state.index(id)?].folder).cloned();
-            let entry = state.entry(id)?;
-            let previous = std::mem::replace(&mut entry.settings.tempo, tempo);
-            let Some(song) = song.filter(|_| in_engine) else {
+            let index = state.index(id)?;
+            let entry = &state.entries[index];
+            let mut settings = entry.settings.clone();
+            change(&mut settings);
+            let song = state.song(&entry.folder).filter(|_| in_engine).cloned();
+            let Some(song) = song else {
+                if let Some(seconds) = state.seconds(entry) {
+                    let rate = state.sample_rate.unwrap_or(USUAL_SAMPLE_RATE);
+                    let frames = (seconds * f64::from(rate)).round() as u64;
+                    check(&settings, frames, rate).map_err(SequenceError::Refused)?;
+                }
+                let entry = &mut state.entries[index];
+                entry.settings = settings;
                 entry.setup = None;
                 entry
                     .problem
                     .take_if(|problem| !matches!(problem, Problem::Load(_)));
                 return Ok(());
             };
+            let entry = &mut state.entries[index];
+            let previous = std::mem::replace(&mut entry.settings, settings);
             // If refused, everything stays as it was: the sequence must not lose its link to the
             // song in the engine.
             let result = match entry.prepare(&song, engine, sounds.as_ref(), click) {
@@ -977,7 +1039,7 @@ impl Sequence {
                     Ok(engine.seek(song, status.position_frames)?)
                 }
                 Err(error) => {
-                    entry.settings.tempo = previous;
+                    entry.settings = previous;
                     Err(error)
                 }
             }
@@ -2437,6 +2499,88 @@ mod tests {
         assert_eq!(show.engine.status().position_frames, position);
         assert_eq!(show.engine.mixer_status().click, None);
         assert_eq!(show.current(), Some(id));
+    }
+
+    #[test]
+    fn actions_can_change_except_while_the_song_plays() {
+        let mut show = Show::new(10);
+        let ids = [show.add("1"), show.add("2")];
+        show.load_all();
+        show.start(ids[0]);
+        let stop = |at| vec![Action::Stop { at }];
+        let refused = show.sequence.set_actions(ids[0], stop(5000));
+        assert_eq!(refused, Err(SequenceError::Playing));
+        show.sequence.set_actions(ids[1], stop(4000)).expect("next");
+        assert_eq!(show.ready(), [true, true]);
+
+        show.engine.pause().expect("pause");
+        show.device.run(1000);
+        let position = show.engine.status().position_frames;
+        show.sequence
+            .set_actions(ids[0], stop(5000))
+            .expect("paused");
+        show.device.run(10);
+        assert_eq!(show.engine.status().position_frames, position);
+        show.engine.play().expect("play");
+        show.device.run(FRAMES);
+        assert_eq!(show.engine.status().state, TransportState::Paused);
+        assert_eq!(show.engine.status().position_frames, 5000);
+
+        // The next song still follows, with what was changed while the other one played.
+        show.engine.play().expect("go on");
+        show.device.run(FRAMES + 1000);
+        assert_eq!(show.current(), Some(ids[1]));
+        assert_eq!(show.engine.status().state, TransportState::Paused);
+        assert_eq!(show.engine.status().position_frames, 4000);
+    }
+
+    #[test]
+    fn changes_before_the_callback_answers_keep_the_position() {
+        let mut show = Show::new(10);
+        let id = show.add("1");
+        show.load_all();
+        show.start(id);
+        show.engine.pause().expect("pause");
+        show.device.run(1000);
+        let position = show.engine.status().position_frames;
+        assert!(position > 0);
+        for at in [4000, 5000] {
+            let actions = vec![Action::Stop { at }];
+            show.sequence.set_actions(id, actions).expect("paused");
+            assert_eq!(show.engine.status().position_frames, position);
+        }
+        show.device.run(10);
+        assert_eq!(show.engine.status().position_frames, position);
+    }
+
+    #[test]
+    fn a_timeline_that_cannot_be_played_is_refused() {
+        let mut show = Show::new(10);
+        let ids = [show.add("1"), show.add("2")];
+        show.load_all();
+        show.start(ids[0]);
+        show.engine.pause().expect("pause");
+        show.device.run(1000);
+        let mut bad_tempo = tempo();
+        bad_tempo.changes.clear();
+        // Both the one in the engine and another one.
+        for id in ids {
+            let late = vec![Action::Stop { at: FRAMES as u64 }];
+            let refused = show.sequence.set_actions(id, late);
+            assert!(matches!(
+                refused,
+                Err(SequenceError::Refused(_) | SequenceError::Engine(_))
+            ));
+            let refused = show.sequence.set_tempo(id, Some(bad_tempo.clone()));
+            assert!(matches!(refused, Err(SequenceError::Refused(_))));
+        }
+        assert_eq!(show.ready(), [true, true]);
+        for entry in show.sequence.status().entries {
+            assert_eq!(
+                (entry.settings.actions, entry.settings.tempo),
+                (vec![], None)
+            );
+        }
     }
 
     #[test]

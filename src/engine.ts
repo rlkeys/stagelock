@@ -168,6 +168,17 @@ export interface Marker {
   at: number;
 }
 
+/** Section from `start` up to but not including `end`, in frames. */
+export interface Repeat {
+  start: number;
+  end: number;
+  /** Times the section plays. `null`: until released. */
+  passes: number | null;
+}
+
+/** Happens by itself when the song gets there. */
+export type Action = { stop: { at: number } } | { repeat: Repeat };
+
 export interface EntrySettings {
   /** Volume of all the tracks together. The click keeps its own. */
   gain: number;
@@ -175,6 +186,7 @@ export interface EntrySettings {
   tempo: TempoMap | null;
   /** The click of the show does not sound in this song. */
   withoutClick: boolean;
+  actions: Action[];
   markers: Marker[];
   atEnd: AtEnd;
   /** Rate used to count frames. */
@@ -328,7 +340,14 @@ export const engine = {
   setTrack: (id: number, name: string, settings: TrackSettings) =>
     invoke<void>("set_track", { id, name, settings }),
   setSongGain: (id: number, gain: number) => invoke<void>("set_song_gain", { id, gain }),
-  setSongTempo: (id: number, tempo: TempoMap) => invoke<void>("set_song_tempo", { id, tempo }),
+  /** Refused while the song plays, like `setSongTempo`. */
+  setSongActions: (id: number, actions: Action[]) =>
+    invoke<void>("set_song_actions", { id, actions }),
+  setSongTempo: (id: number, tempo: TempoMap | null) =>
+    invoke<void>("set_song_tempo", { id, tempo }),
+  /** Any time, like `setSongEnd`. */
+  setSongMarkers: (id: number, markers: Marker[]) =>
+    invoke<void>("set_song_markers", { id, markers }),
   setWithoutClick: (id: number, without: boolean) =>
     invoke<void>("set_without_click", { id, without }),
   /** Any time, for all the songs. */

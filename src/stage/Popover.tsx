@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useEffectEvent } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useEffectEvent } from "react";
 
 /** Goes on the buttons that open a popover: pressing one must not close it first. */
 export const POPOVER_BUTTON = { "data-popover": true };
@@ -10,11 +10,13 @@ export const POPOVER_BUTTON = { "data-popover": true };
 export function Popover({
   label,
   className,
+  style,
   children,
   onClose,
 }: {
   label: string;
   className: string;
+  style?: CSSProperties;
   children: ReactNode;
   onClose: () => void;
 }) {
@@ -32,6 +34,7 @@ export function Popover({
     <section
       {...POPOVER_BUTTON}
       aria-label={label}
+      style={style}
       className={`z-30 flex max-h-[calc(100vh-60px)] flex-col overflow-y-auto rounded-panel bg-panel shadow-[0_0_0_1px_var(--color-off),0_16px_40px_#000b] ${className}`}
     >
       {children}

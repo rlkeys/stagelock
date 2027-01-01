@@ -16,9 +16,6 @@ const DRAG_START = 4;
 const EDGE = 30;
 const SCROLL_STEP = 8;
 
-const TOOL =
-  "grid size-6.5 place-items-center rounded-control enabled:hover:bg-key-up disabled:text-off";
-
 interface Drag {
   id: number;
   /** Where the pointer was pressed, and the scroll of the list at that moment. */
@@ -42,7 +39,7 @@ export function Setlist({
   const running = useRunning();
   const reasonsOf = useReasons();
   const ending = usePolled(sequence, ({ ending }) => ending);
-  const { songs, selected, select, move } = setlist;
+  const { songs, selected, select, choose: show, move } = setlist;
   const [drag, setDrag] = useState<Drag | null>(null);
   /** From here on, the release of the pointer is not a click. */
   const dragged = useRef(false);
@@ -138,7 +135,7 @@ export function Setlist({
       return;
     }
     if (!another) {
-      select([id]);
+      show(id);
     } else if (selected.includes(id)) {
       select(selected.filter((other) => other !== id));
     } else {
@@ -173,7 +170,6 @@ export function Setlist({
             isCurrent={entry.id === current}
             isPast={index < currentIndex && entry.id !== ending}
             isSelected={selected.includes(entry.id)}
-            showsTools={selected.length === 1 && entry.id === first}
             joins={!dragging && index < songs.length - 1 && entry.settings.atEnd !== "stop"}
             isDragged={index === from}
             moving={dragging}
@@ -183,7 +179,6 @@ export function Setlist({
             onPointerUp={() => release(true)}
             onPointerCancel={() => release(false)}
             onSelect={(another) => choose(entry.id, another)}
-            onPlay={() => setlist.goTo(entry.id, true)}
             onSetup={onSetup && (() => onSetup(entry.id))}
           />
         ))}
@@ -195,7 +190,12 @@ export function Setlist({
           </Button>
         )}
         {ready && !running && second === undefined && first !== current && (
-          <Button onClick={() => setlist.goTo(ready.id, false)}>{t("songs.cue")}</Button>
+          <Button onClick={() => setlist.goTo(ready.id)}>{t("songs.cue")}</Button>
+        )}
+        {setlist.returnText && second === undefined && (
+          <Button className="max-w-full truncate" onClick={setlist.returnToLeft}>
+            {setlist.returnText}
+          </Button>
         )}
         {setlist.undoText && second === undefined && (
           <Button className="max-w-full truncate" onClick={setlist.undo}>
@@ -214,13 +214,11 @@ function Song({
   isCurrent,
   isPast,
   isSelected,
-  showsTools,
   joins,
   isDragged,
   moving,
   offset,
   onSelect,
-  onPlay,
   onSetup,
   ...pointer
 }: {
@@ -230,7 +228,6 @@ function Song({
   isCurrent: boolean;
   isPast: boolean;
   isSelected: boolean;
-  showsTools: boolean;
   /** The next one starts by itself. */
   joins: boolean;
   isDragged: boolean;
@@ -238,7 +235,6 @@ function Song({
   moving: boolean;
   offset: number;
   onSelect: (another: boolean) => void;
-  onPlay: () => void;
   onSetup: (() => void) | null;
   onPointerDown: (event: PointerEvent<HTMLLIElement>) => void;
   onPointerMove: (event: PointerEvent<HTMLLIElement>) => void;
@@ -260,25 +256,11 @@ function Song({
           ? ""
           : "hover:bg-panel";
   const faded = isPast ? "opacity-55" : "";
-  /** The length gives way to the buttons. */
-  const swap = moving
-    ? { length: "", tools: "hidden" }
-    : showsTools
-      ? { length: "hidden", tools: "flex" }
-      : {
-          length: "group-focus-within:hidden group-hover:hidden",
-          tools: "hidden group-focus-within:flex group-hover:flex",
-        };
   return (
     <li
       aria-current={isCurrent || undefined}
-      className={`group relative grid h-9.5 select-none grid-cols-[30px_minmax(0,1fr)_auto] items-center gap-1.5 rounded-control pr-2.5 pl-1 compact:h-8.5 ${background} ${moving && !isDragged ? "transition-transform duration-100" : ""}`}
+      className={`relative grid h-9.5 select-none grid-cols-[30px_minmax(0,1fr)_auto] items-center gap-1.5 rounded-control pr-2.5 pl-1 compact:h-8.5 ${background} ${moving && !isDragged ? "transition-transform duration-100" : ""}`}
       style={offset ? { transform: `translateY(${offset}px)` } : undefined}
-      onDoubleClick={({ target }) => {
-        if (!isCurrent && !(target instanceof Element && target.closest("[data-tool]"))) {
-          onPlay();
-        }
-      }}
       {...pointer}
     >
       <span className={`text-center ${isCurrent ? "text-amber" : "text-soft"} ${faded}`}>
@@ -309,34 +291,20 @@ function Song({
             <Icon name={severityOf(entry) === "problem" ? "error" : "missing"} />
           </span>
         )}
-        <span className={`text-soft ${faded} ${swap.length}`}>
+        <span className={`text-soft ${faded}`}>
           {loading === null ? seconds !== null && clock(seconds) : `${Math.floor(loading * 100)}%`}
         </span>
-        <span className={`-mr-1.5 ${swap.tools}`}>
-          {!isCurrent && (
-            <button
-              type="button"
-              data-tool
-              className={TOOL}
-              title={t("stage.playNow")}
-              aria-label={t("stage.playNowOf", { name })}
-              onClick={onPlay}
-            >
-              <Icon name="play" />
-            </button>
-          )}
-          <button
-            type="button"
-            data-tool
-            className={TOOL}
-            title={t("stage.setup")}
-            aria-label={t("stage.setupOf", { name })}
-            disabled={!onSetup}
-            onClick={onSetup ?? undefined}
-          >
-            <Icon name="setup" />
-          </button>
-        </span>
+        <button
+          type="button"
+          data-tool
+          className="-mr-1.5 grid size-6.5 place-items-center rounded-control text-soft enabled:hover:bg-key-up enabled:hover:text-text disabled:text-off"
+          title={t("stage.setup")}
+          aria-label={t("stage.setupOf", { name })}
+          disabled={!onSetup}
+          onClick={onSetup ?? undefined}
+        >
+          <Icon name="setup" />
+        </button>
       </span>
       {joins && (
         <span

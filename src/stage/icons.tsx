@@ -10,6 +10,7 @@ import {
   type LucideIcon,
   Minus,
   Pause,
+  Pencil,
   Play,
   Plus,
   Redo2,
@@ -21,6 +22,8 @@ import {
   TriangleAlert,
   Undo2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 
 const ICONS = {
@@ -35,6 +38,10 @@ const ICONS = {
   close: X,
   menu: Ellipsis,
   setup: SlidersHorizontal,
+  edit: Pencil,
+  undo: Undo2,
+  closer: ZoomIn,
+  farther: ZoomOut,
   link: Link2,
   /** Something will not play. */
   error: TriangleAlert,

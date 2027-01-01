@@ -1,0 +1,29 @@
+import type { EntryStatus } from "../engine.ts";
+import { useI18n } from "../i18n/I18nProvider.tsx";
+import { type Item, overlapOf, rateOf } from "./plan.ts";
+import type { Sign } from "./tape.ts";
+
+/** What will happen by itself in a song, to be drawn on its timeline. */
+export function useSigns(): (entry: Pick<EntryStatus, "settings" | "seconds">) => Sign[] {
+  const { t } = useI18n();
+  return ({ settings, seconds }) => {
+    const rate = rateOf(settings);
+    const signs = settings.actions.map((action, index): Sign => {
+      const item: Item = { kind: "action", index };
+      if ("stop" in action) {
+        const seconds = action.stop.at / rate;
+        return { item, kind: "stop", seconds, end: null, text: t("stage.sign.stop") };
+      }
+      const { start, end, passes } = action.repeat;
+      const text = passes ? t("stage.sign.repeat", { passes }) : t("stage.sign.hold");
+      return { item, kind: "repeat", seconds: start / rate, end: end / rate, text };
+    });
+    const overlap = overlapOf(settings.atEnd);
+    if (overlap && seconds !== null) {
+      const at = Math.max(0, seconds - overlap / rate);
+      const item: Item = { kind: "next", index: 0 };
+      signs.push({ item, kind: "next", seconds: at, end: null, text: t("stage.sign.next") });
+    }
+    return signs;
+  };
+}

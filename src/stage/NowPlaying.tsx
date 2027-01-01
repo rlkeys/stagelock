@@ -1,9 +1,11 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type MouseEvent, type ReactNode, useEffect, useState } from "react";
 import { type EntryStatus, engine, type SongBeats } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { usePolled } from "../polling.ts";
-import { live, sequence, useTransport } from "../status.ts";
+import { live, sequence, useRunning, useTransport } from "../status.ts";
 import { folderName, gapOf } from "../units.ts";
+import { Icon } from "./icons.tsx";
+import { type Item, markersInOrder, plannedPasses } from "./plan.ts";
 import type { Rescue } from "./rescue.ts";
 import { markerTone } from "./tape.ts";
 import { clock, placeAt, tempoAt } from "./timing.ts";
@@ -79,6 +81,9 @@ function Next({
   const left = usePolled(live, ({ transport }) =>
     Math.ceil(transport.endingFrames / (transport.sampleRate ?? 48_000)),
   );
+  const passes = usePolled(live, ({ transport }) =>
+    entry ? plannedPasses(entry.settings, transport) : null,
+  );
   if (!entry) {
     return null;
   }
@@ -92,6 +97,9 @@ function Next({
         {t(`stage.jump.${kind}`, { bars, name, when: t(`stage.when.${moment}`) })}
       </span>
     );
+  }
+  if (held && passes !== null) {
+    return <span className="text-amber">{t("stage.repeating", { passes })}</span>;
   }
   if (held) {
     return <span className="text-amber">{t("stage.held")}</span>;
@@ -193,7 +201,18 @@ function Remaining() {
 }
 
 /** The whole song. Pressing it goes there: while playing, at the end of the bar. */
-export function SongLine({ entry, rescue }: { entry: EntryStatus | undefined; rescue: Rescue }) {
+export function SongLine({
+  entry,
+  rescue,
+  onEdit,
+  onItem,
+}: {
+  entry: EntryStatus | undefined;
+  rescue: Rescue;
+  /** `null` while there is another dialog that must not be lost. */
+  onEdit: ((event: MouseEvent) => void) | null;
+  onItem: (item: Item) => void;
+}) {
   const { t } = useI18n();
   const position = useTransport("positionFrames") ?? 0;
   const total = useTransport("songFrames") ?? 0;
@@ -214,7 +233,7 @@ export function SongLine({ entry, rescue }: { entry: EntryStatus | undefined; re
   return (
     <div className="mt-3 flex shrink-0 items-end gap-3 compact:mt-2">
       <div className="min-w-0 flex-1">
-        {entry && <Markers entry={entry} rescue={rescue} />}
+        {entry && <Markers entry={entry} rescue={rescue} onItem={onItem} />}
         <div
           className="relative h-5"
           title={t(rescue.available ? "transport.seekHint" : "transport.seekNeedsMap")}
@@ -246,18 +265,36 @@ export function SongLine({ entry, rescue }: { entry: EntryStatus | undefined; re
         </div>
       </div>
       {entry && <Remaining />}
+      {entry && (
+        <button
+          type="button"
+          className="-mb-1 grid size-7 shrink-0 place-items-center rounded-control enabled:hover:bg-key-up disabled:text-off"
+          title={t("editor.menuHint")}
+          aria-label={t("editor.title")}
+          disabled={!onEdit}
+          onClick={onEdit ?? undefined}
+        >
+          <Icon name="edit" />
+        </button>
+      )}
     </div>
   );
 }
 
 /** Names of the markers, over the line of the whole song. */
-function Markers({ entry, rescue }: { entry: EntryStatus; rescue: Rescue }) {
+function Markers({
+  entry,
+  rescue,
+  onItem,
+}: {
+  entry: EntryStatus;
+  rescue: Rescue;
+  onItem: (item: Item) => void;
+}) {
+  const running = useRunning();
   const { settings, seconds } = entry;
   const total = (seconds ?? 0) * settings.sampleRate;
-  const markers = settings.markers
-    .map((marker, index) => ({ ...marker, index }))
-    .filter(({ at }) => at < total)
-    .sort((a, b) => a.at - b.at);
+  const markers = markersInOrder(entry);
   if (markers.length === 0) {
     return null;
   }
@@ -268,7 +305,7 @@ function Markers({ entry, rescue }: { entry: EntryStatus; rescue: Rescue }) {
         <button
           key={index}
           type="button"
-          title={name}
+          title={order < 9 ? `${name} (${order + 1})` : name}
           disabled={!rescue.canGoToMarker}
           className="absolute top-0 h-full truncate pr-1.5 pb-1 text-left hover:brightness-125 disabled:opacity-60"
           style={{
@@ -278,7 +315,9 @@ function Markers({ entry, rescue }: { entry: EntryStatus; rescue: Rescue }) {
             color: markerTone(name),
           }}
           onClick={() => rescue.goToMarker(index, name)}
+          onDoubleClick={() => !running && onItem({ kind: "marker", index })}
         >
+          {order < 9 && <span className="mr-1 text-soft">{order + 1}</span>}
           {name}
           <span className="absolute bottom-0 left-0 h-1.5 w-0.5 bg-current" />
         </button>

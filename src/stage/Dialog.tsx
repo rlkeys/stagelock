@@ -11,6 +11,7 @@ export function Dialog({
   hint,
   children,
   footer,
+  large = false,
   onClose,
 }: {
   title: string;
@@ -19,16 +20,18 @@ export function Dialog({
   children: ReactNode;
   /** What to do, always visible. */
   footer?: ReactNode;
+  /** Takes all the room there is. */
+  large?: boolean;
   onClose: () => void;
 }) {
   const { t } = useI18n();
   const alerts = useContext(CoveredAlerts);
   return (
-    <div className="absolute inset-0 z-10 grid grid-rows-[minmax(0,1fr)] place-items-center bg-ink/75 p-3">
+    <div className="absolute inset-0 z-10 grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] place-items-center bg-ink/75 p-3">
       <section
         role="dialog"
         aria-label={title}
-        className="flex max-h-full w-118 max-w-full flex-col rounded-panel bg-panel shadow-[0_0_0_1px_var(--color-off),0_20px_50px_#000b]"
+        className={`flex max-h-full max-w-full flex-col ${large ? "size-full" : "w-118"} rounded-panel bg-panel shadow-[0_0_0_1px_var(--color-off),0_20px_50px_#000b]`}
       >
         <header className="flex shrink-0 items-center gap-2 px-5.5 pt-4 pb-2">
           <h2 className="mr-auto truncate font-semibold text-xl" title={hint}>
@@ -45,7 +48,7 @@ export function Dialog({
           </button>
         </header>
         <div className="shrink-0 px-5.5 pb-2 has-[>ul:empty]:hidden">{alerts}</div>
-        <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-5.5 pt-1 pb-4 [scrollbar-color:var(--color-off)_transparent] [scrollbar-width:thin]">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5.5 pt-1 pb-4 [scrollbar-color:var(--color-off)_transparent] [scrollbar-width:thin]">
           {children}
         </div>
         {footer && (

@@ -17,7 +17,7 @@ use audio::engine::clock::SongId;
 use audio::engine::life_tone::LifeToneSettings;
 use audio::engine::mixer::TrackSettings;
 use audio::engine::output::{OutputInfo, OutputRequest};
-use audio::engine::timeline::AtEnd;
+use audio::engine::timeline::{Action, AtEnd};
 use audio::engine::{Engine, LifeToneStatus, LiveStatus, MixerStatus, RescueMoment};
 use audio::loader;
 use audio::sequence::{
@@ -210,6 +210,16 @@ fn set_song_markers(
     markers: Vec<Marker>,
 ) -> Result<(), Message> {
     Ok(sequence.set_markers(id, markers)?)
+}
+
+/// Replaces the stops and the repeated sections, with the song stopped or paused.
+#[tauri::command(async)]
+fn set_song_actions(
+    sequence: State<'_, Sequence>,
+    id: EntryId,
+    actions: Vec<Action>,
+) -> Result<(), Message> {
+    Ok(sequence.set_actions(id, actions)?)
 }
 
 /// Replaces the tempo map, with the song stopped or paused.
@@ -492,6 +502,7 @@ pub fn run() {
             configure_song,
             set_song_end,
             set_song_markers,
+            set_song_actions,
             set_song_tempo,
             set_without_click,
             set_show_click,

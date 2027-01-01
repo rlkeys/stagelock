@@ -90,6 +90,7 @@ export function OutputsDialog({
         gain: 1,
         tempo: null,
         withoutClick: false,
+        actions: [],
         markers: [],
         atEnd: "stop" as const,
         sampleRate: draft.sampleRate,

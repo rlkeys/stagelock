@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { type EntrySettings, type EntryStatus, engine } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
-import { live, mixer, sequence } from "../status.ts";
+import { live, mixer, sequence, useRunning } from "../status.ts";
 import { useActions } from "../ui.tsx";
 import { folderName } from "../units.ts";
 import { moved, movesTo, swapped } from "./order.ts";
+import { clock } from "./timing.ts";
 
 interface Undo {
   text: string;
@@ -27,6 +28,16 @@ export function useSetlist(entries: EntryStatus[], current: number | null) {
     if (selection.length === 1 && selection[0] === followed) {
       setSelection([]);
     }
+  }
+  const running = useRunning();
+  /** Goes to the stage as soon as it is ready. */
+  const [chosen, setChosen] = useState<number | null>(null);
+  /** A paused song that gave way to another one, and where it was. */
+  const [left, setLeft] = useState<{ id: number; seconds: number } | null>(null);
+  // What was being prepared no longer matters, and must never interrupt what plays.
+  if (running && (chosen !== null || left)) {
+    setChosen(null);
+    setLeft(null);
   }
   const [undo, setUndo] = useState<Undo | null>(null);
   /** Order shown until the backend confirms it. */
@@ -54,23 +65,71 @@ export function useSetlist(entries: EntryStatus[], current: number | null) {
     setWanted(null);
   }
 
-  /** `play`: at once. Otherwise it waits for Play. */
-  const goTo = (id: number, play: boolean) =>
+  /** It waits for Play. */
+  const goTo = (id: number) =>
     run(async () => {
       await engine.goToSong(id);
-      if (play) {
-        await engine.play();
-      }
       setSelection([]);
       await Promise.all([sequence, live, mixer].map((polled) => polled.refresh()));
     });
+
+  const show = useEffectEvent(async (id: number) => {
+    setChosen(null);
+    if (id === current) {
+      return;
+    }
+    const { state, positionFrames = 0, sampleRate } = live.get()?.transport ?? {};
+    if (current !== null && state === "paused" && sampleRate && positionFrames > 0) {
+      setLeft({ id: current, seconds: positionFrames / sampleRate });
+    }
+    await run(async () => {
+      await engine.goToSong(id);
+      await Promise.all([sequence, live, mixer].map((polled) => polled.refresh()));
+    });
+  });
+  const isReady = chosen !== null && byId.get(chosen)?.state === "ready";
+  useEffect(() => {
+    if (chosen !== null && isReady) {
+      void show(chosen);
+    }
+  }, [chosen, isReady]);
+
+  const canReturn = left !== null && !running && left.id !== current && byId.has(left.id);
 
   return {
     songs: order.flatMap((id) => byId.get(id) ?? []),
     /** Up to two, the oldest first. */
     selected: selection.filter((id) => byId.has(id)),
     select: setSelection,
+    /** Selects it and, if nothing plays, puts it on the stage, where it can be edited. */
+    choose: (id: number) => {
+      setSelection([id]);
+      // Without an output, no song can be there.
+      if (running || !live.get()?.transport.sampleRate) {
+        return;
+      }
+      setChosen(id === current ? null : id);
+      if (byId.get(id)?.state !== "ready") {
+        // It is refused, but makes the song the next one to load.
+        engine.goToSong(id).catch(() => {});
+      }
+    },
     goTo,
+    returnText: canReturn
+      ? t("stage.returnTo", { name: nameOf(left.id), time: clock(left.seconds) })
+      : null,
+    /** To the paused song, at the same position. */
+    returnToLeft: () =>
+      run(async () => {
+        const rate = live.get()?.transport.sampleRate;
+        if (left && rate) {
+          const song = await engine.goToSong(left.id);
+          await engine.seek(song, Math.round(left.seconds * rate));
+          setLeft(null);
+          setSelection([]);
+          await Promise.all([sequence, live, mixer].map((polled) => polled.refresh()));
+        }
+      }),
     move: (id: number, to: number) => {
       if (to >= 0 && to < order.length && order.indexOf(id) !== to) {
         void reorder(moved(order, id, to), t("stage.undo.move", { name: nameOf(id) }));
@@ -108,6 +167,8 @@ export function useSetlist(entries: EntryStatus[], current: number | null) {
     /** Another show took the place of this one. */
     forget: () => {
       setSelection([]);
+      setChosen(null);
+      setLeft(null);
       setUndo(null);
     },
   };

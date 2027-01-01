@@ -28,6 +28,7 @@ export function SongDialog({
   entries,
   id,
   isCurrent,
+  onTimeline,
   onUpdateTracks,
   onRemove,
   onClose,
@@ -36,6 +37,7 @@ export function SongDialog({
   id: number;
   /** The one in the engine. */
   isCurrent: boolean;
+  onTimeline: () => void;
   onUpdateTracks: (entry: EntryStatus) => void;
   onRemove: () => void;
   onClose: () => void;
@@ -76,6 +78,10 @@ export function SongDialog({
       ))}
       <div className="grid grid-cols-[124px_minmax(0,1fr)] items-center gap-x-3.5 gap-y-3">
         <Tempo entry={entry} isCurrent={isCurrent} />
+        <Row label={t("editor.title")}>
+          <Button onClick={onTimeline}>{t("editor.open")}</Button>
+          <span className="text-soft">{t("editor.summary", countsOf(entry.settings))}</span>
+        </Row>
         <End entry={entry} />
         <Volume entry={entry} />
         <ShowClick entry={entry} />
@@ -87,6 +93,11 @@ export function SongDialog({
       </div>
     </Dialog>
   );
+}
+
+function countsOf({ markers, actions }: EntryStatus["settings"]) {
+  const stops = actions.filter((action) => "stop" in action).length;
+  return { markers: markers.length, stops, repeats: actions.length - stops };
 }
 
 /** Sent when a field is left and, whatever was typed last, when the dialog closes. */

@@ -1,9 +1,19 @@
-import { type MouseEvent, useEffect, useMemo, useRef } from "react";
+import {
+  type MouseEvent,
+  type PointerEvent,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { EntryStatus, LiveStatus, SongWaveform } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { live, output } from "../status.ts";
-import { useBeats } from "./NowPlaying.tsx";
+import type { InPlace } from "./InPlace.tsx";
+import { moveItem, type Plan, same } from "./plan.ts";
 import type { Rescue } from "./rescue.ts";
+import { useSigns } from "./signs.ts";
 import {
   AMBER,
   advance,
@@ -16,9 +26,11 @@ import {
   landingBar,
   type Motion,
   pixelsPerSecond,
+  RULER,
   type Tape,
   tapeHeight,
   tempoLane,
+  zoomed,
 } from "./tape.ts";
 import { clock } from "./timing.ts";
 
@@ -30,15 +42,43 @@ import { clock } from "./timing.ts";
 const BEHIND = 60;
 const AHEAD = 800;
 
-/** The song passing under the line of the present. Pressing the name of a marker goes to it. */
+/** How long the screen stays where the operator looked before it follows the song again. */
+const LOOK_MS = 4000;
+
+/** Pixels the pointer has to move before a press becomes a drag. */
+const DRAG_START = 4;
+
+interface Drag {
+  flag: Flag;
+  startX: number;
+  /** Where what is being dragged was. */
+  seconds: number;
+  /** `null` until it moves. */
+  plan: Plan | null;
+}
+
+/** Dragging the ruler: along it moves the view, and across it changes the zoom. */
+interface Pull {
+  /** What stays under the pointer. */
+  seconds: number;
+  startY: number;
+  scale: number;
+}
+
+/**
+ * The song passing under the line of the present. Pressing the name of a marker goes to it, and
+ * the right button edits. Things are only dragged when the song does not move under them.
+ */
 export function Timeline({
   entry,
   waveform,
   rescue,
+  inPlace,
 }: {
   entry: EntryStatus;
   waveform: SongWaveform | null;
   rescue: Rescue;
+  inPlace: InPlace;
 }) {
   const { t, number } = useI18n();
   const box = useRef<HTMLDivElement>(null);
@@ -55,29 +95,67 @@ export function Timeline({
   const slid = useRef(0);
   const motion = useRef<Motion | null>(null);
   const flags = useRef<Flag[]>([]);
-  const grid = useBeats(entry);
+  /** Pixels of the song before the left edge of the screen. */
+  const before = useRef(0);
+  const { song, running, stick, openItem, openMenu } = inPlace;
+  const { grid } = song;
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const plan = drag?.plan ?? inPlace.plan;
+  /** Chosen by the operator, in pixels per second. */
+  const [zoom, setZoom] = useState<number | null>(null);
+  /** Left edge the operator chose to look at, and until when. Otherwise, the song is followed. */
+  const look = useRef<{ seconds: number; until: number } | null>(null);
+  const pull = useRef<Pull | null>(null);
+  /** Where a press has just sent the song: the view must not run away from the pointer. */
+  const sent = useRef<number | null>(null);
+  /** The position in the last drawing, when the song does not play. */
+  const rested = useRef<number | null>(null);
+  const repaint = useRef(() => {});
+  /** Where a press would act. */
+  const guide = useRef<HTMLSpanElement>(null);
 
   // Each status is a new object, but most of the time nothing here has changed.
-  const { tracks, tempo, markers, sampleRate } = entry.settings;
-  const settings = JSON.stringify({ tracks, tempo, markers, sampleRate });
+  const tracks = JSON.stringify(entry.settings.tracks);
+  const shape = useMemo(
+    () =>
+      waveform
+        ? envelope(waveform, JSON.parse(tracks) as EntryStatus["settings"]["tracks"])
+        : { perSecond: 1, peaks: [], body: [] },
+    [waveform, tracks],
+  );
+  const { tempo, markers } = plan;
+  const { sampleRate } = song;
+  const settings = JSON.stringify({ tempo, markers, sampleRate });
+  const signs = JSON.stringify(
+    useSigns()({ settings: { ...entry.settings, ...plan }, seconds: entry.seconds }),
+  );
   const tape = useMemo<Tape>(() => {
-    const { tracks, tempo, markers, sampleRate } = JSON.parse(settings) as EntryStatus["settings"];
-    const scale = pixelsPerSecond(grid);
+    const { tempo, markers, sampleRate } = JSON.parse(settings) as Pick<
+      Plan,
+      "tempo" | "markers"
+    > & {
+      sampleRate: number;
+    };
+    const scale = zoom ?? pixelsPerSecond(grid);
     return {
       length: entry.seconds ?? 0,
       scale,
       grid,
-      envelope: waveform ? envelope(waveform, tracks) : { perSecond: 1, peaks: [], body: [] },
+      envelope: shape,
       markers: markers.map(({ name, at }) => ({ name, seconds: at / sampleRate })),
+      signs: JSON.parse(signs) as Tape["signs"],
       lane: tempo && grid ? tempoLane(tempo, grid) : null,
       text: {
-        change: ({ kind, bpm }) =>
-          t(`stage.tempo.${kind}`, { bpm: number(Math.round(bpm * 10) / 10) }),
+        change: ({ kind, bpm, signature }) => {
+          const value = number(Math.round(bpm * 10) / 10);
+          const tempo = kind ? t(`stage.tempo.${kind}`, { bpm: value }) : `${value} BPM`;
+          return kind && signature ? `${tempo} · ${signature}` : (signature ?? tempo);
+        },
         bar: (bar) => t("stage.bar", { bar }),
         time: clock,
       },
     };
-  }, [settings, grid, waveform, entry.seconds, t, number]);
+  }, [settings, signs, grid, zoom, shape, entry.seconds, t, number]);
 
   useEffect(() => {
     const [area, inner, view] = [box.current, room.current, screen.current];
@@ -129,16 +207,31 @@ export function Timeline({
       // Sharp when still, smooth when moving.
       const place = playing ? (value: number) => value : snap;
       const seconds = Math.min(motion.current?.seconds ?? 0, length);
-      const hidden = place(hiddenPixels(seconds, scale, length, width));
+      const moved = Math.abs((rested.current ?? seconds) - seconds) > 0.02;
+      const expected = sent.current !== null && Math.abs(sent.current - seconds) < 0.02;
+      if (
+        playing ? rested.current !== null || at > (look.current?.until ?? 0) : moved && !expected
+      ) {
+        look.current = null;
+      }
+      rested.current = playing ? null : seconds;
+      const farthest = Math.max(0, length * scale - width);
+      const hidden = place(
+        look.current
+          ? Math.min(Math.max(0, look.current.seconds * scale), farthest)
+          : hiddenPixels(seconds, scale, length, width),
+      );
       const now = place(seconds * scale) - hidden;
+      /** Out of the screen, all of it was played or none. */
+      const edgeOfPast = Math.min(Math.max(now, 0), width);
 
       const toSeconds = (frame: number) => frame / (rate ?? 1);
       const landing = typeof transport?.jumpTo === "number" ? toSeconds(transport.jumpTo) : null;
       const section = transport?.section
         ? ([toSeconds(transport.section[0]), toSeconds(transport.section[1])] as const)
         : null;
-      const look = { width, height, scroll: area.scrollTop, pixelRatio, font, landing, section };
-      const key = JSON.stringify(look);
+      const scene = { width, height, scroll: area.scrollTop, pixelRatio, font, landing, section };
+      const key = JSON.stringify(scene);
       if (key !== drawn || hidden < start || hidden > start + BEHIND + AHEAD) {
         drawn = key;
         start = Math.max(0, snap(hidden - BEHIND));
@@ -154,25 +247,26 @@ export function Timeline({
         }
         view.style.height = `${height}px`;
         inner.style.height = `${tapeHeight(tape, height)}px`;
-        flags.current = drawTape(ahead, tape, { ...look, width: wide, start, color: COMING });
-        drawTape(behind, tape, { ...look, width: wide, start, color: AMBER });
+        flags.current = drawTape(ahead, tape, { ...scene, width: wide, start, color: COMING });
+        drawTape(behind, tape, { ...scene, width: wide, start, color: AMBER });
       }
 
       slid.current = hidden - start;
+      before.current = hidden;
       slide(ahead.canvas, -slid.current);
       // It ends at the present and what is inside stays in place.
-      slide(mask, now - width);
-      slide(behind.canvas, width - now - slid.current);
+      slide(mask, edgeOfPast - width);
+      slide(behind.canvas, width - edgeOfPast - slid.current);
       slide(line, now);
 
       const target = landing === null ? null : landingBar(tape.grid, landing, length);
-      const before = target !== null && target.end * scale - hidden < 20;
+      const behindIt = target !== null && target.end * scale - hidden < 20;
       const after = target !== null && target.start * scale - hidden > width - 20;
-      edge.hidden = !before && !after;
+      edge.hidden = !behindIt && !after;
       if (target && !edge.hidden) {
         edge.textContent = tape.text.bar(target.bar + 1);
-        edge.style.left = before ? `${EDGE}px` : "auto";
-        edge.style.right = before ? "auto" : `${EDGE}px`;
+        edge.style.left = behindIt ? `${EDGE}px` : "auto";
+        edge.style.right = behindIt ? "auto" : `${EDGE}px`;
       }
     };
     const schedule = () => {
@@ -180,6 +274,7 @@ export function Timeline({
     };
 
     schedule();
+    repaint.current = schedule;
     const unsubscribe = live.subscribe(schedule);
     const resized = new ResizeObserver(schedule);
     resized.observe(area);
@@ -201,28 +296,171 @@ export function Timeline({
     );
   };
 
+  const secondsAt = ({ clientX }: MouseEvent) => {
+    const { left = 0 } = screen.current?.getBoundingClientRect() ?? {};
+    return (clientX - left - EDGE + before.current) / tape.scale;
+  };
+  /** Where a flag is, from what is drawn. */
+  const placeOf = ({ item: { kind, index }, part }: Flag) => {
+    if (kind === "marker") {
+      return tape.markers[index]?.seconds;
+    }
+    if (kind === "tempo") {
+      return tape.lane?.changes.find((change) => change.index === index)?.seconds;
+    }
+    const sign = tape.signs.find(({ item }) => item.kind === kind && item.index === index);
+    return part === "end" ? (sign?.end ?? undefined) : sign?.seconds;
+  };
+  const lookAt = (seconds: number) => {
+    look.current = { seconds: Math.max(0, seconds), until: performance.now() + LOOK_MS };
+    repaint.current();
+  };
+  /** From the left edge of the song on the screen. */
+  const along = ({ clientX }: { clientX: number }) =>
+    clientX - (screen.current?.getBoundingClientRect().left ?? 0) - EDGE;
+  const inRuler = ({ clientY }: { clientY: number }) =>
+    clientY - (screen.current?.getBoundingClientRect().top ?? 0) < RULER;
+  const zoomTo = (from: number, pixels: number, seconds: number, x: number) => {
+    const width = (screen.current?.clientWidth ?? 0) - 2 * EDGE;
+    const scale = zoomed(from, pixels, tape.length, width);
+    setZoom(scale);
+    lookAt(seconds - x / scale);
+  };
+  const onWheel = useEffectEvent((event: WheelEvent) => {
+    if (event.ctrlKey) {
+      const x = along(event);
+      zoomTo(tape.scale, -event.deltaY / 3, (x + before.current) / tape.scale, x);
+    } else if (event.shiftKey && box.current) {
+      // The waveform and the tempo, when the window is short.
+      box.current.scrollTop += event.deltaY || event.deltaX;
+    } else {
+      lookAt((before.current + event.deltaX + event.deltaY) / tape.scale);
+    }
+  });
+  useEffect(() => {
+    const view = screen.current;
+    const listener = (event: WheelEvent) => {
+      // Otherwise Ctrl would zoom the whole screen.
+      event.preventDefault();
+      onWheel(event);
+    };
+    view?.addEventListener("wheel", listener, { passive: false });
+    return () => view?.removeEventListener("wheel", listener);
+  }, []);
+  const showGuide = (event: MouseEvent | null) => {
+    const element = guide.current;
+    if (element) {
+      element.hidden = !event || running || inRuler(event);
+      if (event && !element.hidden) {
+        const x = stick(secondsAt(event)) * tape.scale - before.current;
+        element.style.transform = `translate3d(${x}px, 0, 0)`;
+      }
+    }
+  };
+  const onPointerDown = (event: PointerEvent<HTMLElement>) => {
+    if (event.button !== 0) {
+      return;
+    }
+    if (inRuler(event)) {
+      event.currentTarget.setPointerCapture(event.pointerId);
+      pull.current = { seconds: secondsAt(event), startY: event.clientY, scale: tape.scale };
+      return;
+    }
+    const flag = flagAt(event);
+    if (flag) {
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setDrag({ flag, startX: event.clientX, seconds: placeOf(flag) ?? 0, plan: null });
+    } else if (!running) {
+      // While it plays, this would be a jump: those only come from what is meant for them.
+      sent.current = stick(secondsAt(event));
+      lookAt(before.current / tape.scale);
+      void rescue.goTo(
+        Math.round(stick(secondsAt(event)) * (live.get()?.transport.sampleRate ?? 0)),
+      );
+    }
+  };
+  const onPointerMove = (event: PointerEvent<HTMLElement>) => {
+    if (pull.current) {
+      const { seconds, startY, scale } = pull.current;
+      zoomTo(scale, event.clientY - startY, seconds, along(event));
+      return;
+    }
+    showGuide(drag ? null : event);
+    if (!drag) {
+      if (inRuler(event)) {
+        event.currentTarget.style.cursor = "zoom-in";
+        return;
+      }
+      const flag = flagAt(event);
+      const goes = flag?.item.kind === "marker" && rescue.canGoToMarker;
+      event.currentTarget.style.cursor =
+        flag && !running && flag.part !== "whole" ? "ew-resize" : goes ? "pointer" : "default";
+      return;
+    }
+    const distance = event.clientX - drag.startX;
+    if (!running && (drag.plan || Math.abs(distance) >= DRAG_START)) {
+      const { item, part } = drag.flag;
+      const target = stick(drag.seconds + distance / tape.scale);
+      const moved = moveItem(inPlace.plan, item, part, target, song);
+      // Where it cannot be, it stays in the last place where it could.
+      const next = moved === inPlace.plan ? (drag.plan ?? moved) : moved;
+      if (!drag.plan || !same(next, drag.plan)) {
+        setDrag({ ...drag, plan: next });
+      }
+    }
+  };
+  const onPointerUp = () => {
+    pull.current = null;
+    if (drag?.plan) {
+      inPlace.apply(drag.plan);
+    } else if (drag?.flag.item.kind === "marker") {
+      const { index } = drag.flag.item;
+      if (!running) {
+        // The second press of a double click must find it in the same place.
+        sent.current = drag.seconds;
+        lookAt(before.current / tape.scale);
+      }
+      rescue.goToMarker(index, tape.markers[index]?.name ?? "");
+    }
+    setDrag(null);
+  };
+
   return (
     <div
       ref={box}
       className="relative -mx-3 mt-3 mb-4 min-h-30 flex-1 overflow-y-auto overflow-x-hidden [scrollbar-width:none] compact:mt-2 compact:mb-2"
     >
       <div ref={room}>
-        {/* Every marker is also a button above the line of the whole song. */}
-        {/* biome-ignore lint/a11y/useKeyWithClickEvents: the buttons above do the same */}
         <div
           ref={screen}
           role="img"
           aria-label={t("stage.timeline")}
-          className="sticky top-0 overflow-hidden"
-          onClick={(event) => {
+          className="sticky top-0 touch-none overflow-hidden"
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={() => {
+            pull.current = null;
+            setDrag(null);
+          }}
+          onPointerLeave={() => showGuide(null)}
+          onDoubleClick={(event) => {
+            if (inRuler(event)) {
+              look.current = null;
+              setZoom(null);
+              repaint.current();
+              return;
+            }
             const flag = flagAt(event);
-            if (flag) {
-              rescue.goToMarker(flag.marker, tape.markers[flag.marker]?.name ?? "");
+            if (flag && !running) {
+              openItem(flag.item);
             }
           }}
-          onMouseMove={(event) => {
-            event.currentTarget.style.cursor =
-              rescue.canGoToMarker && flagAt(event) ? "pointer" : "default";
+          onContextMenu={(event) => {
+            event.preventDefault();
+            const item = flagAt(event)?.item ?? null;
+            const { clientX: x, clientY: y } = event;
+            openMenu({ x, y, seconds: secondsAt(event), item });
           }}
         >
           <div className="absolute inset-x-3 inset-y-0 overflow-hidden rounded-b-panel">
@@ -241,6 +479,11 @@ export function Timeline({
               />
             </div>
           </div>
+          <span
+            ref={guide}
+            hidden
+            className="pointer-events-none absolute top-6.5 bottom-0 left-3 w-px bg-text/40"
+          />
           <div ref={present} className="absolute inset-y-0 left-3 will-change-transform">
             <span className="absolute inset-y-0 top-2 -left-[1.5px] w-[3px] bg-text" />
             <svg

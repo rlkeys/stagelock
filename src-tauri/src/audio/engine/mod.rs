@@ -327,6 +327,8 @@ struct Control {
     outputs_opened: u64,
     /// Last jump sent to the callback, which only tells whether it is still waiting.
     last_jump: Option<(SongId, Jump)>,
+    /// Where the current song will be, until the callback receives it.
+    cued_at: u64,
 }
 
 impl Default for Control {
@@ -346,6 +348,7 @@ impl Default for Control {
             life_tone: None,
             outputs_opened: 0,
             last_jump: None,
+            cued_at: 0,
         }
     }
 }
@@ -701,6 +704,7 @@ impl Engine {
         output.send(Command::Cue(Box::new(item.deck())))?;
         let id = item.id;
         control.current = Some(item);
+        control.cued_at = 0;
         control.queue.clear();
         control.more_pending = false;
         control.queue_changed = false;
@@ -720,6 +724,7 @@ impl Engine {
             None => self.rewind_to(None),
         }
         control.current = None;
+        control.cued_at = 0;
         control.queue.clear();
         control.more_pending = false;
         control.queue_changed = false;
@@ -977,7 +982,9 @@ impl Engine {
     pub fn seek(&self, song: SongId, frame: u64) -> Result<(), EngineError> {
         let mut control = self.control();
         let (output, _) = control.output_for(song)?;
-        output.send(Command::Seek { song, frame })
+        output.send(Command::Seek { song, frame })?;
+        control.cued_at = frame;
+        Ok(())
     }
 
     /// On reaching `at`, continues from `to` without losing the beat. Replaces any jump scheduled
@@ -1205,7 +1212,7 @@ impl Engine {
         TransportStatus {
             state: now.map_or(TransportState::Stopped, |now| now.state),
             song,
-            position_frames: now.map_or(0, |now| now.position),
+            position_frames: now.map_or(control.cued_at, |now| now.position),
             device_frames: self.0.clock.device_frames(),
             sample_rate: control.output.as_ref().map(|output| output.sample_rate),
             song_frames: control

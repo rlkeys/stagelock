@@ -8,6 +8,7 @@ import {
   markerTone,
   pixelsPerSecond,
   tempoLane,
+  zoomed,
 } from "./tape.ts";
 import { levelAt } from "./waveform.ts";
 
@@ -34,6 +35,14 @@ test("the song fills the width, and only scrolls away from its ends", () => {
   expect(hidden(100)).toBe(500);
   // It all fits.
   expect(hiddenPixels(30, 10, 40, 500)).toBe(0);
+});
+
+test("zooms between the whole song and the closest useful view", () => {
+  // 100 s in 500 pixels.
+  expect(zoomed(50, 0, 100, 500)).toBe(50);
+  expect(zoomed(50, 100, 100, 500)).toBeCloseTo(50 * Math.E);
+  expect(zoomed(50, -9999, 100, 500)).toBe(5);
+  expect(zoomed(50, 9999, 100, 500)).toBe(240);
 });
 
 test("a beat takes the same space, within limits", () => {
@@ -75,7 +84,10 @@ test("shows the tempo only when it changes", () => {
   const map = (...changes: TempoMap["changes"]) => tempoLane({ firstBeat: 0, changes }, grid);
 
   expect(map(change)).toBeNull();
-  expect(map(change, { ...change, bar: 1, beats: 3 })).toBeNull();
+  // Only the time signature.
+  expect(map(change, { ...change, bar: 1, beats: 3 })?.changes).toEqual([
+    { seconds: 2, kind: null, bpm: 120, signature: "3/4", index: 1 },
+  ]);
   // After the end of the song.
   expect(map(change, { ...change, bar: 9, bpm: 90 })).toBeNull();
   expect(map(change, { ...change, bar: 1, bpm: 90 })).toEqual({
@@ -86,14 +98,17 @@ test("shows the tempo only when it changes", () => {
       { seconds: 2, bpm: 120 },
       { seconds: 2, bpm: 90 },
     ],
-    changes: [{ seconds: 2, kind: "sudden", bpm: 90 }],
+    changes: [{ seconds: 2, kind: "sudden", bpm: 90, signature: null, index: 1 }],
   });
   const ramp = map({ ...change, gradual: true }, { ...change, bar: 1, beat: 1, bpm: 140 });
   expect(ramp?.points).toEqual([
     { seconds: 0, bpm: 120 },
     { seconds: 3, bpm: 140 },
   ]);
-  expect(ramp?.changes).toEqual([{ seconds: 0, kind: "faster", bpm: 140 }]);
+  expect(ramp?.changes).toEqual([
+    { seconds: 0, kind: "faster", bpm: 140, signature: null, index: 0 },
+    { seconds: 3, kind: null, bpm: 140, signature: null, index: 1 },
+  ]);
 });
 
 test("finds the bar where a jump lands", () => {

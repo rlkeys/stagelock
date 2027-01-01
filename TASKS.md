@@ -204,11 +204,11 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
     - Current song highlighted with its progress, past ones dimmed, and a mark between songs that follow each other, with the interval.
     - Reorder by dragging, with Alt+Up/Down, or by selecting two songs and swapping them. Moving, swapping and removing can be undone. Nothing here affects the song playing.
     - Problems are icons, not messages: one for something missing, another for an error. The reason is in the tooltip and in the settings of the song.
-    - Any song can be played in one or two presses. If another one is playing, it fades out quickly and the new one starts.
+    - Pressing a song puts it on the stage, in silence, and only Play starts it. While one plays, pressing another only selects it. (Changed on 2026-12-31: a double click and a button in each row used to play it at once, which could happen by accident.)
   - **Song on stage:** name, next song, BPM, time signature, bar and beat (one dot for each beat). The remaining time is at the end of the line of the song. What a waiting jump will do is shown, and Esc cancels it.
   - **Timeline of the song:** a continuous waveform that scrolls under a fixed line (at the start and at the end of the song, the line moves instead), with numbers and a stronger line at the start of each bar, and a thin line with the progress of the whole song.
     - Markers are points, never sections: the operator only knows where each part starts. The same name has the same color, and pressing it jumps there.
-    - Only the changes of tempo are drawn, attached to the waveform: the current one is already on top.
+    - Only the changes of tempo and time signature are drawn, attached to the waveform: the current ones are already on top.
     - It has a minimum height, and scrolls vertically when the window is short.
   - **Live Rescue:** Go back, Hold and Skip ahead, with any number of bars, next to Play and Stop, always visible and always in the same place. The bar where the song will land and the held ones are outlined. When it acts (end of the bar or next beat) is in the settings.
   - **Song settings** (tempo, time signature, first beat, end, volume, click, tracks) in their own dialog, opened from the list, which never covers the show controls.
@@ -228,11 +228,12 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - Tests of the engine without hardware, then the soak and a listening test on a real interface.
   - **Decisions of 2026-12-31:** a next song that is not ready at that point starts at the end, as if there were no overlap. Songs with the same outputs are summed. Going back or holding before the point delays the overlap; landing past it brings in the next song already ahead, to keep the distance between the two. Only two songs sound at once. Two songs of 32 stereo tracks take 1.8% of a 320-frame buffer on average, and 6% at worst.
 
-- [ ] **2.5 Song Timeline:**
+- [x] **2.5 Song Timeline:** (Done on 2026-12-31 and tried in the app with test songs, on WASAPI. Still to be tried with a real song and by ear, with the steps in `docs/manual-tests.md`.)
   - Uncommitted idea: draw the show as one continuous timeline, with the songs one after the other as planned, their tempo maps, the gaps in seconds and the overlaps. It shows what will happen if nothing is changed; the songs stay independent. (Requested on 2026-12-31.)
   - Each song has its own timeline, with markers, actions (stop, repeat section) and an editable tempo envelope, snapped to the bar grid.
   - Buttons and shortcuts to jump straight to a marker (chorus, ending). While the song is playing, the jump follows the rule at the top of this file: at the end of the bar or, if the operator chooses, on the next beat.
   - Uncommitted idea: an action that jumps to a marker automatically.
+  - **Decisions of 2026-12-31:** the song on stage is edited on its own timeline, with the right button, keys and dragging, and a dialog opens only for what needs more than a place. A separate, larger editor is only for a song that is not on stage, also while another one plays. The keys from 1 to 9 go to the markers. The point where the next song starts is chosen there too (2.4d). The BPM is typed, and its changes are dragged along the bars. The two uncommitted ideas were left out.
 
 - [ ] **2.6 Final Live Rescue:**
   - Pedal and any adjustment to the buttons and shortcuts of 2.4c. Assess the ideas at the top of this file and how to undo a wrong correction.

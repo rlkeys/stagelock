@@ -1,11 +1,12 @@
 import { type ReactNode, useEffect, useEffectEvent } from "react";
-import { engine } from "../engine.ts";
+import { type EntryStatus, engine } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import type { TextKey } from "../i18n/translate.ts";
 import { usePolled } from "../polling.ts";
 import { live, mixer, useRunning, useTransport } from "../status.ts";
 import { Button, pressProps, useActions } from "../ui.tsx";
 import { Icon } from "./icons.tsx";
+import { markersInOrder } from "./plan.ts";
 import type { Rescue } from "./rescue.ts";
 
 const MAX_BARS = 32;
@@ -17,11 +18,14 @@ const STEP =
 
 /** Always in the same place, at the bottom of the screen. */
 export function Controls({
+  entry,
   rescue,
   mixing,
   onMixer,
   onEscape,
 }: {
+  /** The one in the engine. */
+  entry: EntryStatus | undefined;
   rescue: Rescue;
   /** The mixer is open. */
   mixing: boolean;
@@ -52,19 +56,26 @@ export function Controls({
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const { target, key, repeat } = event;
+    // A menu closes first, by itself.
+    if (key === "Escape" && !rescue.waiting && document.querySelector("[role=menu]")) {
+      return;
+    }
     const typing =
       target instanceof HTMLElement &&
       target.matches("select, textarea, input:not([type=range], [type=checkbox])");
     if ((typing && key !== "Escape") || event.altKey || event.ctrlKey || event.metaKey) {
       return;
     }
-    const action = {
+    // The number each one has on the screen.
+    const marker = /^[1-9]$/.test(key) && entry && markersInOrder(entry)[Number(key) - 1];
+    const actions: Record<string, () => void> = {
       " ": toggle,
       ArrowLeft: rescue.back,
       ArrowRight: rescue.ahead,
       ArrowDown: rescue.hold,
       Escape: rescue.waiting ? rescue.cancel : onEscape,
-    }[key];
+    };
+    const action = marker ? () => rescue.goToMarker(marker.index, marker.name) : actions[key];
     if (action) {
       // Even with the focus on a button, these keys always do the same.
       event.preventDefault();
@@ -83,19 +94,20 @@ export function Controls({
 
   return (
     <div className="flex h-16 shrink-0 items-center gap-4 border-ink border-t bg-bar px-6 compact:h-13 compact:gap-2.5 compact:px-4">
-      <div className={GROUP}>
+      {/* On the bar itself: what is used the most is not one more group of buttons. */}
+      <div className="flex shrink-0 items-center gap-2 compact:gap-1.5">
         <button
           type="button"
-          className={`grid h-10 w-18 shrink-0 place-items-center rounded-control disabled:bg-key disabled:text-off compact:h-9 compact:w-14 ${running ? "bg-mint/25 text-mint hover:bg-mint/35" : "bg-mint text-ink"}`}
+          className={`grid h-12 w-24 shrink-0 place-items-center rounded-control disabled:bg-key disabled:text-off compact:h-11 compact:w-18 ${running ? "bg-mint/25 text-mint hover:bg-mint/35" : "bg-mint text-ink enabled:hover:brightness-110"}`}
           title={`${t(running ? "transport.pause" : "transport.play")} (${t("stage.key.play")})`}
           aria-label={t(running ? "transport.pause" : "transport.play")}
           {...pressProps(toggle, song === null)}
         >
-          <Icon name={running ? "pause" : "play"} size={20} />
+          <Icon name={running ? "pause" : "play"} size={26} />
         </button>
         <button
           type="button"
-          className="grid h-10 w-12 shrink-0 place-items-center rounded-control bg-key hover:bg-key-up disabled:text-off compact:h-9 compact:w-10"
+          className="grid h-12 w-12 shrink-0 place-items-center rounded-control bg-key text-alert hover:bg-key-up disabled:text-off compact:h-11 compact:w-11"
           title={t("transport.stop")}
           aria-label={t("transport.stop")}
           {...pressProps(() => change(engine.stop), song === null)}

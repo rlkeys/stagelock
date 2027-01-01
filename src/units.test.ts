@@ -117,6 +117,7 @@ const good: EntryStatus = {
     tracks: [],
     tempo: null,
     withoutClick: false,
+    actions: [],
     markers: [],
     atEnd: "stop",
     sampleRate: 48_000,
