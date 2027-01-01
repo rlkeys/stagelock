@@ -19,6 +19,8 @@ pub const MAX_GAIN: f32 = 2.0;
 /// About +12 dB, to level songs recorded at different volumes.
 pub const MAX_SONG_GAIN: f32 = 4.0;
 const RAMP_MS: u32 = 10;
+/// Fade of the tracks where the start or the end of a song was cut. Short enough to keep an attack.
+const EDGE_MS: u32 = 2;
 
 /// Destination of a track. Outputs are counted from 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,18 +245,53 @@ impl Hush {
     }
 }
 
+/// The cuts at the start and at the end of a song. `None`: the recording starts or ends there.
+#[derive(Clone, Copy)]
+struct Edges {
+    start: Option<u64>,
+    end: Option<u64>,
+    /// Length of the fades, inside what was kept.
+    frames: u64,
+}
+
+impl Edges {
+    /// What was cut is silent, since a crossfade also reads what comes before its destination.
+    fn gain(&self, position: u64) -> f32 {
+        let rise = self.start.map_or(1.0, |start| {
+            let done = (position + 1).saturating_sub(start).min(self.frames);
+            done as f32 / self.frames as f32
+        });
+        let fall = self.end.map_or(1.0, |end| {
+            end.saturating_sub(position).min(self.frames) as f32 / self.frames as f32
+        });
+        rise * fall
+    }
+
+    /// Whether a stretch plays as it is.
+    fn spare(&self, from: u64, frames: u64) -> bool {
+        self.start.is_none_or(|start| from >= start + self.frames)
+            && self
+                .end
+                .is_none_or(|end| from + frames + self.frames <= end)
+    }
+}
+
 /// How a stretch of a track is read.
 #[derive(Clone, Copy)]
 struct Passage {
     crossfade: Option<Crossfade>,
     hush: Hush,
     track: usize,
+    /// `None` away from them.
+    edges: Option<Edges>,
 }
 
 impl Passage {
     /// The recording as it is.
     fn is_plain(&self) -> bool {
-        self.crossfade.is_none() && (self.hush == Hush::Open || self.before(0) == 1.0)
+        self.crossfade.is_none()
+            && self.edges.is_none()
+            && (self.hush == Hush::Open || self.before(0) == 1.0)
     }
 
     fn is_silent(&self) -> bool {
@@ -275,6 +312,10 @@ impl Passage {
     /// `ahead` is counted from the start of the stretch.
     fn sample(&self, at: impl Fn(u64) -> f32, position: u64, ahead: u32) -> f32 {
         let before = self.before(ahead);
+        let at = |position| match &self.edges {
+            Some(edges) => at(position) * edges.gain(position),
+            None => at(position),
+        };
         match &self.crossfade {
             Some(crossfade) => crossfade.blend(at, position, before, self.after(crossfade)),
             None => at(position) * before,
@@ -303,8 +344,11 @@ pub struct Deck {
     pub id: SongId,
     pub song: Arc<Song>,
     pub timeline: Arc<Timeline>,
-    /// Song length.
+    /// Where the song starts. Not zero if its start was cut.
+    pub start: u64,
+    /// Where the song ends.
     pub frames: u64,
+    edges: Edges,
     controls: Arc<MixControls>,
     tracks: Vec<TrackMix>,
     click: Option<(Arc<ClickTrack>, TrackMix)>,
@@ -329,9 +373,17 @@ impl Deck {
             Some((click, mix))
         });
         let ramp_frames = (song.sample_rate * RAMP_MS / 1000).max(1);
+        let recorded = song.frames() as u64;
+        let kept = timeline.kept(recorded);
         let mut deck = Self {
             id,
-            frames: song.frames() as u64,
+            start: kept.start,
+            frames: kept.end,
+            edges: Edges {
+                start: Some(kept.start).filter(|start| *start > 0),
+                end: Some(kept.end).filter(|end| *end < recorded),
+                frames: u64::from(song.sample_rate * EDGE_MS / 1000).max(1),
+            },
             song,
             timeline,
             controls,
@@ -394,12 +446,18 @@ impl Deck {
         crossfade: Option<Crossfade>,
     ) {
         let hush = self.hush;
+        let frames = run.len().checked_div(channels).unwrap_or(0) as u64;
+        let edges = self.edges;
+        // A crossfade also reads from somewhere else.
+        let away = crossfade.is_none() && edges.spare(start as u64, frames);
+        let edges = (!away).then_some(edges);
         for (index, (track, stem)) in self.tracks.iter_mut().zip(&self.song.stems).enumerate() {
             let stem = Source::Stem(stem);
             let passage = Passage {
                 crossfade,
                 hush,
                 track: index,
+                edges,
             };
             track.mix(stem, start, run, channels, passage, self.ramp_frames);
         }
@@ -412,10 +470,11 @@ impl Deck {
                 }),
                 hush: Hush::Open,
                 track: 0,
+                edges: None,
             };
             track.mix(click, start, run, channels, passage, self.ramp_frames);
         }
-        self.hush = hush.advanced(run.len().checked_div(channels).unwrap_or(0) as u64);
+        self.hush = hush.advanced(frames);
     }
 }
 

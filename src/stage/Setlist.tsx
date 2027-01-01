@@ -6,6 +6,7 @@ import { live, sequence, useRunning, useTransport } from "../status.ts";
 import { Button } from "../ui.tsx";
 import { folderName, gapOf, rounded, severityOf } from "../units.ts";
 import { Icon } from "./icons.tsx";
+import { secondsOf } from "./plan.ts";
 import { useReasons } from "./reasons.ts";
 import { clock } from "./timing.ts";
 import type { SetlistActions } from "./useSetlist.ts";
@@ -251,7 +252,8 @@ function Song({
   onPointerCancel: () => void;
 }) {
   const { t, number: format } = useI18n();
-  const { state, settings, seconds } = entry;
+  const { state, settings } = entry;
+  const seconds = secondsOf(entry);
   const name = folderName(entry.folder);
   const gap = gapOf(settings);
   const loading = state !== "ready" && "loading" in state ? state.loading.fraction : null;
@@ -334,7 +336,10 @@ function Song({
 
 function Progress() {
   const part = usePolled(live, ({ transport }) =>
-    transport.songFrames ? transport.positionFrames / transport.songFrames : 0,
+    transport.songFrames
+      ? (transport.positionFrames - transport.startFrames) /
+        (transport.songFrames - transport.startFrames)
+      : 0,
   );
   const song = useTransport("song");
   return (

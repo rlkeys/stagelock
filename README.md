@@ -14,7 +14,7 @@ StageLock plays the backing tracks, guide and click of a live show, each on its 
 - **Continuous sequence:** each song stops at the end, joins the next one at the exact frame, waits for a while or overlaps with it. Upcoming songs are loaded in the background.
 - **Synthesized click** from a tempo map, with time signature changes and gradual tempo changes, or with your own sounds.
 - **Live Rescue:** when the stage and the tracks get out of step, hold the current bars, go back or skip ahead, always at the end of the bar and without losing the beat. One press also goes to the previous or the next marker, and a pedal, MIDI or keyboard, can do it all.
-- **Timeline of each song:** markers to go straight to a part, stops, repeated sections and tempo changes, edited over the waveform.
+- **Timeline of each song:** markers to go straight to a part, stops, repeated sections and tempo changes, edited over the waveform, in an editor apart from the stage. Drag the edges of the song to cut the start or the end, without changing the files.
 - **Life tone:** a 1 kHz tone on a dedicated output, which goes silent if the engine fails, for automatic switchers to change to the backup computer.
 - **Recovery** when the interface is disconnected: the song stays paused where it stopped.
 

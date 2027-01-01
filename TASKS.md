@@ -249,12 +249,24 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - The sample rate can be changed as soon as the dialog opens, with the song stopped or paused.
   - On Windows, the buffer is set only in the driver, so the screen just shows the one in use. On macOS there is a field for it, never tried on a real machine.
 
+- [x] **2.7b Trim the Start and the End of a Song:** (Requested on 2027-01-01. It may be done while 2.7 waits for the interface.)
+  - Who comes from audio editing thinks first of cutting what is left over, such as an extra beat at the start or a long silence at the end. Overlapping the next song to hide that silence is not the logical way.
+  - Drag the two edges of the song on its timeline. The files are never changed: what is cut is dimmed, and comes back by dragging the edge again. Only the edges: cuts and changes in the middle are out, since this is not an audio editor.
+  - The end goes from bar to bar and the start from beat to beat, since the bars may still be wrong there. With Ctrl, both go anywhere.
+  - A start that passes the first beat takes it along, so that the click counts from the cut. Before it, there is only silence to remove, and the first beat stays.
+  - Markers, stops and sections stay on the same place of the recording. The ones in what was cut are kept, without effect, and come back with it.
+  - Everything follows the new start and end: length in the list, remaining time, Play, Stop, gap, overlap and the next song. A very short fade at each cut, without pops.
+  - Saved in the show file. An older app would play what was cut, so its version goes up.
+  - Done on 2027-01-01, except for the tests by ear and on a real interface: steps 13 to 15 of the song timeline in `docs/manual-tests.md` and the stability test, since the audio callback changed.
+  - **The stage plays and the editor edits** (decided and done on 2027-01-01, in place of what was decided in 2.5): with the edges, the same things could be dragged in two places, and only the first beat was missing from the stage. Now the timeline of the stage only shows what was prepared, and everything that changes a song is in the editor, which opens with the pencil, a double click on the waveform or the settings of the song.
+  - Uncommitted idea: trim the ends of each track in the editor, which would show the tracks with a button. The stage goes on showing the sum. A track would only be silent outside its ends, never moved against the others. The editor chooses what plays and when, but never touches the sound: cuts in the middle, effects and equalization stay out. First, use the cuts of the whole song in real ones. (Requested on 2027-01-01.)
+
 - [ ] **2.8 Large Shows and Live Changes:**
   - The size of the show must not be limited by RAM: only the current song and the upcoming ones that fit stay in memory. Test it with a setlist much larger than the memory.
   - Live order changes: measure the time to load a song out of sequence (the soak of 2.1c loaded 2175 songs in 30 min, against 3298 before the 24-bit storage: check whether the conversion is the cause) and, if it is long, keep an already converted version on disk.
   - Uncommitted idea: leave a track of a song out of the show, without touching its file. Today it can only be muted, and still takes memory. (Requested on 2027-01-01.)
   - Uncommitted idea: a clock of the show, between Stop and the Live Rescue buttons. It counts from the first Play to the end of the show, which the app cannot know for sure: decide what ends it. (Requested on 2027-01-01.)
-  - Uncommitted idea: trim the start and the end of a song, without touching its files, by dragging its edges on the timeline. A recording often ends with too much silence, and overlapping the next song to hide it is not the logical way: the song should end some beats or bars earlier. Only the edges: cuts and changes in the middle are out, since this is not an audio editor. Decide what happens to the markers, the first beat and the overlap, and whether there is a fade. (Requested on 2027-01-01.)
+  - Uncommitted idea: an option in the settings of the click to use a single tone for strong and weak beats. Some drummers get confused when the tone changes place in a rescue. (Requested on 2027-01-01.)
 
 - [ ] **2.9 Phase 2 Acceptance:**
   - Rehearse a whole show from a saved setlist, with real songs and an operator: automatic joins, order changes, jumps to markers and Live Rescue.

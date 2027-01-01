@@ -6,6 +6,7 @@ import {
   barAt,
   canRemove,
   changeSeconds,
+  firstBarOf,
   type Item,
   moveItem,
   overlapOf,
@@ -29,8 +30,8 @@ export function Position({ song, seconds }: { song: Song; seconds: number }) {
   return (
     <span className="min-w-36">
       {place &&
-        `${t("stage.bar", { bar: place.bar + 1 })}, ${t("editor.beat")} ${place.beat + 1} · `}
-      {exactTime(seconds)}
+        `${t("stage.bar", { bar: place.bar + 1 - firstBarOf(song) })}, ${t("editor.beat")} ${place.beat + 1} · `}
+      {exactTime(seconds - song.from)}
     </span>
   );
 }
@@ -45,7 +46,6 @@ function Field({
   className = "",
   disabled,
   onCommit,
-  onDone,
 }: {
   label: string;
   value: string;
@@ -57,8 +57,6 @@ function Field({
   className?: string;
   disabled: boolean;
   onCommit: (typed: string) => void;
-  /** Enter closes what the field is in, which sends it. */
-  onDone?: (() => void) | undefined;
 }) {
   const [typed, setTyped] = useState<string | null>(null);
   const wrong = typed !== null && !valid(typed);
@@ -86,8 +84,8 @@ function Field({
       onChange={({ target }) => setTyped(target.value)}
       onBlur={commit}
       onKeyDown={(event) => {
-        if (event.key === "Enter" && !(onDone && wrong)) {
-          onDone ? onDone() : event.currentTarget.blur();
+        if (event.key === "Enter") {
+          event.currentTarget.blur();
         }
       }}
     />
@@ -122,17 +120,20 @@ function PlaceFields({
         <span className="text-soft">{t(`editor.${label}`)}</span>
         <Field
           label={t(`editor.${label}`)}
-          value={String(Number(seconds.toFixed(3)))}
-          valid={isNumber(0, song.length)}
+          value={String(Number((seconds - song.from).toFixed(3)))}
+          valid={isNumber(-song.from, song.until - song.from)}
           disabled={disabled}
-          onCommit={(typed) => onChange(Number(typed))}
+          onCommit={(typed) => onChange(Number(typed) + song.from)}
         />
         <span className="text-soft">{t("setup.seconds")}</span>
       </div>
     );
   }
-  const { bar, beat } = place;
-  const target = (bar: number, beat: number) => secondsAt(song, bar, beat);
+  const { beat } = place;
+  // What was cut is not counted.
+  const first = firstBarOf(song);
+  const bar = place.bar - first;
+  const target = (bar: number, beat: number) => secondsAt(song, bar + first, beat);
   const change = (seconds: number | null) => seconds !== null && onChange(seconds);
   return (
     <div className="flex items-center gap-2">
@@ -157,7 +158,7 @@ function PlaceFields({
         disabled={disabled}
         onCommit={(typed) => change(target(bar, Number(typed) - 1))}
       />
-      <span className="text-soft">({exactTime(seconds)})</span>
+      <span className="text-soft">({exactTime(seconds - song.from)})</span>
     </div>
   );
 }
@@ -171,7 +172,6 @@ export function Properties({
   focus,
   onChange,
   onDelete,
-  onDone,
 }: {
   item: Item;
   plan: Plan;
@@ -180,10 +180,7 @@ export function Properties({
   /** The keyboard is free: the song is not playing. */
   focus: boolean;
   onChange: (plan: Plan) => void;
-  /** Without it, whoever shows this has its own button. */
-  onDelete?: () => void;
-  /** In a dialog of its own, closes it. */
-  onDone?: () => void;
+  onDelete: () => void;
 }) {
   const { t } = useI18n();
   const move = (part: Part) => (seconds: number) =>
@@ -211,7 +208,6 @@ export function Properties({
                 );
                 onChange({ ...plan, markers });
               }}
-              onDone={onDone}
             />
             <PlaceFields
               label="at"
@@ -233,7 +229,7 @@ export function Properties({
             <PlaceFields
               label="at"
               song={song}
-              seconds={Math.max(0, song.length - before / song.sampleRate)}
+              seconds={Math.max(song.from, song.until - before / song.sampleRate)}
               disabled={disabled}
               onChange={move("whole")}
             />
@@ -250,8 +246,6 @@ export function Properties({
           disabled={disabled}
           onChange={onChange}
           onMove={move("whole")}
-          focus={first && onDone !== undefined}
-          onDone={onDone}
         />
       );
     }
@@ -317,7 +311,7 @@ export function Properties({
   return (
     <>
       {fields()}
-      {onDelete && canRemove(item) && (
+      {canRemove(item) && (
         <Button className="ml-auto" disabled={disabled} onClick={onDelete}>
           {t("editor.delete")}
         </Button>
@@ -333,8 +327,6 @@ function TempoFields({
   disabled,
   onChange,
   onMove,
-  focus,
-  onDone,
 }: {
   index: number;
   plan: Plan;
@@ -342,9 +334,6 @@ function TempoFields({
   disabled: boolean;
   onChange: (plan: Plan) => void;
   onMove: (seconds: number) => void;
-  /** On the BPM. */
-  focus: boolean;
-  onDone: (() => void) | undefined;
 }) {
   const { t } = useI18n();
   const { tempo } = plan;
@@ -376,9 +365,7 @@ function TempoFields({
           value={String(change.bpm)}
           valid={isNumber(20, 400)}
           disabled={disabled}
-          focus={focus}
           onCommit={(typed) => set({ bpm: Number(typed) })}
-          onDone={onDone}
         />
         <span className="text-soft">BPM</span>
         <Field

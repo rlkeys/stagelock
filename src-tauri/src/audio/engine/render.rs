@@ -244,9 +244,10 @@ impl Renderer {
         // A new output never starts playing.
         let last = clock.now();
         let same_song = last.song == deck.as_ref().map(|deck| deck.id);
+        let start = deck.as_ref().map_or(0, |deck| deck.start);
         let (state, position) = match last.state {
             // The song was changed without the previous output ever knowing.
-            _ if !same_song => (TransportState::Stopped, 0),
+            _ if !same_song => (TransportState::Stopped, start),
             state if state.is_running() => (TransportState::Paused, last.position),
             state => (state, last.position),
         };
@@ -329,10 +330,13 @@ impl Renderer {
             Command::Stop => {
                 self.state = TransportState::Stopped;
                 self.leave_tail();
-                self.jump_to(0);
+                self.jump_to(self.target().map_or(0, |deck| deck.start));
             }
             Command::Seek { song, frame } if self.is_current(song) => {
-                self.jump_to(frame.min(self.target().map_or(0, |deck| deck.frames)));
+                let (start, end) = self
+                    .target()
+                    .map_or((0, 0), |deck| (deck.start, deck.frames));
+                self.jump_to(frame.min(end).max(start));
                 if self.state == TransportState::Waiting {
                     self.state = TransportState::Playing;
                 }
@@ -340,7 +344,7 @@ impl Renderer {
             Command::Cue(deck) => {
                 self.state = TransportState::Stopped;
                 self.leave_tail();
-                self.jump_to(0);
+                self.jump_to(deck.start);
                 if let Some(upcoming) = &mut self.upcoming {
                     upcoming.next = upcoming.decks.len();
                     upcoming.more_pending = false;
@@ -546,6 +550,12 @@ impl Renderer {
         sections.into_iter().flatten().min_by_key(|(_, end)| *end)
     }
 
+    /// Where the current song starts.
+    fn song_start(&self) -> u64 {
+        self.deck.as_ref().map_or(0, |deck| deck.start)
+    }
+
+    /// Where the current song ends.
     fn song_frames(&self) -> u64 {
         self.deck.as_ref().map_or(0, |deck| deck.frames)
     }
@@ -615,7 +625,7 @@ impl Renderer {
             }
             self.finish_song();
         }
-        if self.is_sounding() && self.position == 0 && self.gain == 0 {
+        if self.is_sounding() && self.position == self.song_start() && self.gain == 0 {
             // There is no previous sound to blend with, and a fade would soften the first attack.
             self.gain = self.fade_frames;
         }
@@ -640,7 +650,10 @@ impl Renderer {
     /// Frame of the current song where the next one starts, if they overlap.
     fn overlap_point(&self) -> Option<u64> {
         match self.at_end() {
-            AtEnd::Overlap(frames) => Some(self.song_frames().saturating_sub(frames)),
+            AtEnd::Overlap(frames) => {
+                let point = self.song_frames().saturating_sub(frames);
+                Some(point.max(self.song_start()))
+            }
             _ => None,
         }
     }
@@ -696,7 +709,7 @@ impl Renderer {
         });
         deck.read_controls();
         deck.skip_ramps();
-        self.position = ahead.min(deck.frames);
+        self.position = deck.start.saturating_add(ahead).min(deck.frames);
         self.gain = 0;
         self.detours = Detours::default();
         self.moved = false;
@@ -816,10 +829,14 @@ impl Renderer {
             deck.read_controls();
             deck.skip_ramps();
             self.state = state;
-            self.position = 0;
+            self.position = deck.start;
         } else {
             self.state = TransportState::Stopped;
-            self.position = if more_pending { self.song_frames() } else { 0 };
+            self.position = if more_pending {
+                self.song_frames()
+            } else {
+                self.song_start()
+            };
         }
         if self.state == TransportState::Stopped {
             self.leave_tail();
@@ -1093,7 +1110,7 @@ mod tests {
     use super::*;
     use crate::audio::click::tests::test_click;
     use crate::audio::engine::mixer::{MixControls, OutputRoute, TrackSettings};
-    use crate::audio::engine::timeline::{Action, Timeline};
+    use crate::audio::engine::timeline::{Action, Kept, Timeline};
     use crate::audio::loader::pcm::Pcm;
     use crate::audio::loader::{Song, Stem};
     use TransportState::{Paused, Playing, Stopped, Waiting};
@@ -1571,6 +1588,96 @@ mod tests {
             Arc::new(timeline.expect("timeline")),
             None,
         ))
+    }
+
+    /// Plays from `start` up to `end`.
+    fn trimmed(song: Arc<Song>, actions: &[Action], at_end: AtEnd, kept: Kept) -> Box<Deck> {
+        let controls = MixControls::new(&vec![DEFAULT; song.stems.len()]);
+        let frames = song.frames() as u64;
+        let timeline = Timeline::trimmed(actions, at_end, frames, kept, RATE);
+        Box::new(Deck::new(
+            SongId::FIRST,
+            song,
+            Arc::new(controls),
+            Arc::new(timeline.expect("timeline")),
+            None,
+        ))
+    }
+
+    /// Of the cuts.
+    const EDGE: usize = 96;
+
+    #[test]
+    fn a_song_plays_only_what_was_kept_and_fades_at_the_cuts() {
+        let kept = Kept {
+            start: 1000,
+            end: 4000,
+        };
+        let deck = || trimmed(ramp(6000), &[], AtEnd::Stop, kept);
+        for block in [64, 977, 8192] {
+            let mut rig = Rig::new(None);
+            rig.send(Command::Cue(deck()));
+            rig.run(10);
+            assert_eq!(rig.clock.transport(), (Stopped, 1000));
+            rig.send(Command::Play);
+            let played = play_in_blocks(&mut rig, block, 3500, vec![]);
+            let inside = EDGE..3000 - EDGE;
+            assert_eq!(
+                played[inside.clone()],
+                frames(1000 + inside.start..1000 + inside.end)
+            );
+            assert!(played[0] > 0.0 && played[0] < 20.0);
+            assert!(played[2999] > 0.0 && played[2999] < 50.0);
+            assert!(played[3000..].iter().all(|sample| *sample == 0.0));
+            // Ready to play again, from the cut.
+            assert_eq!(rig.clock.transport(), (Stopped, 1000));
+        }
+
+        // Nothing leaves it: neither Stop nor the position bar.
+        let mut rig = Rig::new(None);
+        rig.send(Command::Cue(deck()));
+        rig.run(10);
+        for (sent, landed) in [(0, 1000), (2500, 2500), (5999, 4000)] {
+            rig.send(seek(sent));
+            rig.run(10);
+            assert_eq!(rig.clock.transport(), (Stopped, landed));
+        }
+        rig.send(Command::Stop);
+        rig.run(10);
+        assert_eq!(rig.clock.transport(), (Stopped, 1000));
+    }
+
+    #[test]
+    fn trimmed_songs_join_and_overlap_at_their_cuts() {
+        let kept = Kept {
+            start: 1000,
+            end: 4000,
+        };
+        for (at_end, before) in [(AtEnd::Continue, 3000), (AtEnd::Overlap(500), 2500)] {
+            let mut rig = Rig::new(None);
+            rig.send(Command::Cue(trimmed(ramp(6000), &[], at_end, kept)));
+            rig.send(queue([trimmed(ramp(6000), &[], AtEnd::Stop, kept)], false));
+            rig.send(Command::Play);
+            rig.run(before);
+            rig.run(1);
+            assert_eq!(rig.clock.transport(), (Playing, 1001));
+        }
+    }
+
+    #[test]
+    fn a_jump_back_to_the_cut_never_sounds_what_is_before_it() {
+        let kept = Kept {
+            start: 1000,
+            end: 12_000,
+        };
+        // Loud only before the cut.
+        let samples = (0..12_000).map(|i| if i < 1000 { 1.0 } else { 0.0 });
+        let song = song(vec![vec![samples.collect()]]);
+        let actions = [repeat(1000, 7000, Some(2))];
+        let mut rig = Rig::new(None);
+        rig.send(Command::Cue(trimmed(song, &actions, AtEnd::Stop, kept)));
+        rig.send(Command::Play);
+        assert_eq!(rig.run(16_000), [0.0; 16_000]);
     }
 
     fn queue(decks: impl IntoIterator<Item = Box<Deck>>, more_pending: bool) -> Command {

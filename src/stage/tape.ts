@@ -1,6 +1,5 @@
 import type { EntrySettings, SongBeats, SongWaveform, TempoMap } from "../engine.ts";
 import { isClickTrack, isGuideTrack } from "../units.ts";
-import type { Item, Part } from "./plan.ts";
 import { placeAt } from "./timing.ts";
 
 /** Below these heights, the waveform and the tempo scroll instead of shrinking. */
@@ -131,22 +130,21 @@ export interface TempoLane {
 export interface LaneChange {
   seconds: number;
   /** `null` if the BPM does not change from here, such as where a gradual change ends. */
-  kind: "faster" | "slower" | "sudden" | null;
+  kind: "gradual" | "sudden" | null;
   bpm: number;
   /** The new time signature, if it changes. */
   signature: string | null;
-  index: number;
 }
 
 /** `null` without any change: the tempo and the time signature are already on top. */
 export function tempoLane({ changes }: TempoMap, grid: SongBeats): TempoLane | null {
-  const known = changes.flatMap((change, place) => {
+  const known = changes.flatMap((change) => {
     const seconds = grid.beats[(grid.bars[change.bar] ?? Number.NaN) + change.beat];
     // Past the end of the song, it never applies.
-    return seconds === undefined ? [] : [{ ...change, seconds, place }];
+    return seconds === undefined ? [] : [{ ...change, seconds }];
   });
   const lane: TempoLane = { low: Infinity, high: -Infinity, points: [], changes: [] };
-  known.forEach(({ seconds, bpm, beats, unit, gradual, place }, index) => {
+  known.forEach(({ seconds, bpm, beats, unit, gradual }, index) => {
     const [before, next] = [known[index - 1], known[index + 1]];
     if (before && !before.gradual && before.bpm !== bpm) {
       lane.points.push({ seconds, bpm: before.bpm });
@@ -157,12 +155,10 @@ export function tempoLane({ changes }: TempoMap, grid: SongBeats): TempoLane | n
     const sameSignature = !before || (before.beats === beats && before.unit === unit);
     const signature = sameSignature ? null : `${beats}/${unit}`;
     if (gradual && next && next.bpm !== bpm) {
-      const kind = next.bpm > bpm ? "faster" : "slower";
-      lane.changes.push({ seconds, kind, bpm: next.bpm, signature, index: place });
+      lane.changes.push({ seconds, kind: "gradual", bpm: next.bpm, signature });
     } else if (before) {
-      // Drawn even if the BPM stays the same, or there would be nothing to press to edit it.
       const kind = !before.gradual && before.bpm !== bpm ? "sudden" : null;
-      lane.changes.push({ seconds, kind, bpm, signature, index: place });
+      lane.changes.push({ seconds, kind, bpm, signature });
     }
   });
   return lane.changes.length > 0 ? lane : null;
@@ -170,7 +166,6 @@ export function tempoLane({ changes }: TempoMap, grid: SongBeats): TempoLane | n
 
 /** Something that happens by itself when the song gets there. */
 export interface Sign {
-  item: Item;
   kind: "stop" | "repeat" | "next";
   seconds: number;
   /** Of a section. */
@@ -181,16 +176,26 @@ export interface Sign {
 const SIGNS = { stop: ALERT, repeat: AMBER, next: MINT };
 /** Beats closer than this only darken the screen. */
 const MIN_BEAT = 6;
+/** Pixels between the lines of what was cut. */
+const HATCH = 10;
 
 /** What does not change while the song plays. */
 export interface Tape {
-  /** Length of the song, in seconds. */
+  /** Length of the files of the song, in seconds. */
   length: number;
+  /** What plays of it. */
+  from: number;
+  until: number;
+  /** What was cut is drawn too, dimmed. */
+  showsCuts: boolean;
+  /** The bar where it starts, from 0. */
+  firstBar: number;
   /** Pixels per second. */
   scale: number;
   grid: SongBeats | null;
   envelope: Envelope;
-  markers: { name: string; seconds: number }[];
+  /** With their place in the settings of the song. */
+  markers: { name: string; seconds: number; index: number }[];
   signs: Sign[];
   lane: TempoLane | null;
   text: {
@@ -218,10 +223,9 @@ export interface View {
   section: readonly [number, number] | null;
 }
 
-/** Something on the stretch that can be pressed or dragged. */
+/** The name of a marker on the stretch, to be pressed. */
 export interface Flag {
-  item: Item;
-  part: Part;
+  marker: number;
   left: number;
   right: number;
   top: number;
@@ -251,7 +255,7 @@ export function tapeHeight(tape: Tape, available: number): number {
   return Math.max(available, RULER + WAVE + (tape.lane ? LANE : 0) + 2);
 }
 
-/** Draws a stretch and returns the what can be pressed in it. */
+/** Draws a stretch and returns what can be pressed in it. */
 export function drawTape(g: CanvasRenderingContext2D, tape: Tape, view: View): Flag[] {
   const { width, height, scroll, pixelRatio, font, start: hidden } = view;
   const { scale, grid, length } = tape;
@@ -260,23 +264,17 @@ export function drawTape(g: CanvasRenderingContext2D, tape: Tape, view: View): F
 
   const snap = (value: number) => Math.round(value * pixelRatio) / pixelRatio;
   const x = (seconds: number) => snap(seconds * scale) - hidden;
-  const from = hidden / scale;
-  const to = Math.min(length, (hidden + width) / scale);
+  const [first, last] = tape.showsCuts ? [0, length] : [tape.from, tape.until];
+  const from = Math.max(first, hidden / scale);
+  const to = Math.min(last, (hidden + width) / scale);
 
   const lane = tape.lane ? LANE : 0;
   const body = tapeHeight(tape, height) - RULER - 2;
   const wave = body - lane;
-  const [left, right] = [Math.max(0, x(0)), Math.min(width, x(length))];
+  const [left, right] = [Math.max(0, x(first)), Math.min(width, x(last))];
 
   const bars = visibleBars(grid, from, to);
   const flags: Flag[] = [];
-  /** The song is drawn below the ruler, and scrolls. */
-  const lower = (flag: Flag): Flag => ({
-    ...flag,
-    top: flag.top + RULER - scroll,
-    bottom: flag.bottom + RULER - scroll,
-  });
-
   g.save();
   g.beginPath();
   g.rect(0, RULER, width, height - RULER);
@@ -298,23 +296,32 @@ export function drawTape(g: CanvasRenderingContext2D, tape: Tape, view: View): F
       g.fillRect(x(seconds), 0, 1, body);
     });
   }
-  drawWave(g, tape, {
-    from,
-    to,
-    x,
-    color: view.color,
-    middle: wave / 2 + 10,
-    reach: wave / 2 - 16,
-  });
+  const cuts = [
+    { start: 0, end: tape.from },
+    { start: tape.until, end: length },
+  ].filter(({ start, end }) => tape.showsCuts && end > start && end > from && start < to);
+  const waveIn = (start: number, end: number, color: string) => {
+    g.save();
+    g.beginPath();
+    g.rect(x(start), 0, x(end) - x(start), body);
+    g.clip();
+    drawWave(g, tape, { from, to, x, color, middle: wave / 2 + 10, reach: wave / 2 - 16 });
+    g.restore();
+  };
+  waveIn(tape.from, tape.until, view.color);
+  for (const { start, end } of cuts) {
+    // Never as if it had been played.
+    waveIn(start, end, COMING);
+  }
   if (tape.lane) {
-    flags.push(...drawLane(g, tape, tape.lane, { x, top: wave, width, font }).map(lower));
+    drawLane(g, tape, tape.lane, { x, top: wave, width, font });
   }
 
-  flags.push(...drawSigns(g, tape.signs, { x, bottom: wave, width, font }).map(lower));
+  drawSigns(g, tape.signs, { x, bottom: wave, width, font });
 
   // A marker is a point: a line and its name at the start, and nothing after.
   g.font = `600 13px ${font}`;
-  tape.markers.forEach(({ name, seconds }, marker) => {
+  tape.markers.forEach(({ name, seconds, index }) => {
     const start = x(seconds);
     const label = g.measureText(name).width + 18;
     if (start + label < 0 || start > width) {
@@ -327,11 +334,13 @@ export function drawTape(g: CanvasRenderingContext2D, tape: Tape, view: View): F
     g.fill();
     g.fillStyle = INK;
     g.fillText(name, start + 10, 17);
-    const item: Item = { kind: "marker", index: marker };
-    flags.push(
-      lower({ item, part: "whole", left: start, right: start + label, top: 0, bottom: 24 }),
-    );
+    // The song is drawn below the ruler, and scrolls.
+    const top = RULER - scroll;
+    flags.push({ marker: index, left: start, right: start + label, top, bottom: top + 24 });
   });
+  for (const { start, end } of cuts) {
+    drawCut(g, Math.max(x(start), 0), Math.min(x(end), width), body, hidden);
+  }
   g.restore();
 
   const outline = (start: number, end: number, color: string) => {
@@ -347,7 +356,7 @@ export function drawTape(g: CanvasRenderingContext2D, tape: Tape, view: View): F
     g.fillRect(x(start), 0, x(end) - x(start), wave);
     outline(start, end, AMBER);
   }
-  const landing = view.landing === null ? null : landingBar(grid, view.landing, length);
+  const landing = view.landing === null ? null : landingBar(grid, view.landing, tape.until);
   if (landing) {
     outline(landing.start, landing.end, TEXT);
   }
@@ -364,11 +373,14 @@ export function drawTape(g: CanvasRenderingContext2D, tape: Tape, view: View): F
     }
   };
   for (const { bar, beats } of bars) {
-    label(String(bar + 1), beats[0] ?? 0);
+    if (bar >= tape.firstBar && (beats[0] ?? 0) < tape.until) {
+      label(String(bar + 1 - tape.firstBar), beats[0] ?? 0);
+    }
   }
   if (!grid) {
-    for (let mark = Math.ceil(from / 5) * 5; mark < to; mark += 5) {
-      label(tape.text.time(mark), mark);
+    const first = Math.max(0, Math.ceil((from - tape.from) / 5) * 5);
+    for (let mark = first; tape.from + mark < Math.min(to, tape.until); mark += 5) {
+      label(tape.text.time(mark), tape.from + mark);
     }
   }
   return flags;
@@ -405,7 +417,7 @@ export function landingBar(
     return null;
   }
   const time = (bar: number) => grid.beats[grid.bars[bar] ?? Number.NaN] ?? length;
-  return { bar, start: time(bar), end: time(bar + 1) };
+  return { bar, start: time(bar), end: Math.min(time(bar + 1), length) };
 }
 
 /** The peaks and, inside them and stronger, the body of the sound. */
@@ -444,6 +456,33 @@ function drawWave(
   g.fill(shape(body));
 }
 
+/** What was cut, with everything in it: dark, with diagonal lines that slide with the song. */
+function drawCut(
+  g: CanvasRenderingContext2D,
+  left: number,
+  right: number,
+  height: number,
+  hidden: number,
+) {
+  g.save();
+  g.beginPath();
+  g.rect(left, 0, right - left, height);
+  g.clip();
+  g.fillStyle = `${INK}b3`;
+  g.fillRect(left, 0, right - left, height);
+  g.strokeStyle = "#ffffff14";
+  g.lineWidth = 1;
+  g.beginPath();
+  const first =
+    left - ((((left + hidden) % HATCH) + HATCH) % HATCH) - Math.ceil(height / HATCH) * HATCH;
+  for (let line = first; line < right; line += HATCH) {
+    g.moveTo(line, height);
+    g.lineTo(line + height, 0);
+  }
+  g.stroke();
+  g.restore();
+}
+
 /** At the bottom of the waveform: the markers are at the top. */
 function drawSigns(
   g: CanvasRenderingContext2D,
@@ -454,10 +493,9 @@ function drawSigns(
     width,
     font,
   }: { x: (seconds: number) => number; bottom: number; width: number; font: string },
-): Flag[] {
-  const flags: Flag[] = [];
+) {
   g.font = `600 12px ${font}`;
-  for (const { item, kind, seconds, end, text } of signs) {
+  for (const { kind, seconds, end, text } of signs) {
     const start = x(seconds);
     const label = g.measureText(text).width + 16;
     const until = end === null ? start + label : x(end);
@@ -475,14 +513,7 @@ function drawSigns(
     g.fillRect(start, under - 20, label, 20);
     g.fillStyle = INK;
     g.fillText(text, start + 8, under - 6);
-    const flag = { item, top: under - 20, bottom: under };
-    flags.push({ ...flag, part: "whole", left: start, right: Math.max(until, start + label) });
-    if (end !== null) {
-      flags.push({ ...flag, part: "start", left: start - 4, right: start + 7 });
-      flags.push({ ...flag, part: "end", left: until - 7, right: until + 4 });
-    }
   }
-  return flags;
 }
 
 /** Only the changes: the current tempo is already at the top of the screen. */
@@ -496,7 +527,7 @@ function drawLane(
     width,
     font,
   }: { x: (seconds: number) => number; top: number; width: number; font: string },
-): Flag[] {
+) {
   const y = (bpm: number) => top + LANE - 10 - (22 * (bpm - low)) / (high - low || 1);
   const line = new Path2D();
   line.moveTo(x(0), y(points[0]?.bpm ?? low));
@@ -519,24 +550,13 @@ function drawLane(
   g.stroke(line);
 
   g.font = `600 13px ${font}`;
-  const flags: Flag[] = [];
   for (const change of changes) {
     const start = x(change.seconds);
     if (start > -200 && start < width) {
       g.fillStyle = SOFT;
       g.fillRect(start, top, 2, LANE);
       g.fillStyle = TEXT;
-      const name = text.change(change);
-      g.fillText(name, start + 9, top + 18);
-      flags.push({
-        item: { kind: "tempo", index: change.index },
-        part: "whole",
-        left: start - 3,
-        right: start + 9 + g.measureText(name).width,
-        top,
-        bottom: top + 24,
-      });
+      g.fillText(text.change(change), start + 9, top + 18);
     }
   }
-  return flags;
 }

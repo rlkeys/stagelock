@@ -9,6 +9,7 @@ import type {
   TempoChange,
   TempoMap,
   TransportStatus,
+  Trim,
 } from "../engine.ts";
 import { beatSeconds } from "../units.ts";
 import { placeAt, tempoAt } from "./timing.ts";
@@ -19,7 +20,11 @@ export interface Plan {
   actions: Action[];
   tempo: TempoMap | null;
   atEnd: AtEnd;
+  trim: Trim;
 }
+
+/** One of the two ends of a song, which are dragged to cut it. */
+export type Edge = "start" | "end";
 
 /** Something on the timeline, by its place in the plan. `next` is where the next song starts. */
 export type Item =
@@ -31,8 +36,11 @@ export type Part = "start" | "end" | "whole";
 /** What is needed to turn seconds into frames and bars. */
 export interface Song {
   sampleRate: number;
-  /** In seconds. */
+  /** Of its files, in seconds. */
   length: number;
+  /** What plays of it. */
+  from: number;
+  until: number;
   grid: SongBeats | null;
 }
 
@@ -40,9 +48,59 @@ const NEW_REPEAT_BARS = 4;
 const NEW_REPEAT_SECONDS = 8;
 /** Beats and frames are rounded in different ways. */
 const CLOSE = 0.001;
+/** What is left of a song is never shorter than this, in seconds. */
+const SHORTEST = 1;
 
-export function planOf({ markers, actions, tempo, atEnd }: EntrySettings): Plan {
-  return { markers, actions, tempo, atEnd };
+export function planOf({ markers, actions, tempo, atEnd, trim }: EntrySettings): Plan {
+  return { markers, actions, tempo, atEnd, trim };
+}
+
+export const UNCUT: Trim = { start: 0, end: null, beats: 0 };
+
+export function songOf(
+  { start, end }: Trim,
+  { sampleRate, length, grid }: Pick<Song, "sampleRate" | "length" | "grid">,
+): Song {
+  const from = start / sampleRate;
+  const until = end === null ? length : Math.min(end / sampleRate, length);
+  // The files may have been replaced by shorter ones: as in the engine, nothing is cut.
+  const kept = until - from < 0.1 ? { from: 0, until: length } : { from, until };
+  return { sampleRate, length, grid, ...kept };
+}
+
+/**
+ * The song while a change to its plan is being dragged. The beats only come back from the engine
+ * after it is released: until then, the bars are moved here, so that they follow the cut.
+ */
+export function previewOf(plan: Plan, saved: Plan, song: Song): Song {
+  const moved = plan.trim.start === saved.trim.start ? 0 : plan.trim.beats - saved.trim.beats;
+  const grid = song.grid && {
+    ...song.grid,
+    bars: song.grid.bars
+      .map((bar) => bar + moved)
+      .filter((bar) => song.grid?.beats[bar] !== undefined),
+  };
+  return songOf(plan.trim, moved ? { ...song, grid } : song);
+}
+
+/** How long a song plays. `null` until its files are examined. */
+export function secondsOf({ settings, seconds }: Pick<EntryStatus, "settings" | "seconds">) {
+  if (seconds === null) {
+    return null;
+  }
+  const { from, until } = songOf(settings.trim, {
+    sampleRate: rateOf(settings),
+    length: seconds,
+    grid: null,
+  });
+  return until - from;
+}
+
+/** The bar where the song starts, from 0: what was cut is not counted. */
+export function firstBarOf({ grid, from }: Pick<Song, "grid" | "from">): number {
+  const bars = from > 0 ? grid?.bars : undefined;
+  const first = bars?.findIndex((bar) => (grid?.beats[bar] ?? 0) >= from - CLOSE) ?? 0;
+  return Math.max(first, 0);
 }
 
 /** The rate used to count the frames of these settings. */
@@ -52,10 +110,12 @@ const framesOf = (seconds: number, { sampleRate }: Song) => Math.round(seconds *
 
 /** The markers inside the song, in the order they are heard, with their place in the settings. */
 export function markersInOrder({ settings, seconds }: EntryStatus) {
-  const total = (seconds ?? 0) * rateOf(settings);
+  const sampleRate = rateOf(settings);
+  const song = { sampleRate, length: seconds ?? 0, grid: null };
+  const { from, until } = songOf(settings.trim, song);
   return settings.markers
     .map((marker, index) => ({ ...marker, index }))
-    .filter(({ at }) => at < total)
+    .filter(({ at }) => at / sampleRate >= from - CLOSE && at / sampleRate < until)
     .sort((a, b) => a.at - b.at);
 }
 
@@ -86,7 +146,7 @@ export function neighborsOf(entry: EntryStatus, grid: SongBeats | null, seconds:
 }
 
 /** The start of each bar, where things stick. `null` without a tempo: anywhere. */
-export function linesOf({ grid, length }: Song): number[] | null {
+export function linesOf({ grid, length }: Pick<Song, "grid" | "length">): number[] | null {
   return grid && [...grid.bars.map((bar) => grid.beats[bar] ?? length), length];
 }
 
@@ -124,6 +184,83 @@ export function secondsAt({ grid, length }: Song, bar: number, beat: number): nu
   return start === undefined || start + beat >= end ? null : (grid.beats[start + beat] ?? null);
 }
 
+/**
+ * Where an edge of the song sticks: the end to the bars, and the start to the beats, since the bars
+ * may still be wrong there. Before the first beat, they go on at its tempo. `null` without a tempo.
+ */
+export function edgeLines(edge: Edge, tempo: TempoMap | null, song: Song): number[] | null {
+  const bars = linesOf(song);
+  const [first] = tempo?.changes ?? [];
+  if (edge === "end" || !bars || !tempo || !first) {
+    return bars;
+  }
+  const beat = beatSeconds(first.bpm, first.unit);
+  const start = tempo.firstBeat / song.sampleRate;
+  const before = Array.from({ length: Math.floor(start / beat + CLOSE) }, (_, count) =>
+    Math.max(0, start - (count + 1) * beat),
+  );
+  return [0, ...before.reverse(), ...(song.grid?.beats ?? [])];
+}
+
+/**
+ * Cuts the song at an instant, or brings back what was cut. Exact where it sticks and, anywhere
+ * else, in hundredths of a second.
+ */
+export function moveEdge(plan: Plan, edge: Edge, seconds: number, song: Song): Plan {
+  const { from, until, length } = song;
+  const onLine = edgeLines(edge, plan.tempo, song)?.includes(seconds);
+  const place = onLine ? seconds : Math.round(seconds * 100) / 100;
+  if (edge === "end") {
+    const end = Math.max(place, Math.min(from + SHORTEST, length));
+    const trim = { ...plan.trim, end: end >= length - CLOSE ? null : framesOf(end, song) };
+    return { ...plan, trim };
+  }
+  const start = Math.max(0, Math.min(place, until - SHORTEST));
+  const trim = { ...plan.trim, start: framesOf(start, song) };
+  return countFrom(start, { ...plan, trim }, song);
+}
+
+/**
+ * Makes a bar start at the cut, by moving the first beat less than a bar: whole bars that were cut
+ * do not change the count. Every beat and every change of tempo stays on the same place of the
+ * recording, and everything goes back to where it was when the cut does.
+ */
+function countFrom(start: number, plan: Plan, { grid, sampleRate }: Song): Plan {
+  const { tempo, trim } = plan;
+  const [first, ...others] = tempo?.changes ?? [];
+  if (!tempo || !first || !grid) {
+    return plan;
+  }
+  const beat = beatSeconds(first.bpm, first.unit);
+  /** Beats of the recording, before any was moved. */
+  const origin = tempo.firstBeat / sampleRate - trim.beats * beat;
+  const placeOf = (change: TempoChange) => change.bar * first.beats + change.beat + trim.beats;
+  const turn = others.findIndex((change) => !sameSignature(first, change));
+  const before = turn < 0 ? others : others.slice(0, turn);
+  const after = turn < 0 ? [] : others.slice(turn);
+  /** Where the count starts again by itself. */
+  const limit = after[0] ? placeOf(after[0]) - trim.beats : Number.POSITIVE_INFINITY;
+
+  const next = grid.beats.findIndex((seconds) => seconds >= start - CLOSE);
+  const early = Math.ceil((start - origin) / beat - CLOSE);
+  const cut = next > 0 ? next + trim.beats : next < 0 ? Number.POSITIVE_INFINITY : early;
+  const wanted = cut > 0 && cut < limit ? cut % first.beats : 0;
+  const fits = !first.gradual && before.every((change) => placeOf(change) > wanted);
+  const beats = fits ? wanted : 0;
+  const moved = before.map((change) => {
+    const place = placeOf(change) - beats;
+    return { ...change, bar: Math.floor(place / first.beats), beat: place % first.beats };
+  });
+  return {
+    ...plan,
+    trim: { ...trim, beats },
+    tempo: {
+      firstBeat: Math.max(0, Math.round((origin + beats * beat) * sampleRate)),
+      changes: [first, ...moved, ...after],
+    },
+  };
+}
+
 /** `null` if it is past the end of the song, where it never applies. */
 export function changeSeconds(tempo: TempoMap, index: number, song: Song): number | null {
   const change = tempo.changes[index];
@@ -133,6 +270,11 @@ export function changeSeconds(tempo: TempoMap, index: number, song: Song): numbe
   }
   const seconds = secondsAt(song, change.bar, change.beat);
   return seconds === song.length ? null : seconds;
+}
+
+/** Whether something has no effect, since it is in a part that was cut. */
+export function isCut({ from, until, length }: Song, start: number, end = start): boolean {
+  return start < from - CLOSE || end > until + CLOSE || (until < length && start > until - CLOSE);
 }
 
 /** How long before the end of the song the next one starts, in frames. */
@@ -219,13 +361,14 @@ export function dragged(
  * overlaps this one that is rounded. The plan comes back as it was if it cannot be there.
  */
 export function moveItem(plan: Plan, item: Item, part: Part, seconds: number, song: Song): Plan {
-  const { length } = song;
-  const last = length - 1 / song.sampleRate;
-  const onLine = seconds === length || song.grid?.beats.includes(seconds);
+  const { from, until } = song;
+  const last = until - 1 / song.sampleRate;
+  const onLine =
+    seconds === from || seconds === until || song.grid?.beats.includes(seconds) === true;
   const isFirstBeat = item.kind === "tempo" && item.index === 0;
   const tidy = (value: number) => (onLine || isFirstBeat ? value : Math.round(value * 100) / 100);
   const place = tidy(seconds);
-  const at = framesOf(Math.min(Math.max(place, 0), last), song);
+  const at = framesOf(Math.min(Math.max(place, isFirstBeat ? 0 : from), last), song);
   if (item.kind === "marker") {
     const marker = plan.markers[item.index];
     return marker
@@ -233,8 +376,8 @@ export function moveItem(plan: Plan, item: Item, part: Part, seconds: number, so
       : plan;
   }
   if (item.kind === "next") {
-    const overlap = framesOf(tidy(length - seconds), song);
-    const fits = at > 0 && overlap > 0 && overlap < framesOf(length, song);
+    const overlap = framesOf(tidy(until - seconds), song);
+    const fits = overlap > 0 && overlap < framesOf(until - from, song);
     return fits ? { ...plan, atEnd: { overlap } } : plan;
   }
   if (item.kind === "tempo") {
@@ -245,7 +388,7 @@ export function moveItem(plan: Plan, item: Item, part: Part, seconds: number, so
     return plan;
   }
   if ("stop" in action) {
-    return at > 0
+    return at > framesOf(from, song)
       ? { ...plan, actions: replaced(plan.actions, item.index, { stop: { at } }) }
       : plan;
   }
@@ -254,8 +397,8 @@ export function moveItem(plan: Plan, item: Item, part: Part, seconds: number, so
 }
 
 function moveRepeat(repeat: Repeat, part: Part, seconds: number, song: Song): Repeat | null {
-  const total = framesOf(song.length, song);
-  const to = Math.min(Math.max(framesOf(seconds, song), 0), total);
+  const total = framesOf(song.until, song);
+  const to = Math.min(Math.max(framesOf(seconds, song), framesOf(song.from, song)), total);
   if (part === "start") {
     return to < repeat.end ? { ...repeat, start: to } : null;
   }
@@ -284,7 +427,8 @@ function moveChange(plan: Plan, index: number, seconds: number, at: number, song
     return plan;
   }
   if (index === 0) {
-    return { ...plan, tempo: { ...tempo, firstBeat: at } };
+    // Chosen by hand, it no longer goes back with the cut.
+    return { ...plan, tempo: { ...tempo, firstBeat: at }, trim: { ...plan.trim, beats: 0 } };
   }
   const place = barAt(song, seconds);
   const before = tempo.changes[index - 1];
@@ -329,7 +473,7 @@ export type Added = { plan: Plan; item: Item } | null;
 
 export function addMarker(plan: Plan, name: string, seconds: number, song: Song): Added {
   const at = framesOf(seconds, song);
-  if (at < 0 || at >= framesOf(song.length, song)) {
+  if (at < framesOf(song.from, song) || at >= framesOf(song.until, song)) {
     return null;
   }
   const same = plan.markers.findIndex((marker) => marker.at === at);
@@ -343,7 +487,7 @@ export function addMarker(plan: Plan, name: string, seconds: number, song: Song)
 
 export function addStop(plan: Plan, seconds: number, song: Song): Added {
   const at = framesOf(seconds, song);
-  if (at <= 0 || at >= framesOf(song.length, song)) {
+  if (at <= framesOf(song.from, song) || at >= framesOf(song.until, song)) {
     return null;
   }
   const same = plan.actions.findIndex((action) => "stop" in action && action.stop.at === at);
@@ -367,9 +511,9 @@ export function addRepeat(plan: Plan, seconds: number, song: Song): Added {
   }
   const place = barAt(song, seconds);
   const bars = place && secondsAt(song, place.bar + NEW_REPEAT_BARS, place.beat);
-  const wanted = place ? (bars ?? song.length) : seconds + NEW_REPEAT_SECONDS;
+  const wanted = place ? (bars ?? song.until) : seconds + NEW_REPEAT_SECONDS;
   const following = repeats.flatMap((other) => (other && other.start > start ? [other.start] : []));
-  const end = Math.min(framesOf(Math.min(wanted, song.length), song), ...following);
+  const end = Math.min(framesOf(Math.min(wanted, song.until), song), ...following);
   return end > start ? withAction(plan, { repeat: { start, end, passes: 2 } }) : null;
 }
 

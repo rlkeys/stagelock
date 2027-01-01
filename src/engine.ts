@@ -92,6 +92,9 @@ export interface TransportStatus {
   positionFrames: number;
   deviceFrames: number;
   sampleRate: number | null;
+  /** Where the song starts. The position counts from the start of its files. */
+  startFrames: number;
+  /** Where it ends. */
   songFrames: number | null;
   waitFrames: number;
   /** What is left of the previous song, if it goes on underneath this one. */
@@ -187,12 +190,22 @@ export interface Repeat {
 /** Happens by itself when the song gets there. */
 export type Action = { stop: { at: number } } | { repeat: Repeat };
 
+/** What was cut at the start and at the end of a song, in frames. Its files never change. */
+export interface Trim {
+  start: number;
+  /** `null`: at the end of the files. */
+  end: number | null;
+  /** Beats the first beat was moved ahead, less than a bar, so that a bar starts at the cut. */
+  beats: number;
+}
+
 export interface EntrySettings {
   /** Volume of all the tracks together. The click keeps its own. */
   gain: number;
   /** `whileHeld`: whether it sounds while held in silence. Without it, its name decides. */
   tracks: { name: string; settings: TrackSettings; whileHeld?: boolean }[];
   tempo: TempoMap | null;
+  trim: Trim;
   /** The click of the show does not sound in this song. */
   withoutClick: boolean;
   actions: Action[];
@@ -374,6 +387,9 @@ export const engine = {
     invoke<void>("set_song_actions", { id, actions }),
   setSongTempo: (id: number, tempo: TempoMap | null) =>
     invoke<void>("set_song_tempo", { id, tempo }),
+  /** The tempo comes along: its first beat may follow the start. */
+  setSongTrim: (id: number, trim: Trim, tempo: TempoMap | null) =>
+    invoke<void>("set_song_trim", { id, trim, tempo }),
   /** Any time, like `setSongEnd`. */
   setSongMarkers: (id: number, markers: Marker[]) =>
     invoke<void>("set_song_markers", { id, markers }),

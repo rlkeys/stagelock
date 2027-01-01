@@ -33,7 +33,7 @@ export function useSetlist(entries: EntryStatus[], current: number | null) {
   /** Goes to the stage as soon as it is ready. */
   const [chosen, setChosen] = useState<number | null>(null);
   /** A paused song that gave way to another one, and where it was. */
-  const [left, setLeft] = useState<{ id: number; seconds: number } | null>(null);
+  const [left, setLeft] = useState<{ id: number; seconds: number; played: number } | null>(null);
   // What was being prepared no longer matters, and must never interrupt what plays.
   if (running && (chosen !== null || left)) {
     setChosen(null);
@@ -78,9 +78,11 @@ export function useSetlist(entries: EntryStatus[], current: number | null) {
     if (id === current) {
       return;
     }
-    const { state, positionFrames = 0, sampleRate } = live.get()?.transport ?? {};
-    if (current !== null && state === "paused" && sampleRate && positionFrames > 0) {
-      setLeft({ id: current, seconds: positionFrames / sampleRate });
+    const { state, positionFrames = 0, startFrames = 0, sampleRate } = live.get()?.transport ?? {};
+    const played = positionFrames - startFrames;
+    if (current !== null && state === "paused" && sampleRate && played > 0) {
+      const seconds = positionFrames / sampleRate;
+      setLeft({ id: current, seconds, played: played / sampleRate });
     }
     await run(async () => {
       await engine.goToSong(id);
@@ -119,7 +121,7 @@ export function useSetlist(entries: EntryStatus[], current: number | null) {
     /** Puts it on the stage as soon as it is ready. */
     cue: setChosen,
     returnText: canReturn
-      ? t("stage.returnTo", { name: nameOf(left.id), time: clock(left.seconds) })
+      ? t("stage.returnTo", { name: nameOf(left.id), time: clock(left.played) })
       : null,
     /** To the paused song, at the same position. */
     returnToLeft: () =>

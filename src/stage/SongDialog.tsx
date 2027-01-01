@@ -24,6 +24,7 @@ import {
   tappedBpm,
 } from "../units.ts";
 import { Dialog } from "./Dialog.tsx";
+import { secondsOf } from "./plan.ts";
 import { useReasons } from "./reasons.ts";
 import { useHoldSound } from "./rescue.ts";
 
@@ -38,7 +39,7 @@ export function SongDialog({
   entries,
   id,
   isCurrent,
-  onTimeline,
+  onEdit,
   onUpdateTracks,
   onRemove,
   onClose,
@@ -47,7 +48,7 @@ export function SongDialog({
   id: number;
   /** The one in the engine. */
   isCurrent: boolean;
-  onTimeline: () => void;
+  onEdit: () => void;
   onUpdateTracks: (entry: EntryStatus) => void;
   onRemove: () => void;
   onClose: () => void;
@@ -91,7 +92,7 @@ export function SongDialog({
       <div className="grid grid-cols-[124px_minmax(0,1fr)] items-center gap-x-3.5 gap-y-3">
         <Tempo entry={entry} isCurrent={isCurrent} />
         <Row label={t("editor.title")}>
-          <Button onClick={onTimeline}>{t("editor.open")}</Button>
+          <Button onClick={onEdit}>{t("editor.open")}</Button>
           <span className="text-soft">{t("editor.summary", countsOf(entry.settings))}</span>
         </Row>
         <End entry={entry} />
@@ -140,7 +141,7 @@ function Tempo({ entry, isCurrent }: { entry: EntryStatus; isCurrent: boolean })
     // The first beat, which is set on the timeline, and the other changes stay where they are.
     const first = { bar: 0, beat: 0, gradual: false, ...start, bpm: typed, beats: count, unit };
     const map: TempoMap = {
-      firstBeat: tempo?.firstBeat ?? 0,
+      firstBeat: tempo?.firstBeat ?? entry.settings.trim.start,
       changes: [first, ...rest],
     };
     await run(() => engine.setSongTempo(entry.id, map));
@@ -216,6 +217,7 @@ function End({ entry }: { entry: EntryStatus }) {
   const { t } = useI18n();
   const { run } = useActions();
   const { atEnd, sampleRate } = entry.settings;
+  const length = secondsOf(entry);
   const kind = typeof atEnd === "string" ? atEnd : "overlap" in atEnd ? "overlap" : "continueAfter";
   const saved = rounded(Math.abs(gapOf(entry.settings)), 2);
   const [gap, setGap] = useState(String(saved || DEFAULT_GAP));
@@ -227,7 +229,7 @@ function End({ entry }: { entry: EntryStatus }) {
     });
   /** The next song cannot start before this one. */
   const fits = (kind: "continueAfter" | "overlap", seconds: number) =>
-    seconds > 0 && (kind !== "overlap" || entry.seconds === null || seconds < entry.seconds);
+    seconds > 0 && (kind !== "overlap" || length === null || seconds < length);
   const time = (kind: "continueAfter" | "overlap", text: string) => {
     setGap(text);
     const seconds = toNumber(text);
@@ -245,7 +247,7 @@ function End({ entry }: { entry: EntryStatus }) {
         onChange={({ target }) => {
           const chosen = KINDS.find((kind) => kind === target.value);
           if (chosen === "continueAfter" || chosen === "overlap") {
-            const short = entry.seconds !== null && entry.seconds <= DEFAULT_GAP;
+            const short = length !== null && length <= DEFAULT_GAP;
             time(chosen, String(chosen === "overlap" && short ? 1 : DEFAULT_GAP));
           } else if (chosen) {
             void send(chosen);

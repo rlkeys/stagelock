@@ -16,6 +16,7 @@ import { live, useRunning } from "../status.ts";
 import { Button, pressProps, useActions } from "../ui.tsx";
 import { folderName } from "../units.ts";
 import { Dialog } from "./Dialog.tsx";
+import { EdgeHandle } from "./EdgeHandle.tsx";
 import { Icon, type IconName } from "./icons.tsx";
 import { useBeats } from "./NowPlaying.tsx";
 import { Position, Properties } from "./PlanFields.tsx";
@@ -25,21 +26,28 @@ import {
   addItem,
   changeSeconds,
   dragged,
+  type Edge,
+  edgeLines,
+  firstBarOf,
   type Grip,
   hasLooseRepeat,
   type Item,
+  isCut,
   isFine,
   linesOf,
+  moveEdge,
   moveItem,
   overlapOf,
   type Part,
   type Plan,
+  previewOf,
   rateOf,
   removeItem,
   type Song,
   same,
   snapFirstBeat,
   snapTo,
+  songOf,
 } from "./plan.ts";
 import { useNextText } from "./signs.ts";
 import {
@@ -67,9 +75,11 @@ const DRAG_START = 4;
 /** Room for the names at the end of the song. */
 const AFTER = 80;
 
+/** One of the ends of the song, which is never selected, or something on it. */
+type Held = { edge: Edge } | { item: Item; part: Part };
+
 interface Drag {
-  item: Item;
-  part: Part;
+  held: Held;
   /** Where the pointer was pressed, along the song. */
   startX: number;
   grip: Grip;
@@ -77,8 +87,11 @@ interface Drag {
   plan: Plan;
 }
 
-/** Prepares what happens along a song: markers, stops, repeated sections and tempo. */
-export function TimelineEditor({
+/**
+ * Prepares what happens along a song: where it starts and ends, markers, stops, repeated sections
+ * and tempo. The only place where they change.
+ */
+export function Editor({
   entry,
   isCurrent,
   onSettings,
@@ -112,13 +125,13 @@ export function TimelineEditor({
       {entry.seconds === null ? (
         <p className="text-soft">{t("editor.loading")}</p>
       ) : (
-        <Editor entry={entry} length={entry.seconds} isCurrent={isCurrent} />
+        <EditorBody entry={entry} length={entry.seconds} isCurrent={isCurrent} />
       )}
     </Dialog>
   );
 }
 
-function Editor({
+function EditorBody({
   entry,
   length,
   isCurrent,
@@ -131,13 +144,19 @@ function Editor({
   const { run } = useActions();
   const running = useRunning() && isCurrent;
   const grid = useBeats(entry);
-  const song: Song = { sampleRate: rateOf(entry.settings), length, grid };
   const { plan: saved, apply, undo } = usePlan(entry);
+  const song = songOf(saved.trim, { sampleRate: rateOf(entry.settings), length, grid });
+  const { from, until } = song;
 
-  const lines = useMemo(() => linesOf({ sampleRate: 1, length, grid }), [length, grid]);
+  const lines = useMemo(() => linesOf({ length, grid }), [length, grid]);
+  /** To the nearest bar, unless it is `free`, and never in what was cut. */
+  const stick = (seconds: number, free = false) =>
+    Math.min(Math.max(snapTo(seconds, free ? null : lines), from), until);
   const [selected, setSelected] = useState<Item | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const plan = drag?.plan ?? saved;
+  /** As it is being dragged. */
+  const shown = previewOf(plan, saved, song);
   /** Where something new goes. The song in the engine has its own position. */
   const [cursor, setCursor] = useState(0);
 
@@ -153,7 +172,7 @@ function Editor({
   const place = usePolled(live, ({ transport }) =>
     isCurrent && transport.sampleRate ? transport.positionFrames / transport.sampleRate : null,
   );
-  const position = Math.min(place ?? cursor, length);
+  const position = Math.min(Math.max(place ?? cursor, from), until);
 
   const changeZoom = (by: number, x?: number) => {
     const { scrollLeft = 0 } = area.current ?? {};
@@ -162,7 +181,7 @@ function Editor({
     anchor.current = { seconds: (scrollLeft + kept) / scale, x: kept };
     setZoom(limit(scale * by));
   };
-  const shown = useRef(false);
+  const opened = useRef(false);
   useLayoutEffect(() => {
     const view = area.current;
     if (!view || width === 0) {
@@ -171,8 +190,8 @@ function Editor({
     if (anchor.current) {
       view.scrollLeft = anchor.current.seconds * scale - anchor.current.x;
       anchor.current = null;
-    } else if (!shown.current && (grid || !entry.settings.tempo)) {
-      shown.current = true;
+    } else if (!opened.current && (grid || !entry.settings.tempo)) {
+      opened.current = true;
       view.scrollLeft = position * scale - width / 3;
     }
   }, [scale, width, grid, entry.settings.tempo, position]);
@@ -218,7 +237,7 @@ function Editor({
   }, []);
 
   const goTo = (seconds: number, free: boolean) => {
-    const target = Math.min(Math.max(snapTo(seconds, free ? null : lines), 0), length);
+    const target = stick(seconds, free);
     setSelected(null);
     if (!isCurrent) {
       setCursor(target);
@@ -235,7 +254,7 @@ function Editor({
 
   const markerName = `${t("editor.marker")} ${plan.markers.length + 1}`;
   const addAt = (kind: Addable, seconds: number) => {
-    const added = addItem(plan, kind, snapTo(seconds, lines), song, markerName);
+    const added = addItem(plan, kind, stick(seconds), song, markerName);
     if (added) {
       setSelected(added.item);
       apply(added.plan);
@@ -249,7 +268,7 @@ function Editor({
     }
   };
 
-  usePlanKeys(true, running, {
+  usePlanKeys(running, {
     add,
     undo: () => {
       setSelected(null);
@@ -263,62 +282,78 @@ function Editor({
     event.stopPropagation();
     const left = area.current?.getBoundingClientRect().left ?? 0;
     const x = event.clientX - left + (area.current?.scrollLeft ?? 0);
-    const seconds = Math.min(Math.max(snapTo(x / scale, lines), 0), length);
+    const seconds = stick(x / scale);
     setSelected(item);
     setMenu({ x: event.clientX, y: event.clientY, seconds, item });
   };
 
   const along = (event: PointerEvent) => event.clientX + (area.current?.scrollLeft ?? 0);
-  /** To press, select and drag something of the timeline. */
+  /** To drag something of the timeline. */
+  const grab = (held: Held, seconds: number) => {
+    const item = "item" in held ? held.item : null;
+    // The first beat is where the bars come from: it cannot stick to them.
+    const isFirstBeat = item?.kind === "tempo" && item.index === 0;
+    const places = "edge" in held ? edgeLines(held.edge, saved.tempo, song) : null;
+    const snap = (seconds: number, free: boolean) => {
+      if (isFirstBeat && !free && saved.tempo) {
+        return snapFirstBeat(saved.tempo, seconds, song.sampleRate);
+      }
+      if (isFirstBeat || !item) {
+        return snapTo(seconds, free ? null : places);
+      }
+      return stick(seconds, free);
+    };
+    return {
+      onPointerDown: (event: PointerEvent<HTMLElement>) => {
+        if (event.button !== 0) {
+          return;
+        }
+        event.stopPropagation();
+        setSelected(item);
+        if (item ? canChange(item.kind, running) : !running) {
+          event.currentTarget.setPointerCapture(event.pointerId);
+          const x = along(event);
+          const grip = { x, seconds, shown: seconds, fine: false };
+          setDrag({ held, startX: x, grip, moved: false, plan: saved });
+        }
+      },
+      onPointerMove: (event: PointerEvent) => {
+        if (!drag) {
+          return;
+        }
+        const distance = along(event) - drag.startX;
+        if (drag.moved || Math.abs(distance) >= DRAG_START) {
+          const grip = dragged(drag.grip, along(event), scale, isFine(event), snap);
+          const plan =
+            "edge" in held
+              ? moveEdge(saved, held.edge, grip.shown, song)
+              : moveItem(saved, held.item, held.part, grip.shown, song);
+          // Where it cannot be, it stays in the last place where it could.
+          setDrag({ ...drag, grip, moved: true, plan: plan === saved ? drag.plan : plan });
+        }
+      },
+      onPointerUp: () => {
+        if (drag?.moved && !same(drag.plan, saved)) {
+          apply(drag.plan);
+        }
+        setDrag(null);
+      },
+      onPointerCancel: () => setDrag(null),
+    };
+  };
+  /** To press and select it too. */
   const handle = (item: Item, part: Part, seconds: number) => ({
-    onPointerDown: (event: PointerEvent<HTMLElement>) => {
-      if (event.button !== 0) {
-        return;
-      }
-      event.stopPropagation();
-      setSelected(item);
-      if (canChange(item.kind, running)) {
-        event.currentTarget.setPointerCapture(event.pointerId);
-        const x = along(event);
-        const grip = { x, seconds, shown: seconds, fine: false };
-        setDrag({ item, part, startX: x, grip, moved: false, plan: saved });
-      }
-    },
-    onPointerMove: (event: PointerEvent) => {
-      if (!drag) {
-        return;
-      }
-      const distance = along(event) - drag.startX;
-      if (drag.moved || Math.abs(distance) >= DRAG_START) {
-        // The first beat is where the bars come from: it cannot stick to them.
-        const isFirstBeat = item.kind === "tempo" && item.index === 0;
-        const grip = dragged(drag.grip, along(event), scale, isFine(event), (seconds, free) => {
-          if (isFirstBeat && !free && saved.tempo) {
-            return snapFirstBeat(saved.tempo, seconds, song.sampleRate);
-          }
-          return snapTo(seconds, free ? null : lines);
-        });
-        const plan = moveItem(saved, drag.item, drag.part, grip.shown, song);
-        // Where it cannot be, it stays in the last place where it could.
-        setDrag({ ...drag, grip, moved: true, plan: plan === saved ? drag.plan : plan });
-      }
-    },
-    onPointerUp: () => {
-      if (drag?.moved && !same(drag.plan, saved)) {
-        apply(drag.plan);
-      }
-      setDrag(null);
-    },
-    onPointerCancel: () => setDrag(null),
+    ...grab({ item, part }, seconds),
     onClick: () => setSelected(item),
     onContextMenu: (event: MouseEvent) => openMenu(event, item),
   });
 
+  const draggedEdge = drag?.moved && "edge" in drag.held ? drag.held.edge : null;
   const isSelected = ({ kind, index }: Item) => selected?.kind === kind && selected.index === index;
   const nextText = useNextText();
   const needsTempo = grid ? undefined : t("editor.needsTempo");
   const overlap = overlapOf(plan.atEnd);
-  const nextAt = Math.max(0, length - (overlap ?? 0) / song.sampleRate);
+  const nextAt = Math.max(shown.from, shown.until - (overlap ?? 0) / song.sampleRate);
   /** What shares a line: the stops and where the next song starts. */
   const points = plan.actions.flatMap((action) =>
     "stop" in action ? [action.stop.at / song.sampleRate] : [],
@@ -372,8 +407,6 @@ function Editor({
           song={song}
           running={running}
           onAdd={(kind) => addAt(kind, menu.seconds)}
-          // What is selected is edited right below.
-          onEdit={null}
           onDelete={remove}
           onUndo={undo}
           onClose={() => setMenu(null)}
@@ -389,7 +422,7 @@ function Editor({
           <Strip
             entry={entry}
             plan={plan}
-            song={song}
+            song={shown}
             scale={scale}
             area={area}
             width={width}
@@ -419,6 +452,7 @@ function Editor({
                   scale,
                 )}
                 color={markerTone(name)}
+                cut={isCut(shown, seconds)}
                 selected={isSelected(item)}
                 {...handle(item, "whole", seconds)}
               >
@@ -439,6 +473,7 @@ function Editor({
                   left={seconds * scale}
                   room={roomAfter(seconds, points, scale)}
                   color="var(--color-alert)"
+                  cut={isCut(shown, seconds)}
                   selected={isSelected(item)}
                   {...handle(item, "whole", seconds)}
                 >
@@ -454,6 +489,7 @@ function Editor({
                 key={index}
                 left={from * scale}
                 width={(to - from) * scale}
+                cut={isCut(shown, from, to)}
                 selected={isSelected(item)}
                 start={handle(item, "start", from)}
                 end={handle(item, "end", to)}
@@ -493,6 +529,7 @@ function Editor({
                 left={seconds * scale}
                 room={next === null ? undefined : (next - seconds) * scale}
                 color="var(--color-soft)"
+                cut={isCut(shown, seconds)}
                 selected={isSelected(item)}
                 {...handle(item, "whole", seconds)}
               >
@@ -500,6 +537,19 @@ function Editor({
               </Chip>
             );
           })}
+
+          {(["start", "end"] as const).map((edge) => (
+            <EdgeHandle
+              key={edge}
+              edge={edge}
+              song={shown}
+              dragging={draggedEdge === edge}
+              disabled={running}
+              className="top-26 bottom-7"
+              style={{ left: (edge === "start" ? shown.from : shown.until) * scale }}
+              {...grab({ edge }, edge === "start" ? from : until)}
+            />
+          ))}
 
           <span
             className="pointer-events-none absolute top-19.5 bottom-7 -ml-px w-0.5 bg-text"
@@ -553,7 +603,7 @@ function roomAfter(seconds: number, others: number[], scale: number): number | u
 function Strip({
   entry,
   plan,
-  song: { grid, length },
+  song,
   scale,
   area,
   width,
@@ -572,6 +622,8 @@ function Strip({
   onPull: (scale: number, pixels: number, seconds: number, x: number) => void;
 }) {
   const { t } = useI18n();
+  const { grid, length, from, until } = song;
+  const firstBar = firstBarOf(song);
   const canvas = useRef<HTMLCanvasElement>(null);
   const pull = useRef<{ seconds: number; startY: number; scale: number } | null>(null);
   const waveform = useWaveform(entry);
@@ -589,6 +641,10 @@ function Strip({
     const lane = map && grid ? tempoLane(map, grid) : null;
     return {
       length,
+      from,
+      until,
+      showsCuts: true,
+      firstBar,
       scale,
       grid,
       envelope: shape,
@@ -598,7 +654,7 @@ function Strip({
       lane: lane && { ...lane, changes: [] },
       text: { change: () => "", bar: String, time: clock },
     };
-  }, [length, scale, grid, shape, tempo]);
+  }, [length, from, until, firstBar, scale, grid, shape, tempo]);
 
   useLayoutEffect(() => {
     const [layer, view] = [canvas.current, area.current];
@@ -698,6 +754,7 @@ function Chip({
   left,
   room,
   color,
+  cut,
   selected,
   children,
   ...handle
@@ -707,19 +764,21 @@ function Chip({
   /** Pixels until the next one. */
   room?: number | undefined;
   color: string;
+  /** Where the song was cut, without effect. */
+  cut?: boolean;
   selected: boolean;
   children: ReactNode;
 }) {
   return (
     <>
       <span
-        className={`pointer-events-none absolute top-0 bottom-0 ${selected ? "w-0.5" : "w-px opacity-70"}`}
+        className={`pointer-events-none absolute top-0 bottom-0 ${selected ? "w-0.5" : "w-px"} ${cut ? "opacity-30" : selected ? "" : "opacity-70"}`}
         style={{ left, backgroundColor: color }}
       />
       <button
         type="button"
         aria-pressed={selected}
-        className={`absolute ${lane} h-6 min-w-3 cursor-ew-resize touch-none truncate rounded-r-control px-2 text-left font-semibold text-ink text-xs ${selected ? "z-1 outline-2 outline-text" : ""}`}
+        className={`absolute ${lane} h-6 min-w-3 cursor-ew-resize touch-none truncate rounded-r-control px-2 text-left font-semibold text-ink text-xs ${cut ? "opacity-35" : ""} ${selected ? "z-1 outline-2 outline-text" : ""}`}
         style={{
           left,
           backgroundColor: color,
@@ -737,6 +796,7 @@ function Chip({
 function Section({
   left,
   width,
+  cut,
   selected,
   start,
   end,
@@ -745,6 +805,7 @@ function Section({
 }: {
   left: number;
   width: number;
+  cut: boolean;
   selected: boolean;
   start: Handle;
   end: Handle;
@@ -759,7 +820,7 @@ function Section({
         style={{ left, width }}
       />
       <div
-        className={`absolute top-13 h-6 overflow-hidden rounded-control bg-amber text-ink ${selected ? "z-1 outline-2 outline-text" : ""}`}
+        className={`absolute top-13 h-6 overflow-hidden rounded-control bg-amber text-ink ${cut ? "opacity-35" : ""} ${selected ? "z-1 outline-2 outline-text" : ""}`}
         style={{ left, width: Math.max(width, 12) }}
       >
         <button

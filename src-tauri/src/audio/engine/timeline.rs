@@ -10,6 +10,7 @@ use crate::message::{Explain, Message};
 
 const FADE_MS: u32 = 5;
 const MIN_REPEAT_MS: u32 = 100;
+const MIN_SONG_MS: u32 = 100;
 
 /// Length of the transport fades and of the crossfade in jumps and repeats.
 pub fn fade_frames(sample_rate: u32) -> u32 {
@@ -107,6 +108,62 @@ pub struct Repeat {
     pub passes: Option<u32>,
 }
 
+/// What plays of a song, in frames of its files: from `start` up to but not including `end`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Kept {
+    pub start: u64,
+    pub end: u64,
+}
+
+impl Kept {
+    pub fn whole(song_frames: u64) -> Self {
+        Self {
+            start: 0,
+            end: song_frames,
+        }
+    }
+
+    pub fn check(self, sample_rate: u32) -> Result<(), TimelineError> {
+        let shortest = u64::from(sample_rate * MIN_SONG_MS / 1000);
+        if self.end.saturating_sub(self.start) < shortest {
+            return Err(TimelineError::ShortSong);
+        }
+        Ok(())
+    }
+
+    /// What is left of an action, if it still has an effect. One that only crosses an edge because
+    /// of the rounding of its rate is kept.
+    fn clip(self, action: Action, song_frames: u64, sample_rate: u32) -> Option<Action> {
+        let close = close_frames(sample_rate);
+        let Self { start, end } = self;
+        match action {
+            Action::Stop { at } => {
+                let after = start == 0 || at > start + close;
+                let before = end >= song_frames || at + close < end;
+                (after && before).then_some(action)
+            }
+            Action::Repeat(repeat) => {
+                let inside = repeat.start + close >= start
+                    && (end >= song_frames || repeat.end <= end + close);
+                inside.then_some(Action::Repeat(Repeat {
+                    start: repeat.start.max(start),
+                    end: if end < song_frames {
+                        repeat.end.min(end)
+                    } else {
+                        repeat.end
+                    },
+                    ..repeat
+                }))
+            }
+        }
+    }
+}
+
+/// Beats and places are rounded in different ways: closer than this, they are the same.
+pub fn close_frames(sample_rate: u32) -> u64 {
+    u64::from(sample_rate / 1000)
+}
+
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum TimelineError {
     #[error("there is an action outside the song")]
@@ -119,6 +176,8 @@ pub enum TimelineError {
     Overlap,
     #[error("there is a stop too close to the start or end of a repeated section")]
     StopNearRepeat,
+    #[error("what is left of the song must be at least {MIN_SONG_MS} ms long")]
+    ShortSong,
 }
 
 impl Explain for TimelineError {
@@ -131,6 +190,7 @@ impl Explain for TimelineError {
             Self::Passes => Message::new("timeline.passes", self),
             Self::Overlap => Message::new("timeline.overlap", self),
             Self::StopNearRepeat => Message::new("timeline.stopNearRepeat", self),
+            Self::ShortSong => Message::new("timeline.shortSong", self).with("min", MIN_SONG_MS),
         }
     }
 }
@@ -143,6 +203,8 @@ pub struct Timeline {
     repeats: Box<[Repeat]>,
     /// May change while the song is playing.
     at_end: AtomicU64,
+    /// `None`: the whole song.
+    kept: Option<Kept>,
 }
 
 impl Timeline {
@@ -187,7 +249,29 @@ impl Timeline {
             stops: stops.into(),
             repeats: repeats.into(),
             at_end: AtomicU64::new(at_end.pack()),
+            kept: None,
         })
+    }
+
+    /// Of a song whose start or end was cut. What is in the cut parts has no effect.
+    pub fn trimmed(
+        actions: &[Action],
+        at_end: AtEnd,
+        song_frames: u64,
+        kept: Kept,
+        sample_rate: u32,
+    ) -> Result<Self, TimelineError> {
+        let actions = actions.iter();
+        let actions = actions.filter_map(|action| kept.clip(*action, song_frames, sample_rate));
+        let actions: Vec<_> = actions.collect();
+        Ok(Self {
+            kept: Some(kept),
+            ..Self::new(&actions, at_end, song_frames, sample_rate)?
+        })
+    }
+
+    pub fn kept(&self, song_frames: u64) -> Kept {
+        self.kept.unwrap_or(Kept::whole(song_frames))
     }
 
     pub fn at_end(&self) -> AtEnd {
@@ -234,8 +318,47 @@ pub fn check_repeat(
 mod tests {
     use super::*;
 
+    impl Timeline {
+        /// Without actions.
+        pub fn ending(at_end: AtEnd) -> Self {
+            Self::new(&[], at_end, 0, RATE).expect("empty")
+        }
+    }
+
     const RATE: u32 = 48_000;
     const FRAMES: u64 = 100_000;
+
+    #[test]
+    fn what_is_in_a_cut_part_has_no_effect() {
+        let kept = Kept {
+            start: 20_000,
+            end: 80_000,
+        };
+        let actions = [
+            Action::Stop { at: 10_000 },
+            Action::Stop { at: 20_001 },
+            Action::Stop { at: 90_000 },
+            Action::Stop { at: 50_000 },
+            repeat(5_000, 30_000),
+            repeat(70_000, 90_000),
+            // Only past the edge because of the rounding.
+            repeat(60_000, 80_001),
+        ];
+        let timeline = Timeline::trimmed(&actions, AtEnd::Stop, FRAMES, kept, RATE);
+        let timeline = timeline.expect("valid");
+        assert_eq!(timeline.kept(FRAMES), kept);
+        assert_eq!(*timeline.stops, [50_000]);
+        let [left] = *timeline.repeats else {
+            panic!("{:?}", timeline.repeats);
+        };
+        assert_eq!((left.start, left.end), (60_000, 80_000));
+        assert_eq!(Kept::whole(FRAMES).check(RATE), Ok(()));
+        let short = Kept {
+            start: 79_999,
+            ..kept
+        };
+        assert_eq!(short.check(RATE), Err(TimelineError::ShortSong));
+    }
 
     fn repeat(start: u64, end: u64) -> Action {
         Action::Repeat(Repeat {

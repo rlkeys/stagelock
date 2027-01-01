@@ -10,7 +10,7 @@ import { Alerts, UrgentAlerts } from "./Alerts.tsx";
 import { useBrightness } from "./brightness.ts";
 import { Controls } from "./Controls.tsx";
 import { CoveredAlerts } from "./Dialog.tsx";
-import { ItemDialog, useInPlace } from "./InPlace.tsx";
+import { Editor } from "./Editor.tsx";
 import { InterfaceDialog } from "./InterfaceDialog.tsx";
 import { Icon } from "./icons.tsx";
 import { MeasurementsDialog } from "./MeasurementsDialog.tsx";
@@ -20,14 +20,12 @@ import { OpeningCover } from "./OpeningCover.tsx";
 import { type Draft, OutputsDialog } from "./OutputsDialog.tsx";
 import { PedalDialog } from "./PedalDialog.tsx";
 import { usePedal } from "./pedal.ts";
-import type { Item } from "./plan.ts";
 import { useRescue } from "./rescue.ts";
 import { Setlist } from "./Setlist.tsx";
 import { SettingsPanel } from "./SettingsPanel.tsx";
 import { ShowHeader, type ShowPanel } from "./ShowHeader.tsx";
 import { SongDialog } from "./SongDialog.tsx";
 import { Timeline } from "./Timeline.tsx";
-import { TimelineEditor } from "./TimelineEditor.tsx";
 import { TitleBar } from "./TitleBar.tsx";
 import { TonePanel } from "./TonePanel.tsx";
 import { useSetlist } from "./useSetlist.ts";
@@ -36,8 +34,7 @@ import { useWaveform } from "./waveform.ts";
 type Open =
   | { kind: "tone" | "settings" | "interface" | "measurements" | "pedal" }
   | { kind: "show"; panel: ShowPanel }
-  | { kind: "song" | "timeline"; id: number }
-  | { kind: "item"; item: Item }
+  | { kind: "song" | "editor"; id: number }
   | { kind: "outputs"; draft: Draft };
 
 /** Room for the mixer without squeezing the timeline. */
@@ -90,14 +87,13 @@ export function Stage() {
   const [only, another] = setlist.selected;
   const mixed = (another === undefined && entries.find(({ id }) => id === only)) || entry;
 
-  const inPlace = useInPlace({
-    entry,
-    enabled: open === null && !picking && !opening,
-    onItem: (item) => setOpen({ kind: "item", item }),
-  });
-
   /** Its outputs must be confirmed or given up first. */
   const choosing = open?.kind === "outputs" || picking;
+
+  const edit =
+    entry && open === null && !picking && !opening
+      ? () => setOpen({ kind: "editor", id: entry.id })
+      : null;
 
   // The first time the app opens, there is no interface to go back to.
   const [asked, setAsked] = usePreference("interface", ["ask", "asked"]);
@@ -282,18 +278,9 @@ export function Stage() {
               <div className="mt-2 max-h-2/5 shrink-0 overflow-y-auto has-[>ul:empty]:hidden">
                 <Alerts entries={entries} onInterface={chooseInterface} />
               </div>
-              <SongLine
-                entry={entry}
-                rescue={rescue}
-                onItem={inPlace.openItem}
-                onEdit={
-                  entry && open === null && !picking
-                    ? () => setOpen({ kind: "timeline", id: entry.id })
-                    : null
-                }
-              />
+              <SongLine entry={entry} rescue={rescue} onEdit={edit} />
               {entry && (
-                <Timeline entry={entry} waveform={waveform} rescue={rescue} inPlace={inPlace} />
+                <Timeline entry={entry} waveform={waveform} rescue={rescue} onEdit={edit} />
               )}
             </div>
             {mixing && <Mixer entry={mixed} playing={mixed === entry ? { waveform } : null} />}
@@ -310,8 +297,7 @@ export function Stage() {
           </main>
         </div>
         {(open?.kind === "song" ||
-          open?.kind === "timeline" ||
-          open?.kind === "item" ||
+          open?.kind === "editor" ||
           open?.kind === "outputs" ||
           open?.kind === "interface" ||
           open?.kind === "measurements" ||
@@ -327,7 +313,7 @@ export function Stage() {
                 entries={entries}
                 id={open.id}
                 isCurrent={open.id === last}
-                onTimeline={() => setOpen({ kind: "timeline", id: open.id })}
+                onEdit={() => setOpen({ kind: "editor", id: open.id })}
                 onUpdateTracks={updateTracks}
                 onRemove={() => {
                   close();
@@ -336,17 +322,14 @@ export function Stage() {
                 onClose={close}
               />
             )}
-            {open?.kind === "timeline" && (
-              <TimelineEditor
+            {open?.kind === "editor" && (
+              <Editor
                 key={open.id}
                 entry={entries.find(({ id }) => id === open.id)}
                 isCurrent={open.id === entry?.id}
                 onSettings={() => setOpen({ kind: "song", id: open.id })}
                 onClose={close}
               />
-            )}
-            {open?.kind === "item" && (
-              <ItemDialog item={open.item} inPlace={inPlace} onClose={close} />
             )}
             {open?.kind === "outputs" && (
               <OutputsDialog
@@ -364,7 +347,6 @@ export function Stage() {
             {open?.kind === "pedal" && <PedalDialog pedal={pedal} onClose={close} />}
           </div>
         )}
-        {inPlace.menu}
         {open?.kind === "tone" && <TonePanel onClose={close} />}
         {open?.kind === "settings" && (
           <SettingsPanel

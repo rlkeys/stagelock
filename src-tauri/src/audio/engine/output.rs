@@ -329,7 +329,7 @@ mod tests {
     use crate::audio::engine::clock::TransportState;
     use crate::audio::engine::life_tone::LifeToneSettings;
     use crate::audio::engine::mixer::{OutputRoute, TrackSettings};
-    use crate::audio::engine::timeline::AtEnd;
+    use crate::audio::engine::timeline::{AtEnd, Timeline};
     use crate::audio::engine::{ClickSetup, Engine, HoldSilence, RescueMoment};
     use crate::audio::loader::pcm::{Pcm, stored};
     use crate::audio::loader::priority::LowPriority;
@@ -537,7 +537,7 @@ mod tests {
             });
             let tracks = [track(OutputRoute::Pair(0)); TRACKS];
             let at_end = AtEnd::Overlap(TOGETHER as u64);
-            engine.setup(song, &tracks, &[], at_end, None, 0)
+            engine.setup(song, &tracks, Timeline::ending(at_end), None, 0)
         };
         let [first, next] = [7, 11].map(|seed| setup(seed).expect("build"));
         let mut callback = Callback::new(renderer, stats);
@@ -875,7 +875,7 @@ mod tests {
                                 0 => AtEnd::Overlap(u64::from(request.sample_rate) / 4),
                                 _ => AtEnd::Continue,
                             };
-                            engine.setup(song, &direct, &[], at_end, click, 0)
+                            engine.setup(song, &direct, Timeline::ending(at_end), click, 0)
                         };
                         let first = actions as usize / 8;
                         let queue = [first + 1, first + 2].map(|i| setup(i).expect("build"));

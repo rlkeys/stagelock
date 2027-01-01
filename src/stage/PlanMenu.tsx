@@ -1,7 +1,15 @@
 import { type ReactNode, useEffect, useEffectEvent } from "react";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { Popover } from "./Popover.tsx";
-import { ADDABLE, type Addable, barAt, canRemove, type Item, type Song } from "./plan.ts";
+import {
+  ADDABLE,
+  type Addable,
+  barAt,
+  canRemove,
+  firstBarOf,
+  type Item,
+  type Song,
+} from "./plan.ts";
 import { clock } from "./timing.ts";
 import { canChange } from "./usePlan.ts";
 
@@ -26,7 +34,6 @@ export function PlanMenu({
   song,
   running,
   onAdd,
-  onEdit,
   onDelete,
   onUndo,
   onClose,
@@ -36,8 +43,6 @@ export function PlanMenu({
   /** This song is playing. */
   running: boolean;
   onAdd: (kind: Addable) => void;
-  /** `null`: there is no need, since it is already on the screen. */
-  onEdit: ((item: Item) => void) | null;
   onDelete: (item: Item) => void;
   onUndo: (() => void) | null;
   onClose: () => void;
@@ -71,27 +76,19 @@ export function PlanMenu({
       onClose={onClose}
     >
       <div role="menu" aria-label={t("editor.title")} className="flex flex-col">
-        {item && (
+        {item && canRemove(item) && (
           <>
-            {onEdit && (
-              <Entry disabled={!canChange(item.kind, running)} onPress={choose(() => onEdit(item))}>
-                {t("editor.edit")}
-              </Entry>
-            )}
-            {canRemove(item) && (
-              <Entry
-                disabled={!canChange(item.kind, running)}
-                onPress={choose(() => onDelete(item))}
-              >
-                {t("editor.delete")}
-              </Entry>
-            )}
+            <Entry disabled={!canChange(item.kind, running)} onPress={choose(() => onDelete(item))}>
+              {t("editor.delete")}
+            </Entry>
             <hr className="my-1 border-off" />
           </>
         )}
         <p className="px-2.5 py-1 text-soft text-xs">
           {t("editor.addAt", {
-            place: bar ? t("stage.bar", { bar: bar.bar + 1 }) : clock(seconds),
+            place: bar
+              ? t("stage.bar", { bar: bar.bar + 1 - firstBarOf(song) })
+              : clock(seconds - song.from),
           })}
         </p>
         {Object.entries(ADDABLE).map(([key, kind]) => (

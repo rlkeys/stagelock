@@ -23,6 +23,7 @@ use audio::engine::{Engine, HoldSilence, LifeToneStatus, LiveStatus, MixerStatus
 use audio::loader;
 use audio::sequence::{
     EntryId, EntrySettings, Marker, Sequence, SequenceStatus, ShowClick, SongBeats, SongWaveform,
+    Trim,
 };
 use audio::watchdog;
 use message::Message;
@@ -233,6 +234,17 @@ fn set_song_tempo(
     tempo: Option<TempoMap>,
 ) -> Result<(), Message> {
     Ok(sequence.set_tempo(id, tempo)?)
+}
+
+/// Cuts the start and the end of the song, with the song stopped or paused.
+#[tauri::command(async)]
+fn set_song_trim(
+    sequence: State<'_, Sequence>,
+    id: EntryId,
+    trim: Trim,
+    tempo: Option<TempoMap>,
+) -> Result<(), Message> {
+    Ok(sequence.set_trim(id, trim, tempo)?)
 }
 
 /// Whether the song does without the click of the show, even while it is playing.
@@ -535,6 +547,7 @@ pub fn run() {
             set_song_markers,
             set_song_actions,
             set_song_tempo,
+            set_song_trim,
             set_without_click,
             set_show_click,
             set_click_files,

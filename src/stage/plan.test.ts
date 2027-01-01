@@ -7,19 +7,26 @@ import {
   addStop,
   barAt,
   dragged,
+  edgeLines,
+  firstBarOf,
   type Grip,
   hasLooseRepeat,
+  isCut,
   linesOf,
+  moveEdge,
   moveItem,
   neighborsOf,
   type Plan,
   plannedPasses,
+  previewOf,
   removeItem,
   type Song,
   secondsAt,
   snapFirstBeat,
   snapTo,
+  songOf,
   tidyChanges,
+  UNCUT,
 } from "./plan.ts";
 
 const start: TempoChange = { bar: 0, beat: 0, bpm: 120, beats: 4, unit: 4, gradual: false };
@@ -27,6 +34,8 @@ const start: TempoChange = { bar: 0, beat: 0, bpm: 120, beats: 4, unit: 4, gradu
 const song: Song = {
   sampleRate: 1000,
   length: 21.5,
+  from: 0,
+  until: 21.5,
   grid: {
     beats: Array.from({ length: 41 }, (_, beat) => 1 + beat / 2),
     bars: Array.from({ length: 11 }, (_, bar) => bar * 4),
@@ -37,6 +46,7 @@ const empty: Plan = {
   actions: [],
   tempo: { firstBeat: 1000, changes: [start] },
   atEnd: "stop",
+  trim: UNCUT,
 };
 const repeat = (start: number, end: number, passes: number | null = 2) => ({
   repeat: { start, end, passes },
@@ -206,7 +216,8 @@ test("finds the markers before and after a position", () => {
   const marker = (name: string, seconds: number) => ({ name, at: seconds * 1000 });
   // Bars 0, 2 and 5. The last one is a little before its bar.
   const markers = [marker("C", 10.9), marker("A", 0.5), marker("B", 5)];
-  const entry = { seconds: 21.5, settings: { sampleRate: 1000, markers } } as EntryStatus;
+  const settings = { sampleRate: 1000, markers, trim: UNCUT };
+  const entry = { seconds: 21.5, settings } as EntryStatus;
   const names = (seconds: number, grid = song.grid) => {
     const { previous, next } = neighborsOf(entry, grid, seconds);
     return [previous?.name, next?.name];
@@ -223,4 +234,91 @@ test("finds the markers before and after a position", () => {
   // Stopped, the song goes to the exact place, so what counts is the time.
   expect(names(0.5, null)).toEqual([undefined, "B"]);
   expect(names(5.1, null)).toEqual(["B", "C"]);
+});
+
+/** The song as the backend gives it back, with its beats counted from the tempo map. */
+const songWith = ({ tempo, trim }: Plan): Song => {
+  const firstBeat = (tempo?.firstBeat ?? 0) / 1000;
+  const beats = Array.from({ length: 60 }, (_, beat) => firstBeat + beat / 2);
+  const inside = beats.filter((seconds) => seconds < 21.5);
+  const bars = inside.flatMap((_, beat) => (beat % 4 === 0 ? [beat] : []));
+  return songOf(trim, { ...song, grid: { beats: inside, bars } });
+};
+const cutAt = (plan: Plan, seconds: number) => moveEdge(plan, "start", seconds, songWith(plan));
+
+test("the end is cut at a bar, and dragged back to the end of the files nothing is cut", () => {
+  const cut = moveEdge(empty, "end", 17, song);
+  expect(cut.trim).toEqual({ start: 0, end: 17_000, beats: 0 });
+  expect(songOf(cut.trim, song).until).toBe(17);
+  expect(moveEdge(cut, "end", 30, songOf(cut.trim, song)).trim).toEqual(UNCUT);
+  // Something is always left.
+  expect(moveEdge(cut, "end", -5, songOf(cut.trim, song)).trim.end).toBe(1000);
+  expect(moveEdge(empty, "end", 16.4968, song).trim.end).toBe(16_500);
+  // Files replaced by shorter ones play whole.
+  expect(songOf({ ...UNCUT, start: 30_000 }, song)).toEqual(song);
+});
+
+test("the start sticks to the beats, which go on before the first one", () => {
+  expect(edgeLines("start", empty.tempo, song)?.slice(0, 5)).toEqual([0, 0, 0.5, 1, 1.5]);
+  expect(edgeLines("end", empty.tempo, song)).toEqual(linesOf(song));
+  expect(edgeLines("start", null, { ...song, grid: null })).toBeNull();
+});
+
+test("the count starts at the cut, and goes back with it", () => {
+  // There is only silence before the first beat.
+  const silence = cutAt(empty, 0.5);
+  expect([silence.tempo, silence.trim]).toEqual([empty.tempo, { ...UNCUT, start: 500 }]);
+
+  // One extra beat.
+  const extra = cutAt(empty, 1.5);
+  expect([extra.tempo?.firstBeat, extra.trim.beats]).toEqual([1500, 1]);
+  // The bars follow it while it is dragged.
+  expect(previewOf(extra, empty, song).grid?.bars.slice(0, 2)).toEqual([1, 5]);
+  expect(previewOf(empty, empty, song).grid).toBe(song.grid);
+  // Too far, and then back to the same place.
+  const far = cutAt(extra, 4);
+  expect([far.tempo?.firstBeat, far.trim.beats]).toEqual([2000, 2]);
+  expect(cutAt(far, 1.5)).toEqual(extra);
+  expect(cutAt(far, 0)).toEqual(empty);
+
+  // Whole bars do not change the map: they are only left out of the count.
+  const bars = cutAt(empty, 5);
+  expect([bars.tempo, bars.trim.beats]).toEqual([empty.tempo, 0]);
+  expect(firstBarOf(songWith(bars))).toBe(2);
+  expect(firstBarOf(songWith(extra))).toBe(0);
+});
+
+test("a cut leaves the changes of tempo where they are in the recording", () => {
+  const faster = { ...start, bar: 3, bpm: 130 };
+  const waltz = { ...start, bar: 6, beats: 3 };
+  const plan: Plan = { ...empty, tempo: { firstBeat: 1000, changes: [start, faster, waltz] } };
+  const cut = cutAt(plan, 1.5);
+  // One beat less before it. A time signature can only change at the start of a bar.
+  expect(cut.tempo?.changes).toEqual([start, { ...faster, bar: 2, beat: 3 }, waltz]);
+  expect(cutAt(cut, 0)).toEqual(plan);
+  const gradual: Plan = {
+    ...empty,
+    tempo: { firstBeat: 1000, changes: [{ ...start, gradual: true }, faster] },
+  };
+  expect(cutAt(gradual, 1.5).tempo).toEqual(gradual.tempo);
+});
+
+test("what is in a cut part stays there, without effect, and nothing is added there", () => {
+  const kept = songOf({ start: 3000, end: 17_000, beats: 0 }, song);
+  expect([isCut(kept, 1), isCut(kept, 3), isCut(kept, 17), isCut(kept, 19)]).toEqual([
+    true,
+    false,
+    true,
+    true,
+  ]);
+  expect([isCut(kept, 1, 5), isCut(kept, 3, 17), isCut(song, 0, 21.5)]).toEqual([
+    true,
+    false,
+    false,
+  ]);
+  expect(addMarker(empty, "Early", 1, kept)).toBeNull();
+  expect(addStop(empty, 3, kept)).toBeNull();
+  expect(addRepeat(empty, 15, kept)?.plan.actions).toEqual([repeat(15_000, 17_000)]);
+  const next = { kind: "next", index: 0 } as const;
+  expect(moveItem(empty, next, "whole", 15, kept).atEnd).toEqual({ overlap: 2000 });
 });

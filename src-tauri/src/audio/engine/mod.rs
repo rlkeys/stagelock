@@ -29,7 +29,7 @@ use mixer::{Deck, MAX_GAIN, MAX_SONG_GAIN, MixControls, OutputRoute, Silence, Tr
 use output::{OpenOutput, OutputError};
 pub use render::Renderer;
 use render::{Command, Hold, Jump, Queues, Retired, Upcoming};
-use timeline::{Action, AtEnd, Repeat, Timeline, TimelineError};
+use timeline::{AtEnd, Kept, Repeat, Timeline, TimelineError};
 
 use crate::message::{Explain, Message};
 
@@ -148,7 +148,10 @@ pub struct TransportStatus {
     pub device_frames: u64,
     /// `None` without an open output.
     pub sample_rate: Option<u32>,
-    /// `None` without a prepared song.
+    /// Where the song starts, which is not zero if its start was cut. The position counts from the
+    /// start of its files.
+    pub start_frames: u64,
+    /// Where the song ends. `None` without a prepared song.
     pub song_frames: Option<u64>,
     /// Silence left before the next song, in the `waiting` state.
     pub wait_frames: u64,
@@ -292,6 +295,11 @@ impl SongSetup {
         let click = self.click.iter().flat_map(|click| click.controls.iter());
         let mut tracks = self.controls.iter().chain(click);
         tracks.any(|track| track.output.covers(output))
+    }
+
+    /// What plays of the song.
+    pub fn kept(&self) -> Kept {
+        self.timeline.kept(self.song.frames() as u64)
     }
 
     pub fn stem_index(&self, name: &str) -> Option<usize> {
@@ -605,7 +613,7 @@ impl Engine {
         self.0.clock.set_transport(Transport {
             state: TransportState::Stopped,
             song: current.map(|item| item.id),
-            position: 0,
+            position: current.map_or(0, |item| item.setup.kept().start),
         });
     }
 
@@ -701,8 +709,7 @@ impl Engine {
         &self,
         song: Arc<Song>,
         tracks: &[TrackSettings],
-        actions: &[Action],
-        at_end: AtEnd,
+        timeline: Timeline,
         click: Option<ClickSetup>,
         tag: u32,
     ) -> Result<Arc<SongSetup>, EngineError> {
@@ -734,7 +741,6 @@ impl Engine {
             } = click;
             Arc::new(ClickTrack::new(grid, sounds, settings, song.sample_rate))
         });
-        let timeline = Timeline::new(actions, at_end, song.frames() as u64, song.sample_rate)?;
         Ok(Arc::new(SongSetup {
             song,
             controls: Arc::new(MixControls::new(tracks)),
@@ -754,7 +760,7 @@ impl Engine {
         output.send(Command::Cue(Box::new(item.deck())))?;
         let id = item.id;
         control.current = Some(item);
-        control.cued_at = 0;
+        control.cued_at = setup.kept().start;
         control.queue.clear();
         control.more_pending = false;
         control.queue_changed = false;
@@ -1038,10 +1044,12 @@ impl Engine {
         self.send_with_song(Command::Stop)
     }
 
-    /// Positions past the end count as the end of the song.
+    /// Positions outside the song count as its start or its end.
     pub fn seek(&self, song: SongId, frame: u64) -> Result<(), EngineError> {
         let mut control = self.control();
-        let (output, _) = control.output_for(song)?;
+        let (output, item) = control.output_for(song)?;
+        let Kept { start, end } = item.setup.kept();
+        let frame = frame.min(end).max(start);
         output.send(Command::Seek { song, frame })?;
         control.cued_at = frame;
         Ok(())
@@ -1052,8 +1060,8 @@ impl Engine {
     pub fn schedule_jump(&self, song: SongId, at: u64, to: u64) -> Result<(), EngineError> {
         let (mut control, now) = self.synced();
         let (output, item) = control.output_for(song)?;
-        let frames = item.setup.song.frames() as u64;
-        if at > frames || to >= frames {
+        let Kept { start, end } = item.setup.kept();
+        if at > end || !(start..end).contains(&to) {
             return Err(EngineError::OutOfSong);
         }
         check_notice(now, song, at, output.sample_rate)?;
@@ -1118,7 +1126,7 @@ impl Engine {
         let (mut control, now) = self.synced();
         let (output, item) = control.output_for(song)?;
         let click = item.setup.click.as_ref().ok_or(EngineError::NoTempoMap)?;
-        let frames = item.setup.song.frames() as u64;
+        let frames = item.setup.kept().end;
         let repeating = self.0.clock.repeating().filter(|_| now.song == Some(song));
         let earliest = notice_limit(now, song, output.sample_rate);
         let at = next_beat(&click.grid, earliest, repeating).ok_or(EngineError::TooLate)?;
@@ -1145,7 +1153,7 @@ impl Engine {
         let click = item.setup.click.as_ref().ok_or(EngineError::NoTempoMap)?;
         let (next, at) = self.next_bar(&click.grid, now, song, output.sample_rate)?;
         let to = target(&click.grid, next)?;
-        if to >= item.setup.song.frames() as u64 {
+        if to >= item.setup.kept().end {
             return Err(EngineError::OutOfSong);
         }
         let hold = None;
@@ -1199,7 +1207,7 @@ impl Engine {
             end,
             silence,
         };
-        let frames = item.setup.song.frames() as u64;
+        let frames = item.setup.kept().end;
         check_hold(&hold, frames, output.sample_rate)?;
         output.send(Command::Hold { song, hold })
     }
@@ -1243,7 +1251,10 @@ impl Engine {
             end,
             silence,
         };
-        let frames = item.setup.song.frames() as u64;
+        let frames = item.setup.kept().end;
+        if start < item.setup.kept().start {
+            return Err(EngineError::OutOfSong);
+        }
         check_hold(&hold, frames, output.sample_rate)?;
         check_notice(now, song, end, output.sample_rate)?;
         output.send(Command::Hold { song, hold })
@@ -1276,6 +1287,7 @@ impl Engine {
     pub fn status(&self) -> TransportStatus {
         let (control, now) = self.synced();
         let song = control.current.as_ref().map(|item| item.id);
+        let kept = control.current.as_ref().map(|item| item.setup.kept());
         // A change requested just now has not reached the callback yet.
         let now = Some(now).filter(|now| now.song == song);
         let activity = now.map(|_| self.0.clock.activity()).unwrap_or_default();
@@ -1292,10 +1304,8 @@ impl Engine {
             position_frames: now.map_or(control.cued_at, |now| now.position),
             device_frames: self.0.clock.device_frames(),
             sample_rate: control.output.as_ref().map(|output| output.sample_rate),
-            song_frames: control
-                .current
-                .as_ref()
-                .map(|item| item.setup.song.frames() as u64),
+            start_frames: kept.map_or(0, |kept| kept.start),
+            song_frames: kept.map(|kept| kept.end),
             wait_frames: activity.wait,
             ending_frames: self.0.clock.ending().map_or(0, |(_, left)| left),
             repeating: activity.repeating,
@@ -1408,7 +1418,7 @@ mod tests {
             song: Arc<Song>,
             tracks: &[TrackSettings],
         ) -> Result<SongId, EngineError> {
-            self.cue(&self.setup(song, tracks, &[], AtEnd::Stop, None, 0)?)
+            self.cue(&self.setup(song, tracks, Timeline::default(), None, 0)?)
         }
 
         /// Blocks every command while `during` runs.
@@ -1736,7 +1746,13 @@ mod tests {
                 };
                 let tracks = [track(Pair(0))];
                 engine
-                    .setup(Arc::new(song), &tracks, &[], AtEnd::Continue, None, 0)
+                    .setup(
+                        Arc::new(song),
+                        &tracks,
+                        Timeline::ending(AtEnd::Continue),
+                        None,
+                        0,
+                    )
                     .expect("cue")
             };
             let setups: Vec<_> = (0..count).map(setup).collect();
@@ -1958,7 +1974,7 @@ mod tests {
         };
         let tracks = [track(Mono(0))];
         engine
-            .setup(long, &tracks, &[], AtEnd::Stop, Some(click), 0)
+            .setup(long, &tracks, Timeline::default(), Some(click), 0)
             .expect("cue")
     }
 
@@ -2108,7 +2124,7 @@ mod tests {
         };
         let tracks = [track(Mono(0))];
         engine
-            .setup(silent, &tracks, &[], AtEnd::Stop, Some(click), 0)
+            .setup(silent, &tracks, Timeline::default(), Some(click), 0)
             .expect("setup")
     }
 

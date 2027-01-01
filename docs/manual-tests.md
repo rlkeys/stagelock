@@ -103,20 +103,23 @@ Needs two songs with a tempo, the second with a count-in or a guide at its start
 
 ### Song timeline
 
-Needs a song with its tempo, a guide and the click on. Edit it on the timeline of the stage screen, with the right button or the keys that its menu shows.
+Needs a song with its tempo, a guide and the click on. Edit it in the editor, which opens with the pencil on the stage, with the right button or the keys that its menu shows. Play and Stop work there too.
 
-1. With the song playing, press M on the first beat of the verse and of the chorus: each marker goes to the right bar. Pause and rename them, with the right button on each one and Edit….
-2. Press Play and then 1 and 2: the song jumps to each marker at the end of the bar, or on the next beat, if that was chosen, without pops and with the click on time. Esc cancels a jump that waits.
-3. Paused, press M: the name is ready to be typed, and Enter closes the dialog. Press R, choose 3 times and close it, and drag the ends of the repeat to make 4 bars. Play from a little before: it plays exactly 3 times, without pops and with the click on time. Do it again and press Release on the first time: it goes on after the end of the section.
-4. Change it to "Repeats until released": it only goes on after Release.
+1. Paused, double-click the waveform of the stage: the editor opens at that place. Close it, press Play and double-click again: nothing happens. Open it with the pencil and, with the song playing, press M on the first beat of the verse and of the chorus: each marker goes to the right bar. Pause, select each one and rename it.
+2. Close the editor, press Play and then 1 and 2, and then the names of the markers: the song jumps to each marker at the end of the bar, or on the next beat, if that was chosen, without pops and with the click on time. Esc cancels a jump that waits.
+3. In the editor, paused, press M: the name is ready to be typed. Press R, choose 3 times, and drag the ends of the repeat to make 4 bars. Play from a little before: it plays exactly 3 times, without pops and with the click on time. Do it again and press Release on the first time: it goes on after the end of the section.
+4. Change it to "Until released": it only goes on after Release.
 5. Add a stop in the silence after a phrase: the song pauses there by itself, without a pop, and Play goes on from the same place.
 6. Add a tempo change where the song has one, move it to the right bar and enter its BPM. For a ritardando, mark the change before it as gradual. Listen to the click over the recording until the end.
 7. Add "Next song" where the next one should start and drag it: the seconds next to the name of the song, in the list, follow it, and the next song starts there. Dragged, it goes from bar to bar; with Ctrl, anywhere, slowly and in hundredths of a second: put it at exactly 6 s, by the number next to its name. Press Ctrl in the middle of a drag: it goes on from the same place, and still does after Ctrl is released. Repeat with a marker, a stop and a repeat, and press the waveform with Ctrl: the song goes to that exact place. In the settings of the song, only 2 decimal places can be typed.
-8. With the song playing, only the markers and the next song can change, and dragging on the waveform does nothing. Prepare another song in the meantime, with "Edit timeline…" in its settings: nothing changes in the sound.
-9. Drag the ruler sideways and then up and down, and use the wheel, with and without Ctrl: the view moves and zooms around the pointer. While the song plays, it follows the song again after 4 s.
-10. Paused, double-click the name of a marker, a repeat and a stop: the dialog of each one opens.
+8. With the song playing, only the markers and the next song can change, and dragging on the waveform does nothing. Prepare another song in the meantime, with "Open in the editor…" in its settings: nothing changes in the sound.
+9. On the stage, drag the ruler sideways and then up and down, and use the wheel, with and without Ctrl: the view moves and zooms around the pointer. While the song plays, it follows the song again after 4 s.
+10. On the stage, paused, try to drag a marker, a repeat and a stop, press the right button and the keys M, S, R, T and N: nothing changes in the song. Pressing a marker goes to it.
 11. Undo each change with Ctrl+Z. Save the show, close the app and open it again: the timeline is the same.
-12. In a song that starts with a count or an extra beat, press the pencil on the stage, or "Edit timeline…" in its settings, and drag its first tempo: it goes from beat to beat, until the click counts with the music, and with Ctrl it goes anywhere. Change the BPM in the settings: the first beat stays where it was. Change a tempo on the timeline: neither the timeline nor the dialog blinks.
+12. In a song that starts with a count or an extra beat, drag its first tempo: it goes from beat to beat, until the click counts with the music, and with Ctrl it goes anywhere. Change the BPM in the settings: the first beat stays where it was. Change a tempo on the timeline: the editor does not blink.
+13. Paused, drag the light edge at the start of the song, in one that has an extra beat there: it goes from beat to beat, what is cut is dimmed, and bar 1 starts at the cut. On the stage, the song simply starts there. Press Play: the song starts there, without a pop, with the first attack in full and the click on the music. Press Stop: it goes back to the cut. Drag the edge too far, back to the right beat, and then all the way back: the click is right each time.
+14. Drag the edge at the end to some bars before, in the silence or in the middle of the music: the length in the list and the remaining time follow it, and the song ends there without a pop. Play the end with the next song joined, after a gap and overlapping: each one counts from the cut. With Ctrl, the edges go anywhere. While the song plays, they cannot be dragged.
+15. Leave a marker and a stop in a cut part: they are dimmed, and the song neither stops there nor shows the marker above the line of the song. Undo: they work again. Save the show, close the app and open it again: the cuts are the same.
 
 ### Click of the show
 

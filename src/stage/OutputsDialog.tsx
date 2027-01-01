@@ -5,6 +5,7 @@ import { sequence, useChannels, useSuggestRoute } from "../status.ts";
 import { Button, RouteSelect, useActions } from "../ui.tsx";
 import { folderName, isClickTrack, trackByName } from "../units.ts";
 import { Dialog } from "./Dialog.tsx";
+import { UNCUT } from "./plan.ts";
 import { useReasons } from "./reasons.ts";
 
 /** A song whose outputs are being chosen. */
@@ -98,6 +99,7 @@ export function OutputsDialog({
         gain: 1,
         tempo: null,
         withoutClick: false,
+        trim: UNCUT,
         actions: [],
         markers: [],
         atEnd: "stop" as const,

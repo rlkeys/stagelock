@@ -21,8 +21,9 @@ const SHOW: &str = "stagelock-show";
 const RECOVERY: &str = "stagelock-recovery";
 /// Increase it only when older versions of the app could not read the file without losing
 /// something. Version 2 added the volume of each song and changed the click, now a single one for
-/// the whole show. Version 3 added songs that overlap.
-const VERSION: u32 = 4;
+/// the whole show. Version 3 added songs that overlap. Version 4 added the tracks that go on while
+/// holding in silence. Version 5 added the cuts at the start and at the end of a song.
+const VERSION: u32 = 5;
 const AUTOSAVE: Duration = Duration::from_secs(1);
 
 #[derive(Debug, thiserror::Error)]
@@ -514,7 +515,7 @@ mod tests {
     use crate::audio::engine::mixer::{OutputRoute, TrackSettings};
     use crate::audio::engine::timeline::{Action, AtEnd, Repeat};
     use crate::audio::loader::test_files::TempDir;
-    use crate::audio::sequence::{Marker, TrackEntry};
+    use crate::audio::sequence::{Marker, TrackEntry, Trim};
 
     /// With something in every field.
     fn full(root: &Path) -> Show {
@@ -563,6 +564,7 @@ mod tests {
                 first_beat: 1234,
                 changes: vec![change(0, 98.6, true), change(8, 120.1, false)],
             }),
+            trim: Trim::default(),
             without_click: false,
             sample_rate: 48_000,
         };
@@ -607,6 +609,11 @@ mod tests {
         show.songs[0].1.gain = 1.5;
         show.songs[0].1.tracks[0].while_held = Some(true);
         show.songs[1].1.without_click = true;
+        show.songs[0].1.trim = Trim {
+            start: 24_000,
+            end: Some(480_000),
+            beats: 1,
+        };
         show.songs[1].1.at_end = AtEnd::Overlap(48_000);
         write_show(&path, &show).expect("save");
         assert_eq!(read_show(&path).expect("open"), show);
@@ -643,7 +650,7 @@ mod tests {
         let keeper = keeper(&dir.join("data"));
         add_song(&keeper);
         let good = encode(SHOW, StoredShow::new(&full(dir.path()), None)).expect("encode");
-        let newer = String::from_utf8_lossy(&good).replace("\"version\": 4", "\"version\": 5");
+        let newer = String::from_utf8_lossy(&good).replace("\"version\": 5", "\"version\": 6");
         type Check = fn(&ShowError) -> bool;
         let cases: [(&[u8], Check); 5] = [
             (&good[..good.len() / 2], |e| {

@@ -18,7 +18,7 @@ use super::click::tempo::{BeatGrid, TempoMap};
 use super::engine::clock::{SongId, TransportState};
 use super::engine::life_tone::LifeToneSettings;
 use super::engine::mixer::{OutputRoute, TrackSettings};
-use super::engine::timeline::{Action, AtEnd, Timeline, convert_frame};
+use super::engine::timeline::{Action, AtEnd, Kept, Timeline, convert_frame};
 use super::engine::{ClickSetup, Engine, EngineError, RescueMoment, SongSetup};
 use super::loader::memory::{Fit, Need, Room};
 use super::loader::priority::LowPriority;
@@ -104,6 +104,19 @@ pub struct Marker {
     pub at: u64,
 }
 
+/// What was cut at the start and at the end of a song, whose files are never changed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Trim {
+    /// Frame where the song starts.
+    pub start: u64,
+    /// Frame where it ends. `None`: at the end of its files.
+    pub end: Option<u64>,
+    /// How many beats the first beat of the tempo map was moved ahead, less than a bar, so that a
+    /// bar starts at the cut. The screen takes them back when the cut moves.
+    pub beats: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct EntrySettings {
@@ -116,6 +129,7 @@ pub struct EntrySettings {
     pub markers: Vec<Marker>,
     /// For the click and Live Rescue.
     pub tempo: Option<TempoMap>,
+    pub trim: Trim,
     /// The click of the show does not sound in this song. Its tracks may already have one.
     pub without_click: bool,
     /// Rate used to count the frames above. Zero: the output's.
@@ -131,6 +145,7 @@ impl Default for EntrySettings {
             actions: Vec::new(),
             markers: Vec::new(),
             tempo: None,
+            trim: Trim::default(),
             without_click: false,
             sample_rate: 0,
         }
@@ -144,6 +159,16 @@ impl EntrySettings {
         actions
             .map(|action| action.at_rate(self.sample_rate, sample_rate, song_frames))
             .collect()
+    }
+
+    /// What plays of a song of this length, counted at its rate.
+    fn kept_at(&self, sample_rate: u32, song_frames: u64) -> Kept {
+        let convert = |frame| convert_frame(frame, self.sample_rate, sample_rate);
+        let end = self.trim.end.map_or(song_frames, convert);
+        Kept {
+            start: convert(self.trim.start),
+            end: end.min(song_frames),
+        }
     }
 }
 
@@ -705,6 +730,11 @@ impl Entry {
         let frames = song.frames() as u64;
         let actions = self.settings.actions_at(to, frames);
         let at_end = self.settings.at_end.at_rate(from, to);
+        // The files may have been replaced by shorter ones since.
+        let kept = self.settings.kept_at(to, frames);
+        let kept = kept.check(to).map_or(Kept::whole(frames), |()| kept);
+        let timeline = Timeline::trimmed(&actions, at_end, frames, kept, to)
+            .map_err(|error| Problem::Settings(error.into()))?;
         let click = match (&self.settings.tempo, sounds) {
             (Some(_), None) => {
                 let reason = "the click sounds have not loaded yet; try again";
@@ -715,20 +745,14 @@ impl Entry {
             }
             (Some(tempo), Some(sounds)) => Some(ClickSetup {
                 grid: BeatGrid::new(tempo, from, frames, to)
-                    .map_err(|error| Problem::Settings(error.into()))?,
+                    .map_err(|error| Problem::Settings(error.into()))?
+                    .within(kept, frames, to),
                 sounds: Arc::clone(sounds),
                 settings: click.in_song(&self.settings),
             }),
             (None, _) => None,
         };
-        let setup = engine.setup(
-            Arc::clone(song),
-            &tracks,
-            &actions,
-            at_end,
-            click,
-            self.id.0,
-        );
+        let setup = engine.setup(Arc::clone(song), &tracks, timeline, click, self.id.0);
         setup
             .and_then(|setup| {
                 engine.set_song_gain(&setup, self.settings.gain)?;
@@ -971,12 +995,43 @@ impl Sequence {
     pub fn set_tempo(&self, id: EntryId, tempo: Option<TempoMap>) -> Result<(), SequenceError> {
         self.replan(
             id,
-            |settings| settings.tempo = tempo,
+            |settings| {
+                let first = |tempo: &Option<TempoMap>| tempo.as_ref().map(|map| map.first_beat);
+                if first(&tempo) != first(&settings.tempo) {
+                    // It was chosen now: it no longer goes back with the cut.
+                    settings.trim.beats = 0;
+                }
+                settings.tempo = tempo;
+            },
             |settings, frames, rate| match &settings.tempo {
                 Some(tempo) => BeatGrid::new(tempo, settings.sample_rate, frames, rate)
                     .map(drop)
                     .map_err(Into::into),
                 None => Ok(()),
+            },
+        )
+    }
+
+    /// Cuts the start and the end of a song, under the conditions of `replan`. The tempo map comes
+    /// along, since its first beat may follow the start.
+    pub fn set_trim(
+        &self,
+        id: EntryId,
+        trim: Trim,
+        tempo: Option<TempoMap>,
+    ) -> Result<(), SequenceError> {
+        self.replan(
+            id,
+            |settings| {
+                settings.trim = trim;
+                settings.tempo = tempo;
+            },
+            |settings, frames, rate| {
+                settings.kept_at(rate, frames).check(rate)?;
+                if let Some(tempo) = &settings.tempo {
+                    BeatGrid::new(tempo, settings.sample_rate, frames, rate)?;
+                }
+                Ok(())
             },
         )
     }
@@ -1043,7 +1098,11 @@ impl Sequence {
             let previous = std::mem::replace(&mut entry.settings, settings);
             // If refused, everything stays as it was: the sequence must not lose its link to the
             // song in the engine.
-            let result = match entry.prepare(&song, engine, sounds.as_ref(), click) {
+            let checked = check(&entry.settings, song.frames() as u64, song.sample_rate);
+            let prepared = checked
+                .map_err(Problem::Settings)
+                .and_then(|()| entry.prepare(&song, engine, sounds.as_ref(), click));
+            let result = match prepared {
                 Ok(setup) => engine
                     .cue(&setup)
                     .map(|song| (song, setup))
@@ -1057,7 +1116,11 @@ impl Sequence {
                 Ok((song, setup)) => {
                     entry.setup = Some(setup);
                     entry.problem = None;
-                    Ok(engine.seek(song, status.position_frames)?)
+                    // At its start, it stays there, even if the start is now somewhere else.
+                    if status.position_frames != status.start_frames {
+                        engine.seek(song, status.position_frames)?;
+                    }
+                    Ok(())
                 }
                 Err(error) => {
                     entry.settings = previous;
@@ -2560,6 +2623,77 @@ mod tests {
                 gradual: false,
             }],
         }
+    }
+
+    #[test]
+    fn a_trimmed_song_starts_and_ends_at_its_cuts() {
+        let mut show = Show::new(10);
+        let (id, next) = (show.add("1"), show.add("2"));
+        show.load_all();
+        show.sequence.go_to(id).expect("cue");
+        show.device.run(100);
+        let trim = Trim {
+            start: 1000,
+            end: Some(8000),
+            beats: 0,
+        };
+        show.sequence
+            .set_trim(id, trim, Some(tempo()))
+            .expect("trim");
+        show.device.run(100);
+        let status = show.engine.status();
+        assert_eq!(
+            (status.start_frames, status.song_frames),
+            (1000, Some(8000))
+        );
+        assert_eq!(status.position_frames, 1000);
+
+        show.engine.play().expect("play");
+        show.device.run(100);
+        assert_eq!(
+            show.sequence.set_trim(id, Trim::default(), None),
+            Err(SequenceError::Playing)
+        );
+        show.device.run(7000);
+        assert_eq!(show.current(), Some(next));
+
+        show.sequence.go_to(id).expect("cue");
+        show.device.run(1000);
+        // Too little would be left: nothing changes.
+        let short = Trim {
+            start: 7000,
+            ..trim
+        };
+        let refused = show.sequence.set_trim(id, short, None);
+        assert!(matches!(refused, Err(SequenceError::Refused(_))));
+        assert_eq!(show.sequence.show().songs[0].1.trim, trim);
+        assert_eq!(show.ready(), [true, true]);
+
+        // The first beat goes back with the cut, unless it was set by hand since.
+        let moved = Trim { beats: 1, ..trim };
+        let map = |first_beat| {
+            Some(TempoMap {
+                first_beat,
+                ..tempo()
+            })
+        };
+        let beats = |show: &Show| show.sequence.show().songs[0].1.trim.beats;
+        show.sequence.set_trim(id, moved, map(1000)).expect("trim");
+        show.sequence.set_tempo(id, map(1000)).expect("same");
+        assert_eq!(beats(&show), 1);
+        show.sequence.set_tempo(id, map(1200)).expect("by hand");
+        assert_eq!(beats(&show), 0);
+
+        // What was cut comes back, and the song is still at its start.
+        show.sequence
+            .set_trim(id, Trim::default(), None)
+            .expect("bring back");
+        show.device.run(100);
+        let status = show.engine.status();
+        assert_eq!(
+            (status.position_frames, status.song_frames),
+            (0, Some(9600))
+        );
     }
 
     fn click(output: u16) -> ShowClick {

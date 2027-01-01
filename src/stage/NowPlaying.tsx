@@ -2,10 +2,10 @@ import { type ReactNode, useEffect, useState } from "react";
 import { type EntryStatus, engine, type SongBeats } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { usePolled } from "../polling.ts";
-import { live, sequence, useRunning, useTransport } from "../status.ts";
+import { live, sequence, useTransport } from "../status.ts";
 import { folderName, gapOf, rounded } from "../units.ts";
 import { Icon } from "./icons.tsx";
-import { type Item, markersInOrder, plannedPasses } from "./plan.ts";
+import { firstBarOf, markersInOrder, plannedPasses, rateOf, songOf } from "./plan.ts";
 import type { Rescue } from "./rescue.ts";
 import { markerTone } from "./tape.ts";
 import { clock, placeAt, tempoAt } from "./timing.ts";
@@ -153,6 +153,7 @@ function Tempo({ entry }: { entry: EntryStatus }) {
   }
   const now = tempoAt(tempo, grid, seconds ?? 0);
   const place = placeAt(grid, seconds ?? 0);
+  const first = firstBarOf({ grid, from: entry.settings.trim.start / rateOf(entry.settings) });
   return (
     <div className="row-span-2 flex gap-1.5 whitespace-nowrap text-name leading-none">
       {now && (
@@ -167,7 +168,9 @@ function Tempo({ entry }: { entry: EntryStatus }) {
         </>
       )}
       <Box title={t("stage.beat")}>
-        <span className="min-w-[2ch] text-right">{place ? place.bar + 1 : "–"}</span>
+        <span className="min-w-[2ch] text-right">
+          {place && place.bar >= first ? place.bar + 1 - first : "–"}
+        </span>
         <Beats count={now?.beats ?? 0} current={place?.beat ?? null} />
       </Box>
     </div>
@@ -226,17 +229,17 @@ export function SongLine({
   entry,
   rescue,
   onEdit,
-  onItem,
 }: {
   entry: EntryStatus | undefined;
   rescue: Rescue;
   /** `null` while there is another dialog that must not be lost. */
   onEdit: (() => void) | null;
-  onItem: (item: Item) => void;
 }) {
   const { t } = useI18n();
   const position = useTransport("positionFrames") ?? 0;
-  const total = useTransport("songFrames") ?? 0;
+  const start = useTransport("startFrames") ?? 0;
+  const end = useTransport("songFrames") ?? 0;
+  const total = end - start;
   const rate = useTransport("sampleRate") ?? 48_000;
   const state = useTransport("state");
   /** Where the operator is dragging to. Only sent on release. */
@@ -250,11 +253,11 @@ export function SongLine({
     }
   }
 
-  const part = (frame: number) => `${(100 * frame) / Math.max(total, 1)}%`;
+  const part = (frame: number) => `${(100 * (frame - start)) / Math.max(total, 1)}%`;
   return (
     <div className="mt-3 flex shrink-0 items-end gap-3 compact:mt-2">
       <div className="min-w-0 flex-1">
-        {entry && <Markers entry={entry} rescue={rescue} onItem={onItem} />}
+        {entry && <Markers entry={entry} rescue={rescue} />}
         <div
           className="relative h-5"
           title={t(rescue.available ? "transport.seekHint" : "transport.seekNeedsMap")}
@@ -272,9 +275,9 @@ export function SongLine({
             type="range"
             className="absolute inset-0 w-full cursor-pointer opacity-0 disabled:cursor-default"
             aria-label={t("transport.seek")}
-            aria-valuetext={clock((target ?? position) / rate)}
-            min={0}
-            max={Math.max(total, 1)}
+            aria-valuetext={clock(((target ?? position) - start) / rate)}
+            min={start}
+            max={Math.max(end, start + 1)}
             step={Math.round(rate / 10)}
             value={target ?? position}
             disabled={!allowed}
@@ -303,23 +306,15 @@ export function SongLine({
 }
 
 /** Names of the markers, over the line of the whole song. */
-function Markers({
-  entry,
-  rescue,
-  onItem,
-}: {
-  entry: EntryStatus;
-  rescue: Rescue;
-  onItem: (item: Item) => void;
-}) {
-  const running = useRunning();
+function Markers({ entry, rescue }: { entry: EntryStatus; rescue: Rescue }) {
   const { settings, seconds } = entry;
-  const total = (seconds ?? 0) * settings.sampleRate;
+  const sampleRate = rateOf(settings);
+  const { from, until } = songOf(settings.trim, { sampleRate, length: seconds ?? 0, grid: null });
   const markers = markersInOrder(entry);
   if (markers.length === 0) {
     return null;
   }
-  const part = (at: number) => (100 * at) / total;
+  const part = (at: number) => (100 * (at / sampleRate - from)) / (until - from);
   return (
     <div className="relative -mb-2 h-5.5 text-xs leading-4">
       {markers.map(({ name, at, index }, order) => (
@@ -332,11 +327,10 @@ function Markers({
           style={{
             left: `${part(at)}%`,
             // Up to the next one: names never cover each other.
-            width: `${part(markers[order + 1]?.at ?? total) - part(at)}%`,
+            width: `${part(markers[order + 1]?.at ?? until * sampleRate) - part(at)}%`,
             color: markerTone(name),
           }}
           onClick={() => rescue.goToMarker(index, name)}
-          onDoubleClick={() => !running && onItem({ kind: "marker", index })}
         >
           {order < 9 && <span className="mr-1 text-soft">{order + 1}</span>}
           {name}

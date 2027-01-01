@@ -86,7 +86,7 @@ test("shows the tempo only when it changes", () => {
   expect(map(change)).toBeNull();
   // Only the time signature.
   expect(map(change, { ...change, bar: 1, beats: 3 })?.changes).toEqual([
-    { seconds: 2, kind: null, bpm: 120, signature: "3/4", index: 1 },
+    { seconds: 2, kind: null, bpm: 120, signature: "3/4" },
   ]);
   // After the end of the song.
   expect(map(change, { ...change, bar: 9, bpm: 90 })).toBeNull();
@@ -98,7 +98,7 @@ test("shows the tempo only when it changes", () => {
       { seconds: 2, bpm: 120 },
       { seconds: 2, bpm: 90 },
     ],
-    changes: [{ seconds: 2, kind: "sudden", bpm: 90, signature: null, index: 1 }],
+    changes: [{ seconds: 2, kind: "sudden", bpm: 90, signature: null }],
   });
   const ramp = map({ ...change, gradual: true }, { ...change, bar: 1, beat: 1, bpm: 140 });
   expect(ramp?.points).toEqual([
@@ -106,8 +106,8 @@ test("shows the tempo only when it changes", () => {
     { seconds: 3, bpm: 140 },
   ]);
   expect(ramp?.changes).toEqual([
-    { seconds: 0, kind: "faster", bpm: 140, signature: null, index: 0 },
-    { seconds: 3, kind: null, bpm: 140, signature: null, index: 1 },
+    { seconds: 0, kind: "gradual", bpm: 140, signature: null },
+    { seconds: 3, kind: null, bpm: 140, signature: null },
   ]);
 });
 

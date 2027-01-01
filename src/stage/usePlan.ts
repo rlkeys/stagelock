@@ -2,10 +2,10 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { type EntryStatus, engine } from "../engine.ts";
 import { live, mixer, output, sequence } from "../status.ts";
 import { useActions } from "../ui.tsx";
-import { ADDABLE, type Addable, needsPause, type Plan, planOf, same } from "./plan.ts";
+import { ADDABLE, type Addable, needsPause, type Plan, planOf, same, UNCUT } from "./plan.ts";
 
 const MAX_UNDO = 50;
-const EMPTY: Plan = { markers: [], actions: [], tempo: null, atEnd: "stop" };
+const EMPTY: Plan = { markers: [], actions: [], tempo: null, atEnd: "stop", trim: UNCUT };
 
 interface Edits {
   /** The song they belong to. */
@@ -28,7 +28,9 @@ export function usePlan(entry: EntryStatus | undefined) {
   const plan = edits.draft ?? (entry ? planOf(entry.settings) : EMPTY);
 
   const send = async (id: number, next: Plan, before: Plan) => {
-    if (!same(next.tempo, before.tempo)) {
+    if (!same(next.trim, before.trim)) {
+      await engine.setSongTrim(id, next.trim, next.tempo);
+    } else if (!same(next.tempo, before.tempo)) {
       await engine.setSongTempo(id, next.tempo);
     }
     if (!same(next.actions, before.actions)) {
@@ -82,16 +84,15 @@ export function heardAt(): number {
 
 /** M, S, R, T and N add; Delete removes; Ctrl+Z undoes. */
 export function usePlanKeys(
-  enabled: boolean,
   running: boolean,
-  actions: { add: (kind: Addable) => void; undo: () => void; remove?: () => void },
+  actions: { add: (kind: Addable) => void; undo: () => void; remove: () => void },
 ) {
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const { target, repeat, altKey, shiftKey } = event;
     const typing =
       target instanceof HTMLElement &&
       target.matches("select, textarea, input:not([type=range], [type=checkbox])");
-    if (!enabled || typing || repeat || altKey || shiftKey) {
+    if (typing || repeat || altKey || shiftKey) {
       return;
     }
     const key = event.key.toLowerCase();
@@ -109,7 +110,7 @@ export function usePlanKeys(
       event.preventDefault();
       actions.add(kind);
     } else if (key === "delete") {
-      actions.remove?.();
+      actions.remove();
     }
   });
   useEffect(() => {

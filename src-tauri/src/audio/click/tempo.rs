@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::audio::engine::timeline::{Kept, close_frames};
 use crate::message::{Explain, Message};
 
 const BPM: std::ops::RangeInclusive<f64> = 20.0..=400.0;
@@ -236,6 +237,26 @@ impl BeatGrid {
         })
     }
 
+    /// Only what plays of a song whose start or end was cut. The bars are the same ones.
+    pub fn within(mut self, kept: Kept, song_frames: u64, sample_rate: u32) -> Self {
+        let close = close_frames(sample_rate);
+        let Kept { start, end } = kept;
+        let after = |frame: u64| start == 0 || frame + close >= start;
+        let beats = self
+            .beats
+            .iter()
+            .filter(|beat| after(beat.frame) && (end >= song_frames || beat.frame + close < end));
+        let beats = beats.map(|beat| Beat {
+            frame: beat.frame.max(start),
+            ..*beat
+        });
+        self.beats = beats.collect();
+        let bars = self.bars.iter().copied();
+        let bars = bars.filter(|&bar| after(bar) && bar <= end + close);
+        self.bars = bars.map(|bar| bar.clamp(start, end)).collect();
+        self
+    }
+
     pub fn beats(&self) -> &[Beat] {
         &self.beats
     }
@@ -321,6 +342,23 @@ mod tests {
             first_beat,
             changes: changes.to_vec(),
         }
+    }
+
+    #[test]
+    fn only_the_beats_of_what_was_kept_are_left() {
+        // A beat every 24,000 frames.
+        let whole = grid(&map(0, &[change(0, 120.0, 4, 4)]), 480_000, 48_000);
+        let kept = Kept {
+            start: 96_001,
+            end: 288_000,
+        };
+        let left = whole.within(kept, 480_000, 48_000);
+        assert_eq!(*left.bars, [96_001, 192_000, 288_000]);
+        assert_eq!(left.beats.len(), 8);
+        assert_eq!((left.beats[0].frame, left.beats[0].strong), (96_001, true));
+        assert_eq!(left.beats[7].frame, 264_000);
+        // There is nothing to go back to before the start.
+        assert_eq!(left.bar_before(150_000, 9), Some(96_001));
     }
 
     fn grid(map: &TempoMap, frames: u64, rate: u32) -> BeatGrid {
