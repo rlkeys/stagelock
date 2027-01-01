@@ -171,6 +171,7 @@ export function Setlist({
             number={index + 1}
             reasons={reasonsOf(songs, index)}
             isCurrent={entry.id === current}
+            isPlaying={running && entry.id === current}
             isPast={index < currentIndex && entry.id !== ending}
             isSelected={selected.includes(entry.id)}
             joins={!dragging && index < songs.length - 1 && entry.settings.atEnd !== "stop"}
@@ -216,6 +217,7 @@ function Song({
   number,
   reasons,
   isCurrent,
+  isPlaying,
   isPast,
   isSelected,
   joins,
@@ -231,6 +233,7 @@ function Song({
   number: number;
   reasons: string[];
   isCurrent: boolean;
+  isPlaying: boolean;
   isPast: boolean;
   isSelected: boolean;
   /** The next one starts by itself. */
@@ -254,23 +257,25 @@ function Song({
   const loading = state !== "ready" && "loading" in state ? state.loading.fraction : null;
   const background = isDragged
     ? "z-10 bg-key-up shadow-black/60 shadow-lg"
-    : isSelected
-      ? "bg-key"
-      : isCurrent
-        ? "bg-panel"
-        : moving
-          ? ""
-          : "hover:bg-panel";
+    : isCurrent
+      ? "bg-amber/16"
+      : moving
+        ? ""
+        : "hover:bg-panel";
+  // Not another background: the same song may be both on the stage and selected.
+  const outline = isSelected ? "inset-ring-[1.5px] inset-ring-soft" : "";
   const faded = isPast ? "opacity-55" : "";
   return (
     <li
       aria-current={isCurrent || undefined}
-      className={`relative grid h-9.5 select-none grid-cols-[30px_minmax(0,1fr)_auto] items-center gap-1.5 rounded-control pr-2.5 pl-1 compact:h-8.5 ${background} ${moving && !isDragged ? "transition-transform duration-100" : ""}`}
+      className={`relative grid h-9.5 select-none grid-cols-[30px_minmax(0,1fr)_auto] items-center gap-1.5 rounded-control pr-2.5 pl-1 compact:h-8.5 ${background} ${outline} ${moving && !isDragged ? "transition-transform duration-100" : ""}`}
       style={offset ? { transform: `translateY(${offset}px)` } : undefined}
       {...pointer}
     >
-      <span className={`text-center ${isCurrent ? "text-amber" : "text-soft"} ${faded}`}>
-        {number}
+      <span
+        className={`grid place-items-center ${isCurrent ? "text-amber" : "text-soft"} ${faded}`}
+      >
+        {isPlaying ? <Icon name="play" size={13} /> : number}
       </span>
       <button
         type="button"
