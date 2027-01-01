@@ -24,7 +24,9 @@ import { type MenuPlace, PlanMenu } from "./PlanMenu.tsx";
 import {
   type Addable,
   addItem,
+  beatLinesOf,
   changeSeconds,
+  DRAG_START,
   dragged,
   type Edge,
   edgeLines,
@@ -70,8 +72,6 @@ const MAX_SCALE = 160;
 /** At first, compared with the stage: here the shape of the song matters more. */
 const FIRST_ZOOM = 0.4;
 const ZOOM_STEP = 1.5;
-/** Pixels the pointer has to move before a press becomes a drag. */
-const DRAG_START = 4;
 /** Room for the names at the end of the song. */
 const AFTER = 80;
 
@@ -149,9 +149,9 @@ function EditorBody({
   const { from, until } = song;
 
   const lines = useMemo(() => linesOf({ length, grid }), [length, grid]);
-  /** To the nearest bar, unless it is `free`, and never in what was cut. */
-  const stick = (seconds: number, free = false) =>
-    Math.min(Math.max(snapTo(seconds, free ? null : lines), from), until);
+  /** To the nearest line, unless it is `free`, and never in what was cut. */
+  const stick = (seconds: number, free = false, places = lines) =>
+    Math.min(Math.max(snapTo(seconds, free ? null : places), from), until);
   const [selected, setSelected] = useState<Item | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const plan = drag?.plan ?? saved;
@@ -301,7 +301,7 @@ function EditorBody({
       if (isFirstBeat || !item) {
         return snapTo(seconds, free ? null : places);
       }
-      return stick(seconds, free);
+      return stick(seconds, free, item.kind === "next" ? beatLinesOf(song) : lines);
     };
     return {
       onPointerDown: (event: PointerEvent<HTMLElement>) => {

@@ -6,6 +6,7 @@ import {
   addRepeat,
   addStop,
   barAt,
+  beatLinesOf,
   dragged,
   edgeLines,
   firstBarOf,
@@ -114,7 +115,7 @@ test("the first beat moves a whole number of beats, and never before the song", 
   expect(snap(-3, 1100)).toBeCloseTo(0.1);
 });
 
-test("with Ctrl, a drag goes on slowly from where it was, and no longer sticks", () => {
+test("with Ctrl, a drag goes on slowly from where it was, and sticks again without it", () => {
   const stick = (seconds: number, free: boolean) => snapTo(seconds, free ? null : linesOf(song));
   const follow = (grip: Grip, x: number, fine: boolean) => dragged(grip, x, 80, fine, stick);
 
@@ -125,8 +126,12 @@ test("with Ctrl, a drag goes on slowly from where it was, and no longer sticks",
   expect(fine.shown).toBe(17);
   // Every hundredth can be reached: a pixel is much less than that.
   expect(follow(fine, 101, true).shown).toBeCloseTo(17.00125);
-  // The key was released before the button.
-  expect(follow(fine, 180, false).shown).toBeCloseTo(17.1);
+  const placed = follow(fine, 180, true);
+  expect(placed.shown).toBeCloseTo(17.1);
+  // The key was released just before the button, and the pointer shook.
+  expect(follow(follow(placed, 181, false), 183, false).shown).toBeCloseTo(17.1);
+  expect(follow(placed, 190, false).shown).toBe(17);
+  expect(follow(placed, 280, false)).toMatchObject({ shown: 19, fine: false });
 });
 
 test("the point where the next song starts moves the overlap", () => {
@@ -134,6 +139,8 @@ test("the point where the next song starts moves the overlap", () => {
   const next = { kind: "next", index: 0 } as const;
   expect(moveItem(plan, next, "whole", 19, song).atEnd).toEqual({ overlap: 2500 });
   expect(moveItem(plan, next, "whole", 0, song)).toBe(plan);
+  expect(snapTo(18.4, beatLinesOf(song))).toBe(18.5);
+  expect(snapTo(21.4, beatLinesOf(song))).toBe(21.5);
   // Exact on a beat, and in hundredths of a second anywhere else.
   const grid = { beats: [1, 19.0268], bars: [0, 1] };
   const sticks = (seconds: number) => snapTo(seconds, linesOf({ ...song, grid }));

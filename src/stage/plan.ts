@@ -150,6 +150,11 @@ export function linesOf({ grid, length }: Pick<Song, "grid" | "length">): number
   return grid && [...grid.bars.map((bar) => grid.beats[bar] ?? length), length];
 }
 
+/** Where the next song sticks: a pickup starts on any beat. `null` without a tempo: anywhere. */
+export function beatLinesOf({ grid, length }: Pick<Song, "grid" | "length">): number[] | null {
+  return grid && [...grid.beats, length];
+}
+
 export function snapTo(seconds: number, lines: number[] | null): number {
   if (!lines) {
     return seconds;
@@ -323,6 +328,9 @@ export function snapFirstBeat(tempo: TempoMap, seconds: number, sampleRate: numb
 /** How much slower than the pointer things move with Ctrl. A pixel is more than a hundredth. */
 const FINE = 0.1;
 
+/** Pixels the pointer has to move before a press becomes a drag. */
+export const DRAG_START = 4;
+
 /** What holds something that is being dragged. */
 export interface Grip {
   /** Of the pointer. */
@@ -339,8 +347,8 @@ export const isFine = ({ ctrlKey, metaKey }: { ctrlKey: boolean; metaKey: boolea
   ctrlKey || metaKey;
 
 /**
- * Follows the pointer. Once `fine`, until the end of the drag: if the key was released before the
- * button, it would jump back to the bar.
+ * Follows the pointer. When the key of a `fine` drag is released, it only sticks again once the
+ * pointer moves on: if the button is released right after the key, it stays where it was put.
  */
 export function dragged(
   grip: Grip,
@@ -349,10 +357,12 @@ export function dragged(
   fine: boolean,
   stick: (seconds: number, free: boolean) => number,
 ): Grip {
-  const slow = grip.fine || fine;
-  const from = slow && !grip.fine ? grip.shown : grip.seconds;
-  const seconds = from + ((x - grip.x) / scale) * (slow ? FINE : 1);
-  return { x, seconds, shown: stick(seconds, slow), fine: slow };
+  if (grip.fine && !fine && Math.abs(x - grip.x) < DRAG_START) {
+    return grip;
+  }
+  const from = fine && !grip.fine ? grip.shown : grip.seconds;
+  const seconds = from + ((x - grip.x) / scale) * (fine ? FINE : 1);
+  return { x, seconds, shown: stick(seconds, fine), fine };
 }
 
 /**

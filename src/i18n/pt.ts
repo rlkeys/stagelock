@@ -76,7 +76,7 @@ export const pt: Record<keyof typeof en, string> = {
   "editor.next": "Próxima música",
   "editor.nextHint": "A próxima música entra ali, e esta continua por baixo até o fim.",
   "editor.needsTempo": "Informe antes o andamento, em Configurar a música.",
-  "editor.dragHint": "Arrastar encaixa no compasso. Com Ctrl, o ajuste é fino.",
+  "editor.dragHint": "Com Ctrl, o ajuste é fino.",
   "editor.edge.start":
     "Arraste para cortar o início da música ou trazê-lo de volta. Os arquivos não mudam.",
   "editor.edge.end":

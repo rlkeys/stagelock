@@ -74,7 +74,7 @@ export const en = {
   "editor.next": "Next song",
   "editor.nextHint": "The next song starts there, and this one goes on underneath until its end.",
   "editor.needsTempo": "Enter the tempo in the song settings first.",
-  "editor.dragHint": "Dragging snaps to the bar. Hold Ctrl for a fine adjustment.",
+  "editor.dragHint": "Hold Ctrl for a fine adjustment.",
   "editor.edge.start":
     "Drag to cut the start of the song, or to bring it back. The files never change.",
   "editor.edge.end":
