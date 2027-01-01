@@ -5,6 +5,8 @@ import { placeAt } from "./timing.ts";
 /** Below these heights, the waveform and the tempo scroll instead of shrinking. */
 const WAVE = 92;
 const LANE = 56;
+/** Of the line of the tempo over the waveform: the highest and the lowest. */
+const TEMPO: [number, number] = [32, 46];
 export const RULER = 26;
 /** On each side, only for the handle of the line of the present. */
 export const EDGE = 12;
@@ -186,8 +188,8 @@ export interface Tape {
   /** What plays of it. */
   from: number;
   until: number;
-  /** What was cut is drawn too, dimmed. */
-  showsCuts: boolean;
+  /** In the editor: what was cut is drawn too, dimmed, and the tempo has a lane below. */
+  editing: boolean;
   /** The bar where it starts, from 0. */
   firstBar: number;
   /** Pixels per second. */
@@ -251,8 +253,13 @@ export function zoomed(scale: number, pixels: number, length: number, width: num
   return Math.min(Math.max(scale * Math.exp(pixels / ZOOM_PIXELS), fit), MAX_SCALE);
 }
 
+/** Only in the editor: on the stage, a lane was left out of sight when the window was short. */
+function laneHeight({ editing, lane }: Tape): number {
+  return editing && lane ? LANE : 0;
+}
+
 export function tapeHeight(tape: Tape, available: number): number {
-  return Math.max(available, RULER + WAVE + (tape.lane ? LANE : 0) + 2);
+  return Math.max(available, RULER + WAVE + laneHeight(tape) + 2);
 }
 
 /** Draws a stretch and returns what can be pressed in it. */
@@ -264,13 +271,12 @@ export function drawTape(g: CanvasRenderingContext2D, tape: Tape, view: View): F
 
   const snap = (value: number) => Math.round(value * pixelRatio) / pixelRatio;
   const x = (seconds: number) => snap(seconds * scale) - hidden;
-  const [first, last] = tape.showsCuts ? [0, length] : [tape.from, tape.until];
+  const [first, last] = tape.editing ? [0, length] : [tape.from, tape.until];
   const from = Math.max(first, hidden / scale);
   const to = Math.min(last, (hidden + width) / scale);
 
-  const lane = tape.lane ? LANE : 0;
   const body = tapeHeight(tape, height) - RULER - 2;
-  const wave = body - lane;
+  const wave = body - laneHeight(tape);
   const [left, right] = [Math.max(0, x(first)), Math.min(width, x(last))];
 
   const bars = visibleBars(grid, from, to);
@@ -299,7 +305,7 @@ export function drawTape(g: CanvasRenderingContext2D, tape: Tape, view: View): F
   const cuts = [
     { start: 0, end: tape.from },
     { start: tape.until, end: length },
-  ].filter(({ start, end }) => tape.showsCuts && end > start && end > from && start < to);
+  ].filter(({ start, end }) => tape.editing && end > start && end > from && start < to);
   const waveIn = (start: number, end: number, color: string) => {
     g.save();
     g.beginPath();
@@ -314,7 +320,11 @@ export function drawTape(g: CanvasRenderingContext2D, tape: Tape, view: View): F
     waveIn(start, end, COMING);
   }
   if (tape.lane) {
-    drawLane(g, tape, tape.lane, { x, top: wave, width, font });
+    if (tape.editing) {
+      drawLane(g, tape, tape.lane, { x, top: wave });
+    } else {
+      drawTempo(g, tape, tape.lane, { x, width, font });
+    }
   }
 
   drawSigns(g, tape.signs, { x, bottom: wave, width, font });
@@ -516,31 +526,38 @@ function drawSigns(
   }
 }
 
-/** Only the changes: the current tempo is already at the top of the screen. */
-function drawLane(
-  g: CanvasRenderingContext2D,
-  { length, text }: Tape,
-  { low, high, points, changes }: TempoLane,
-  {
-    x,
-    top,
-    width,
-    font,
-  }: { x: (seconds: number) => number; top: number; width: number; font: string },
-) {
-  const y = (bpm: number) => top + LANE - 10 - (22 * (bpm - low)) / (high - low || 1);
+/** The height of the tempo at each instant, over the whole song. */
+function tempoLine(
+  { length }: Tape,
+  { low, high, points }: TempoLane,
+  x: (seconds: number) => number,
+  [top, bottom]: [number, number],
+): { line: Path2D; y: (bpm: number) => number } {
+  const y = (bpm: number) => bottom - ((bottom - top) * (bpm - low)) / (high - low || 1);
   const line = new Path2D();
   line.moveTo(x(0), y(points[0]?.bpm ?? low));
   for (const { seconds, bpm } of points) {
     line.lineTo(x(seconds), y(bpm));
   }
   line.lineTo(x(length), y(points.at(-1)?.bpm ?? low));
+  return { line, y };
+}
+
+/** In the editor, below the waveform. Its changes are buttons, over the drawing. */
+function drawLane(
+  g: CanvasRenderingContext2D,
+  tape: Tape,
+  lane: TempoLane,
+  { x, top }: { x: (seconds: number) => number; top: number },
+) {
+  const { line } = tempoLine(tape, lane, x, [top + LANE - 32, top + LANE - 10]);
+  const [start, end] = [x(0), x(tape.length)];
   const area = new Path2D(line);
-  area.lineTo(x(length), top + LANE);
-  area.lineTo(x(0), top + LANE);
+  area.lineTo(end, top + LANE);
+  area.lineTo(start, top + LANE);
 
   g.fillStyle = "#14161d";
-  g.fillRect(x(0), top, x(length) - x(0), LANE);
+  g.fillRect(start, top, end - start, LANE);
   // Neutral: green is for what plays and what works.
   g.fillStyle = `${SOFT}33`;
   g.fill(area);
@@ -548,15 +565,42 @@ function drawLane(
   g.lineJoin = "round";
   g.strokeStyle = SOFT;
   g.stroke(line);
+}
 
-  g.font = `600 13px ${font}`;
-  for (const change of changes) {
+/** On the stage, over the waveform: between the names of the markers and the signs. */
+function drawTempo(
+  g: CanvasRenderingContext2D,
+  tape: Tape,
+  lane: TempoLane,
+  { x, width, font }: { x: (seconds: number) => number; width: number; font: string },
+) {
+  const { line, y } = tempoLine(tape, lane, x, TEMPO);
+  g.lineJoin = "round";
+  // Dark around it, to stand out from the waveform.
+  g.lineWidth = 6;
+  g.strokeStyle = `${INK}b3`;
+  g.stroke(line);
+  g.lineWidth = 2;
+  g.strokeStyle = TEXT;
+  g.stroke(line);
+
+  g.font = `600 12px ${font}`;
+  for (const change of lane.changes) {
     const start = x(change.seconds);
-    if (start > -200 && start < width) {
-      g.fillStyle = SOFT;
-      g.fillRect(start, top, 2, LANE);
-      g.fillStyle = TEXT;
-      g.fillText(text.change(change), start + 9, top + 18);
+    if (start < -200 || start > width) {
+      continue;
     }
+    const text = tape.text.change(change);
+    // Where a gradual change starts, the line is not at its BPM yet.
+    const at = y(lane.points.findLast(({ seconds }) => seconds <= change.seconds)?.bpm ?? lane.low);
+    g.fillStyle = `${INK}d9`;
+    g.beginPath();
+    g.roundRect(start + 6, at + 5, g.measureText(text).width + 14, 18, 4);
+    g.fill();
+    g.fillStyle = TEXT;
+    g.beginPath();
+    g.arc(start + 1, at, 4, 0, 2 * Math.PI);
+    g.fill();
+    g.fillText(text, start + 13, at + 18);
   }
 }

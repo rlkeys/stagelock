@@ -643,7 +643,7 @@ function Strip({
       length,
       from,
       until,
-      showsCuts: true,
+      editing: true,
       firstBar,
       scale,
       grid,

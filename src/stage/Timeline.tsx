@@ -144,7 +144,7 @@ export function Timeline({
       length,
       from,
       until,
-      showsCuts: false,
+      editing: false,
       firstBar,
       scale,
       grid,

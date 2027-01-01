@@ -208,7 +208,7 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - **Song on stage:** name, next song, BPM, time signature, bar and beat (one dot for each beat). The remaining time is at the end of the line of the song. What a waiting jump will do is shown, and Esc cancels it.
   - **Timeline of the song:** a continuous waveform that scrolls under a fixed line (at the start and at the end of the song, the line moves instead), with numbers and a stronger line at the start of each bar, and a thin line with the progress of the whole song.
     - Markers are points, never sections: the operator only knows where each part starts. The same name has the same color, and pressing it jumps there.
-    - Only the changes of tempo and time signature are drawn, attached to the waveform: the current ones are already on top.
+    - Only the changes of tempo and time signature are drawn, attached to the waveform: the current ones are already on top. (Since 2027-01-01, a line over the waveform, always in sight. The editor has a lane for it, below.)
     - It has a minimum height, and scrolls vertically when the window is short.
   - **Live Rescue:** Go back, Hold and Skip ahead, with any number of bars, next to Play and Stop, always visible and always in the same place. The bar where the song will land and the held ones are outlined. When it acts (end of the bar or next beat) is in the settings.
   - **Song settings** (tempo, time signature, first beat, end, volume, click, tracks) in their own dialog, opened from the list, which never covers the show controls.
@@ -271,7 +271,6 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
 - [ ] **2.9 Phase 2 Acceptance:**
   - Rehearse a whole show from a saved setlist, with real songs and an operator: automatic joins, order changes, jumps to markers and Live Rescue.
   - Repeat the acceptance of 1.7 on this version (2 h, then 30 min under load) with the DUO-CAPTURE EX on ASIO at 320 frames. It has not been repeated since the changes of 1.7b to 1.8b.
-  - Try to show the tempo lane without scrolling when the timeline is short, by lowering the minimum height of the waveform (`WAVE`, in `stage/tape.ts`): with the mixer open, it may be left below what can be seen. (Requested on 2026-12-31.)
   - Measure how smoothly the screen draws, with a release build, no other instance open and, if possible, a slow computer too. In development, with a second instance open, some frames took about 60 ms. (Noted on 2026-12-31.)
   - Include a long pause with little memory, on the real interface (task 2.1b; steps in `docs/manual-tests.md`).
   - Record the results in `docs/manual-tests.md`. Phase 3 only starts after approval.
