@@ -118,33 +118,29 @@ function Tempo({ entry, isCurrent }: { entry: EntryStatus; isCurrent: boolean })
   const { t } = useI18n();
   const { run } = useActions();
   const locked = useRunning() && isCurrent;
-  const { tempo, sampleRate } = entry.settings;
+  const { tempo } = entry.settings;
   const [start, ...rest] = tempo?.changes ?? [];
   const [bpm, setBpm] = useState(start ? String(start.bpm) : "");
   const [beats, setBeats] = useState(String(start?.beats ?? 4));
   const [unit, setUnit] = useState(start?.unit ?? 4);
-  const [firstBeat, setFirstBeat] = useState(
-    String(tempo ? Number((tempo.firstBeat / sampleRate).toFixed(3)) : 0),
-  );
   const [taps, setTaps] = useState<number[]>([]);
   const changed = useRef(false);
 
-  const [typed, count, seconds] = [toNumber(bpm), toNumber(beats), toNumber(firstBeat)];
+  const [typed, count] = [toNumber(bpm), toNumber(beats)];
   const wrong = {
     bpm: bpm !== "" && !(typed >= 20 && typed <= 400),
     beats: !(Number.isInteger(count) && count >= 1 && count <= 32),
-    firstBeat: !(seconds >= 0),
   };
 
   const send = async (unit: number) => {
-    if (!changed.current || !bpm || wrong.bpm || wrong.beats || wrong.firstBeat) {
+    if (!changed.current || !bpm || wrong.bpm || wrong.beats) {
       return;
     }
     changed.current = false;
-    // The other changes of the song stay where they are.
+    // The first beat, which is set on the timeline, and the other changes stay where they are.
     const first = { bar: 0, beat: 0, gradual: false, ...start, bpm: typed, beats: count, unit };
     const map: TempoMap = {
-      firstBeat: Math.round(seconds * sampleRate),
+      firstBeat: tempo?.firstBeat ?? 0,
       changes: [first, ...rest],
     };
     await run(() => engine.setSongTempo(entry.id, map));
@@ -210,17 +206,6 @@ function Tempo({ entry, isCurrent }: { entry: EntryStatus; isCurrent: boolean })
             <option key={unit}>{unit}</option>
           ))}
         </Select>
-      </Row>
-      <Row label={t("setup.firstBeat")}>
-        <NumberInput
-          aria-label={t("setup.firstBeat")}
-          disabled={locked}
-          className={field(wrong.firstBeat)}
-          value={firstBeat}
-          onChange={({ target }) => type(setFirstBeat)(target.value)}
-          onBlur={() => send(unit)}
-        />
-        {t("setup.seconds")}
       </Row>
     </>
   );

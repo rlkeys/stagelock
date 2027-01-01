@@ -10,6 +10,7 @@ import type {
   TempoMap,
   TransportStatus,
 } from "../engine.ts";
+import { beatSeconds } from "../units.ts";
 import { placeAt, tempoAt } from "./timing.ts";
 
 /** What the timeline of a song has, which is what its editor changes. */
@@ -160,6 +161,21 @@ export function tidyChanges(changes: TempoChange[]): TempoChange[] {
     });
   }
   return tidy;
+}
+
+/**
+ * Where the first beat sticks: a whole number of beats from where it is now. The bars come from it,
+ * so they cannot be used, and a click that already falls on the beats goes on doing so.
+ */
+export function snapFirstBeat(tempo: TempoMap, seconds: number, sampleRate: number): number {
+  const now = tempo.firstBeat / sampleRate;
+  const [first] = tempo.changes;
+  if (!first) {
+    return now;
+  }
+  const beat = beatSeconds(first.bpm, first.unit);
+  const fewest = -Math.floor(now / beat + CLOSE);
+  return Math.max(0, now + Math.max(Math.round((seconds - now) / beat), fewest) * beat);
 }
 
 /** How much slower than the pointer things move with Ctrl. A pixel is more than a hundredth. */

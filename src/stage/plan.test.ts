@@ -17,6 +17,7 @@ import {
   removeItem,
   type Song,
   secondsAt,
+  snapFirstBeat,
   snapTo,
   tidyChanges,
 } from "./plan.ts";
@@ -93,6 +94,14 @@ test("a section moves whole or by its ends, and stays in the song", () => {
   expect(move("end", 99)).toEqual(repeat(3000, 21_500));
   expect(move("whole", 9)).toEqual(repeat(9000, 13_000));
   expect(move("whole", 21)).toEqual(repeat(3000, 7000));
+});
+
+test("the first beat moves a whole number of beats, and never before the song", () => {
+  const snap = (seconds: number, firstBeat: number) =>
+    snapFirstBeat({ firstBeat, changes: [start] }, seconds, 1000);
+  expect([snap(0.6, 0), snap(0.2, 0), snap(1.6, 100)]).toEqual([0.5, 0, 1.6]);
+  expect([snap(-3, 1000), snap(-3, 0)]).toEqual([0, 0]);
+  expect(snap(-3, 1100)).toBeCloseTo(0.1);
 });
 
 test("with Ctrl, a drag goes on slowly from where it was, and no longer sticks", () => {

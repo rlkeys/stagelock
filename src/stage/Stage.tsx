@@ -30,7 +30,6 @@ import { Timeline } from "./Timeline.tsx";
 import { TimelineEditor } from "./TimelineEditor.tsx";
 import { TitleBar } from "./TitleBar.tsx";
 import { TonePanel } from "./TonePanel.tsx";
-import { heardAt } from "./usePlan.ts";
 import { useSetlist } from "./useSetlist.ts";
 import { useWaveform } from "./waveform.ts";
 
@@ -288,9 +287,8 @@ export function Stage() {
                 rescue={rescue}
                 onItem={inPlace.openItem}
                 onEdit={
-                  open === null && !picking
-                    ? ({ clientX: x, clientY: y }) =>
-                        inPlace.openMenu({ x, y, seconds: heardAt(), item: null })
+                  entry && open === null && !picking
+                    ? () => setOpen({ kind: "timeline", id: entry.id })
                     : null
                 }
               />
@@ -319,8 +317,9 @@ export function Stage() {
           open?.kind === "measurements" ||
           open?.kind === "pedal") && (
           // Fades in, since a double click has just changed the song behind it. Here, and not in
-          // each dialog, so that going from one to another does not blink.
-          <div className="fixed inset-x-0 top-8.5 bottom-16 z-10 compact:bottom-13 starting:opacity-0 transition-opacity duration-150 ease-out motion-reduce:transition-none">
+          // each dialog, so that going from one to another does not blink. `will-change` stays after
+          // it: the text would be drawn in another way at the end, which looks like a tremble.
+          <div className="fixed inset-x-0 top-8.5 bottom-16 z-10 compact:bottom-13 will-change-[opacity] starting:opacity-0 transition-opacity duration-150 ease-out motion-reduce:transition-none">
             <div className="absolute top-full left-0 h-16 w-(--side) bg-ink/75" />
             {open?.kind === "song" && (
               <SongDialog

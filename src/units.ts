@@ -231,6 +231,9 @@ export function tappedBpm(taps: number[], unit: number): number | null {
   return Math.round((beats * 4) / unit);
 }
 
+/** How long a beat of 1/`unit` lasts: the BPM is always of quarter notes. */
+export const beatSeconds = (bpm: number, unit: number) => (60 / bpm) * (4 / unit);
+
 /** Something the operator may have forgotten in a song that works. */
 export type Pending = "tempo" | "solo" | "silent" | "twoClicks" | "lostClick";
 

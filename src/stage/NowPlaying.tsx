@@ -1,4 +1,4 @@
-import { type MouseEvent, type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { type EntryStatus, engine, type SongBeats } from "../engine.ts";
 import { useI18n } from "../i18n/I18nProvider.tsx";
 import { usePolled } from "../polling.ts";
@@ -10,9 +10,12 @@ import type { Rescue } from "./rescue.ts";
 import { markerTone } from "./tape.ts";
 import { clock, placeAt, tempoAt } from "./timing.ts";
 
-/** Beats of a song. `null` without a tempo or while they are not known. */
+/**
+ * Beats of a song. `null` without a tempo or while they are not known. After a change of tempo, the
+ * ones from before stay until the new ones arrive: without any, what depends on them would blink.
+ */
 export function useBeats(entry: EntryStatus | undefined): SongBeats | null {
-  const [found, setFound] = useState<{ key: string; grid: SongBeats } | null>(null);
+  const [found, setFound] = useState<{ id: number; grid: SongBeats } | null>(null);
   const id = entry?.id;
   const tempo = entry?.settings.tempo;
   const key = tempo && entry.seconds ? JSON.stringify([id, entry.seconds, tempo]) : null;
@@ -22,15 +25,18 @@ export function useBeats(entry: EntryStatus | undefined): SongBeats | null {
     }
     let wanted = true;
     engine.songBeats(id).then(
-      (grid) => wanted && setFound({ key, grid }),
+      (grid) => wanted && setFound({ id, grid }),
       // The song is gone, or its state already tells what is wrong with the tempo.
-      () => {},
+      () => wanted && setFound(null),
     );
     return () => {
       wanted = false;
     };
   }, [key, id]);
-  return found && found.key === key && found.grid.beats.length > 0 ? found.grid : null;
+  if (key === null || !found || found.id !== id || found.grid.beats.length === 0) {
+    return null;
+  }
+  return found.grid;
 }
 
 export function NowPlaying({
@@ -225,7 +231,7 @@ export function SongLine({
   entry: EntryStatus | undefined;
   rescue: Rescue;
   /** `null` while there is another dialog that must not be lost. */
-  onEdit: ((event: MouseEvent) => void) | null;
+  onEdit: (() => void) | null;
   onItem: (item: Item) => void;
 }) {
   const { t } = useI18n();
@@ -284,7 +290,7 @@ export function SongLine({
         <button
           type="button"
           className="-mb-1 grid size-7 shrink-0 place-items-center rounded-control enabled:hover:bg-key-up disabled:text-off"
-          title={t("editor.menuHint")}
+          title={t("editor.openHint")}
           aria-label={t("editor.title")}
           disabled={!onEdit}
           onClick={onEdit ?? undefined}

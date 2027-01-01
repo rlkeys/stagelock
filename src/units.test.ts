@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import type { EntrySettings, EntryStatus, OutputRoute, TransportStatus } from "./engine.ts";
 import {
   addTap,
+  beatSeconds,
   bufferSizes,
   dbToGain,
   defaultRoute,
@@ -201,6 +202,12 @@ test("recognizes a click by the name of the file", () => {
   ];
   expect(clicks.filter(isClickTrack)).toEqual(clicks);
   expect(["Guia.wav", "clicheé.wav", "drums.wav", "clarinet.wav"].filter(isClickTrack)).toEqual([]);
+});
+
+test("knows how long a beat is", () => {
+  expect(beatSeconds(120, 4)).toBe(0.5);
+  // Eighth notes, in 6/8.
+  expect(beatSeconds(120, 8)).toBe(0.25);
 });
 
 test("finds the tempo from the taps", () => {

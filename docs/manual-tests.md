@@ -116,6 +116,7 @@ Needs a song with its tempo, a guide and the click on. Edit it on the timeline o
 9. Drag the ruler sideways and then up and down, and use the wheel, with and without Ctrl: the view moves and zooms around the pointer. While the song plays, it follows the song again after 4 s.
 10. Paused, double-click the name of a marker, a repeat and a stop: the dialog of each one opens.
 11. Undo each change with Ctrl+Z. Save the show, close the app and open it again: the timeline is the same.
+12. In a song that starts with a count or an extra beat, press the pencil on the stage, or "Edit timeline…" in its settings, and drag its first tempo: it goes from beat to beat, until the click counts with the music, and with Ctrl it goes anywhere. Change the BPM in the settings: the first beat stays where it was. Change a tempo on the timeline: neither the timeline nor the dialog blinks.
 
 ### Click of the show
 

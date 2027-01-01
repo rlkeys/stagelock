@@ -254,6 +254,7 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - Live order changes: measure the time to load a song out of sequence (the soak of 2.1c loaded 2175 songs in 30 min, against 3298 before the 24-bit storage: check whether the conversion is the cause) and, if it is long, keep an already converted version on disk.
   - Uncommitted idea: leave a track of a song out of the show, without touching its file. Today it can only be muted, and still takes memory. (Requested on 2027-01-01.)
   - Uncommitted idea: a clock of the show, between Stop and the Live Rescue buttons. It counts from the first Play to the end of the show, which the app cannot know for sure: decide what ends it. (Requested on 2027-01-01.)
+  - Uncommitted idea: trim the start and the end of a song, without touching its files, by dragging its edges on the timeline. A recording often ends with too much silence, and overlapping the next song to hide it is not the logical way: the song should end some beats or bars earlier. Only the edges: cuts and changes in the middle are out, since this is not an audio editor. Decide what happens to the markers, the first beat and the overlap, and whether there is a fade. (Requested on 2027-01-01.)
 
 - [ ] **2.9 Phase 2 Acceptance:**
   - Rehearse a whole show from a saved setlist, with real songs and an operator: automatic joins, order changes, jumps to markers and Live Rescue.

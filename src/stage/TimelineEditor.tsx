@@ -38,6 +38,7 @@ import {
   removeItem,
   type Song,
   same,
+  snapFirstBeat,
   snapTo,
 } from "./plan.ts";
 import { useNextText } from "./signs.ts";
@@ -291,9 +292,12 @@ function Editor({
       if (drag.moved || Math.abs(distance) >= DRAG_START) {
         // The first beat is where the bars come from: it cannot stick to them.
         const isFirstBeat = item.kind === "tempo" && item.index === 0;
-        const grip = dragged(drag.grip, along(event), scale, isFine(event), (seconds, free) =>
-          snapTo(seconds, free || isFirstBeat ? null : lines),
-        );
+        const grip = dragged(drag.grip, along(event), scale, isFine(event), (seconds, free) => {
+          if (isFirstBeat && !free && saved.tempo) {
+            return snapFirstBeat(saved.tempo, seconds, song.sampleRate);
+          }
+          return snapTo(seconds, free ? null : lines);
+        });
         const plan = moveItem(saved, drag.item, drag.part, grip.shown, song);
         // Where it cannot be, it stays in the last place where it could.
         setDrag({ ...drag, grip, moved: true, plan: plan === saved ? drag.plan : plan });
