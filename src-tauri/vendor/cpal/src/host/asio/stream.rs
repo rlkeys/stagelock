@@ -108,6 +108,14 @@ impl Stream {
         Ok(())
     }
 
+    /// StageLock patch: stops the driver, without unloading it or releasing its buffers. It only
+    /// starts again with a new stream.
+    pub fn stop_driver(&self) -> Result<(), Error> {
+        self.driver
+            .stop()
+            .map_err(|e| Error::with_message(ErrorKind::BackendError, e.to_string()))
+    }
+
     pub fn buffer_size(&self) -> Result<FrameCount, Error> {
         let streams = self.asio_streams.lock().map_err(|_| {
             Error::with_message(ErrorKind::StreamInvalidated, "Stream lock poisoned")

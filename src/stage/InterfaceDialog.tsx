@@ -4,12 +4,14 @@ import { useI18n } from "../i18n/I18nProvider.tsx";
 import { usePolled } from "../polling.ts";
 import { lifeTone, live, mixer, output, sequence } from "../status.ts";
 import { Button, Row, Select, useActions } from "../ui.tsx";
-import { bufferSizes } from "../units.ts";
+import { bufferSizes, rateToOpen } from "../units.ts";
 import { Dialog } from "./Dialog.tsx";
 
+const USUAL_RATE = 48_000;
+
 /**
- * Interface and sample rate. Never open while a song plays, and no song starts while it is open. On Windows, the buffer is set in the panel of the driver, or by the
- * system.
+ * Interface and sample rate. Never open while a song plays, and no song starts while it is open. On
+ * Windows, the buffer is set in the panel of the driver, or by the system.
  */
 export function InterfaceDialog({ onClose }: { onClose: () => void }) {
   const { t, explain, number } = useI18n();
@@ -53,21 +55,23 @@ export function InterfaceDialog({ onClose }: { onClose: () => void }) {
   const device = list?.devices.find(({ id }) => id === deviceId);
   const issue = unavailable.find(({ id }) => id === deviceId);
   const last = saved?.request.deviceId === deviceId ? saved : null;
-  // Before the list is ready, or ASIO drivers, which are not listed while one is in use.
+  // Before the list is ready.
   const unlisted = device ? null : last;
   const isMissing = unlisted !== null && list !== null && !searching && !busy && inUse !== deviceId;
   const openRate = inUse === deviceId ? (status?.info?.sampleRate ?? null) : null;
-  const sampleRate =
-    rate ??
-    openRate ??
-    last?.request.sampleRate ??
-    device?.defaultSampleRate ??
-    device?.sampleRates[0] ??
-    null;
-  // The ASIO drivers are not listed while one is in use, but that one has already told its rates.
+  // While an ASIO driver is in use, only the names of the others are known, but that one has already
+  // told its rates.
+  const isNameOnly = device?.sampleRates.length === 0;
+  const listed = device && !isNameOnly ? device.sampleRates : [];
   const known = inUse === deviceId ? (status?.info?.sampleRates ?? []) : [];
-  const rates =
-    device?.sampleRates ?? (known.length > 0 ? known : unlisted && sampleRate ? [sampleRate] : []);
+  const possible = listed.length > 0 ? listed : known;
+  const sampleRate = rateToOpen(
+    rate ?? openRate ?? last?.request.sampleRate ?? null,
+    // If the driver refuses this one, it opens with one that it takes.
+    device?.defaultSampleRate ?? (isNameOnly ? USUAL_RATE : null),
+    possible,
+  );
+  const rates = possible.length === 0 && unlisted && sampleRate ? [sampleRate] : possible;
   const host = device?.host ?? issue?.host ?? unlisted?.host;
   const problem = issue
     ? explain(issue.message)
@@ -102,7 +106,7 @@ export function InterfaceDialog({ onClose }: { onClose: () => void }) {
   }
   const close = async () => {
     if (await change(engine.closeOutput)) {
-      // The ASIO drivers are not listed while one of them is in use.
+      // Now the ASIO drivers can be queried.
       await search();
     }
   };
@@ -212,7 +216,7 @@ export function InterfaceDialog({ onClose }: { onClose: () => void }) {
         )}
         {host && (
           <Row label={t("output.driver")}>
-            {device
+            {device && !isNameOnly
               ? t("output.info", { host, count: device.maxOutputChannels })
               : inUse === deviceId && status?.info
                 ? t("output.info", { host, count: status.info.channels })

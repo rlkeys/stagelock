@@ -50,6 +50,13 @@ pub fn list_drivers() -> DeviceList {
     collect(names, probe_driver)
 }
 
+/// The installed drivers, without loading any: an interface that is off is here too.
+pub fn installed_drivers() -> Vec<String> {
+    // The SDK starts and ends COM here, which must not touch the thread that owns the open driver.
+    let names = thread::spawn(|| asio_sys::Asio::new().driver_names());
+    names.join().unwrap_or_default()
+}
+
 /// Checks that the driver loads and responds before opening it in the app, where a failure would be
 /// final.
 pub fn check_driver(name: &str) -> Result<OutputDetails, DriverError> {

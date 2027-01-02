@@ -313,7 +313,14 @@ async fn open_output(
     let (audio, settings) = (audio.inner().clone(), settings.inner().clone());
     blocking(move || {
         let info = audio.open_output(request.clone())?;
-        settings.remember_output(&info, request);
+        let sample_rate = info.sample_rate;
+        settings.remember_output(
+            &info,
+            OutputRequest {
+                sample_rate,
+                ..request
+            },
+        );
         Ok::<_, AudioControlError>(info)
     })
     .await

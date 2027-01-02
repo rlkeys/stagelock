@@ -57,9 +57,11 @@ Repeat it with each ASIO driver, above all the ones of Roland and ASIO4ALL.
 Do not open the advanced options of ASIO4ALL: see the result below.
 
 1. Start the app and, with a song stopped, open the interface dialog: the sample rate can be changed right away. Change it and press OK: the songs load again and play clean at the new rate. Try both.
+   Some interfaces, such as the DUO-CAPTURE EX, only have the rate of their physical switch. With the app closed and the interface off, move the switch: the app opens it by itself at the new rate.
+   Choose an interface of another ASIO driver and press OK, without pressing Stop using: it opens. Go back to the first one in the same way. Choose one that is off: the dialog tells why it did not open, and the first one can be opened again.
 2. Press the button of the driver panel: it opens in front of the app, without having to stop using the interface, and the screen says so.
 3. With the panel open, close the dialog and try to play with the button, with Space and with the pedal: nothing plays, and the message tells why. Close the panel: within about 1 s, or 5 s if it was closed right after opening, the warning goes away and Play works.
-4. Change the buffer in the panel and close it: the interface is reopened by itself, if the driver asks for it, and the dialog shows the new buffer. Play a song: the sound is clean.
+4. Change the buffer in the panel, more than once: the panel never says that another application is using the interface. If it does, close the other programs that may have its Windows sound open, even as a microphone. Close the panel: the interface is reopened by itself and the dialog shows the new buffer. Play a song: the sound is clean. Repeat it after changing from another ASIO driver.
 5. Play a song: the interface dialog does not open. Stop it and open the dialog: Play, Live Rescue, their keys and the pedal do nothing until it is closed, with Esc or Cancel. With the life tone on, the button of the panel is off.
 6. Open the panel and press Stop using: the panel closes and the interface is released. Open it again and close the app: both close.
    After each one, play something in another program, such as VLC, through the same sound card: it must still have sound. If not, restart Windows and write it down.
@@ -70,7 +72,9 @@ Do not open the advanced options of ASIO4ALL: see the result below.
 | --- | --- | --- |
 | 2027-01-01 | ASIO4ALL v2 | **Failed:** the panel opened and closed as expected, but no program had sound until Windows restarted, twice: after tests that killed helper processes, and, with the app already closing the panel without killing it, after opening the advanced options of ASIO4ALL without changing anything. Cause not known. Besides, the songs were noisy at 44.1 kHz, also without opening the panel and with a song recorded at that rate. At 48 kHz the sound is clean. Ableton Live plays the same file clean with ASIO4ALL at 44.1 kHz, and ASIO4ALL had one option of the card different for each program, probably "Always Resample 44.1<->48 kHz". With the same options as Ableton Live, StageLock is clean at 44.1 kHz too, and VLC has sound after closing it. All of this was with the panel in a helper process, since replaced |
 | 2027-01-01 | ASIO4ALL v2, panel opened by the app itself | Passed, without the advanced options: the rate changes right away, nothing plays with the panel open, the sound is clean after closing it, and VLC has sound after closing the app with the panel open. The interface showed as unavailable for a moment after closing the panel: fixed and confirmed. Not tried: the pedal, and changing the buffer |
-| | Roland DUO-CAPTURE EX | Not tested yet |
+| 2027-01-01 | Roland DUO-CAPTURE EX, driver 1.0.4 | **Failed:** the panel refused to change the buffer, "device currently used by another application", because the driver was running, even in silence. Fixed: the driver is stopped while its panel is open |
+| 2027-01-01 | Roland DUO-CAPTURE EX, driver 1.0.4, and ASIO4ALL v2, with the fix | Passed, by an automated run: the buffer changed between 112, 160 and 320 frames without any warning, also after changing from ASIO4ALL, and the output came back with the new one. Play was refused with the panel open. A song played at 160 and at 320 without late callbacks or xruns, and a paused one stayed at its place. Changing straight between the two drivers took less than 1 s, and an interface that was off told why. Stop using and closing the app closed the panel. A change in a panel opened outside the app, with a song playing, paused it, and the output came back. The panel was left at position 6, box unchecked, 320 samples. Not tried: listening by ear, 44.1 kHz with the physical switch, the keys and the pedal |
+| 2027-01-02 | Roland DUO-CAPTURE EX, driver 1.0.4, with the fix | Passed, by the user: the sound after changing the buffer, 44.1 kHz with the physical switch, and Space with the panel open. Not tried: the pedal |
 
 ### Adding songs
 
@@ -299,6 +303,9 @@ node scripts/acceptance.mjs --device "asio:<driver>" --disconnect
 | 2026-12-31 | 0.1.0 (`19b9167`) | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 320 frames | 30 min soak of the engine | Passed: 3298 songs loaded, no late callbacks or xruns, worst load 8.7%, longest stall 8 ms |
 | 2026-12-31 | 0.1.0 (`19b9167`) | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 320 frames | 2 h, then 30 min under load | Passed: 58 song changes and 590 actions, no late callbacks or xruns, worst load 11.8%. Memory: app 1116 to 1117 MB, WebView 189 to 192 MB |
 | 2026-12-31 | 0.1.0 with the changes of task 2.1c | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 320 frames | 30 min soak of the engine | Passed: 2175 songs loaded, no late callbacks or xruns, worst load 5.5%, longest stall 8.1 ms |
+| 2027-01-01 | 0.1.0 (`7dd80a5`) with the changes of task 2.7 | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 320 frames (panel at position 6, smaller buffer unchecked) | 30 min soak of the engine | Passed: 2145 songs loaded, no late callbacks or xruns, worst load 15.5%, longest stall 8.1 ms |
+| 2027-01-01 | 0.1.0 (`7dd80a5`) with the changes of task 2.7 | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 320 frames (panel at position 6, smaller buffer unchecked) | 2 h 30 min soak of the engine | Passed: 10260 songs loaded, no late callbacks or xruns, worst load 17.3%, longest stall 8.3 ms |
+| 2027-01-01 | 0.1.0 (`7dd80a5`) with the changes of task 2.7 | Roland DUO-CAPTURE EX, ASIO | 48 kHz, 320 frames (panel at position 6, smaller buffer unchecked) | Opening and closing the output 200 times | Passed: no memory growth after the first 50 |
 
 ### Glitches while another program writes to the disk
 

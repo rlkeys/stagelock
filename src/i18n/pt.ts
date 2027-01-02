@@ -351,7 +351,6 @@ export const ptMessages: Record<string, string> = {
   "control.notResponding":
     "o driver de áudio não está respondendo; se continuar assim, reinicie o StageLock",
 
-  "devices.asioInUse": "pare de usar a interface ASIO para listar os drivers",
   "devices.interrupted": "a listagem foi interrompida; procure de novo",
   "devices.listFailed": "falha interna ao listar os dispositivos",
   "devices.queryFailed": "falha interna ao consultar um dispositivo",

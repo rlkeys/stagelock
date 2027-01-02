@@ -1,6 +1,5 @@
 //! Opening the output device. Use only on the `audio-control` thread.
 
-use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::str::FromStr;
 use std::sync::Arc;
@@ -103,8 +102,29 @@ pub struct OpenOutput {
     /// Errors reported by the device, sometimes from the callback. Xruns are only counted.
     pub errors: Consumer<cpal::Error>,
     pub stats: Arc<OutputStats>,
-    /// `cpal::Stream`, or a simulated device in tests.
-    _stream: Box<dyn Any>,
+    stream: Box<dyn DeviceStream>,
+}
+
+impl OpenOutput {
+    /// Stops the driver, which stays loaded. To hear anything again, the output must be reopened.
+    pub fn stop_driver(&self) -> Result<(), cpal::Error> {
+        self.stream.stop_driver()
+    }
+}
+
+/// `cpal::Stream`, or a simulated device in tests.
+trait DeviceStream {
+    fn stop_driver(&self) -> Result<(), cpal::Error>;
+}
+
+impl DeviceStream for cpal::Stream {
+    fn stop_driver(&self) -> Result<(), cpal::Error> {
+        #[cfg(windows)]
+        if let cpal::platform::StreamInner::Asio(stream) = self.as_inner() {
+            return stream.stop_driver();
+        }
+        Ok(())
+    }
 }
 
 pub fn open(request: &OutputRequest, renderer: Renderer) -> Result<OpenOutput, OutputError> {
@@ -159,7 +179,7 @@ fn try_open(request: &OutputRequest, renderer: Renderer) -> Result<OpenOutput, O
         },
         errors,
         stats,
-        _stream: Box::new(stream),
+        stream: Box::new(stream),
     })
 }
 
@@ -258,6 +278,7 @@ fn safe(sample: f32) -> f32 {
 /// Device without hardware: the test decides when it asks for audio or fails.
 #[cfg(test)]
 pub mod simulated {
+    use std::sync::atomic::AtomicBool;
     use std::sync::{Mutex, Weak};
 
     use rtrb::Producer;
@@ -268,15 +289,30 @@ pub mod simulated {
         /// The open output owns the callback, as in `cpal`.
         callback: Weak<Mutex<Callback>>,
         errors: Producer<cpal::Error>,
+        stopped: Arc<AtomicBool>,
+    }
+
+    struct SimulatedStream {
+        _callback: Arc<Mutex<Callback>>,
+        stopped: Arc<AtomicBool>,
+    }
+
+    impl DeviceStream for SimulatedStream {
+        fn stop_driver(&self) -> Result<(), cpal::Error> {
+            self.stopped.store(true, Ordering::Relaxed);
+            Ok(())
+        }
     }
 
     pub fn open(request: &OutputRequest, renderer: Renderer) -> (OpenOutput, SimulatedDevice) {
         let stats = Arc::new(OutputStats::new(2, request.sample_rate));
         let callback = Arc::new(Mutex::new(Callback::new(renderer, Arc::clone(&stats))));
         let (sender, errors) = RingBuffer::new(ERROR_QUEUE);
+        let stopped = Arc::new(AtomicBool::new(false));
         let device = SimulatedDevice {
             callback: Arc::downgrade(&callback),
             errors: sender,
+            stopped: Arc::clone(&stopped),
         };
         let output = OpenOutput {
             info: OutputInfo {
@@ -292,7 +328,10 @@ pub mod simulated {
             },
             errors,
             stats,
-            _stream: Box::new(callback),
+            stream: Box::new(SimulatedStream {
+                _callback: callback,
+                stopped,
+            }),
         };
         (output, device)
     }
@@ -300,6 +339,10 @@ pub mod simulated {
     impl SimulatedDevice {
         pub fn is_open(&self) -> bool {
             self.callback.strong_count() > 0
+        }
+
+        pub fn is_stopped(&self) -> bool {
+            self.stopped.load(Ordering::Relaxed)
         }
 
         pub fn run(&mut self, frames: usize) {

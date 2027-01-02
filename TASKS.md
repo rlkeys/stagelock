@@ -18,7 +18,7 @@
 - [x] **1.2 Device Enumeration and Multichannel Outputs:**
   - Create the permanent `audio-control` thread, owner of all `cpal` access.
   - Create the `audio::device` module to list interfaces (ASIO/WASAPI on Windows, CoreAudio on macOS) with a stable ID, maximum output channels, sample rates and supported buffer sizes.
-  - Expose the Tauri command `list_audio_devices`. A faulty driver must not prevent the others from being listed, and ASIO drivers are not enumerated again while a stream is open.
+  - Expose the Tauri command `list_audio_devices`. A faulty driver must not prevent the others from being listed, and ASIO drivers are not queried again while a stream is open.
 
 - [x] **1.3 Stem Loading and Pre-decoding (WAV/AIFF/FLAC/MP3 -> PCM f32):**
   - Add `symphonia` (`wav`, `aiff`, `pcm`, `flac`, `mp3`) and `rubato`, with `opt-level = 3` per crate in dev (compilation on Windows already validated).
@@ -218,7 +218,7 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - Shortcuts: Space, Left, Right, Down (hold and release) and Esc. The pedal is in 2.6.
   - No operation may freeze the screen, and Stop, Pause and Live Rescue are always within reach.
 
-- [x] **2.4d Overlapping Songs:** (Done on 2026-12-31. Approved by ear by the user. The soak and a listening test on the DUO-CAPTURE EX are still to be done, with the steps in `docs/manual-tests.md`. Requested from a real show: the click and the guide of the first song start over the last phrase of the opening.)
+- [x] **2.4d Overlapping Songs:** (Done on 2026-12-31. Approved by ear by the user. The soak passed on 2027-01-01. The listening test on the DUO-CAPTURE EX passed on 2027-01-02. Requested from a real show: the click and the guide of the first song start over the last phrase of the opening.)
   - Another option for the end of a song: the next one starts some seconds before it ends. Choosing that point on the timeline comes with 2.5.
   - From that point on, the next song is the current one, with its click, guide, mixer and position. The previous one goes on underneath until its end, without the click of the show.
   - Stop and Pause act on both. Go back, Hold and Skip ahead only on the new one, and the previous one ends normally.
@@ -235,18 +235,19 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - Uncommitted idea: an action that jumps to a marker automatically.
   - **Decisions of 2026-12-31:** the song on stage is edited on its own timeline, with the right button, keys and dragging, and a dialog opens only for what needs more than a place. A separate, larger editor is only for a song that is not on stage, also while another one plays. The keys from 1 to 9 go to the markers. The point where the next song starts is chosen there too (2.4d). The BPM is typed, and its changes are dragged along the bars. The two uncommitted ideas were left out. The mixer got a layout in rows, now the default, and a button that gives more width to the outputs.
 
-- [x] **2.6 Final Live Rescue:** (Done on 2026-12-31, with the choices made by the user, and tried in the app with test songs, on WASAPI. Still to be tried by ear, on a real interface and with real pedals, above all a MIDI one, with the steps in `docs/manual-tests.md`.)
+- [x] **2.6 Final Live Rescue:** (Done on 2026-12-31, with the choices made by the user, and tried in the app with test songs, on WASAPI. Passed by ear on the DUO-CAPTURE EX on 2027-01-02. Still to be tried with real pedals, above all a MIDI one, with the steps in `docs/manual-tests.md`.)
   - Pedal that acts as a keyboard or MIDI: the app learns what each press does. Actions: play or pause, stop, previous marker, go back, hold or release, skip ahead and next marker.
   - Optional silence while holding, off by default. The click of the show, the guide and the clicks among the tracks go on, and it can be changed for each track. The sound comes back at once or, by choice, over one bar.
   - Five buttons with only icons and tooltips: previous marker, back 1 bar, hold, ahead 1 bar and next marker. Pressing one again before the jump moves one more.
   - **Revised on 2027-01-01:** the first version had a number of bars for each action and a button to undo the last correction. In the app, the numbers looked like a number field, and the user doubted that anyone would use the undo, so both were removed.
   - The ideas at the top of this file, such as the warning voice and the microphone, were left as ideas: Hold already keeps the current bars while the operator decides, and markers already take the band to a part.
 
-- [ ] **2.7 Audio Interface Settings:** (Programmed on 2027-01-01, with the look chosen by the user. The driver panel passed with ASIO4ALL. It is only done after it also passes the steps in "Driver panel and output names", in `docs/manual-tests.md`, with the DUO-CAPTURE EX. Opening the advanced options of the panel of ASIO4ALL is not recommended: the computer was twice without sound until it restarted, and the cause is not known.)
+- [x] **2.7 Audio Interface Settings:** (Programmed on 2027-01-01, with the look chosen by the user. The driver panel passed with ASIO4ALL and, after a fix, with the DUO-CAPTURE EX. By ear, at 44.1 kHz with the physical switch and with Space, it passed on 2027-01-02. Only the pedal is still to be tried, with the steps in "Driver panel and output names", in `docs/manual-tests.md`. Opening the advanced options of the panel of ASIO4ALL is not recommended: the computer was twice without sound until it restarted, and the cause is not known.)
   - The names the driver gives to the outputs are next to their numbers, in the outputs of a song, in the life tone and in the list of outputs of each track. The mixer itself shows only numbers: the names made it cluttered. They are read by the helper process that queries the ASIO drivers. WASAPI has no name for each output.
   - In the mixer, the names of the tracks have up to two lines, the faders in rows have no scale numbers, and the outputs that nothing uses are in a single line, which opens when pressed.
-  - A button in the interface dialog opens the driver panel, with the interface in use. Nothing plays while it is open, and it does not open while a song plays or the life tone is on. (It was first in a helper process, which needed the interface to be released before.)
-  - The sample rate can be changed as soon as the dialog opens, with the song stopped or paused.
+  - A button in the interface dialog opens the driver panel, with the interface in use. Nothing plays while it is open, and it does not open while a song plays or the life tone is on. The driver is stopped meanwhile, since the one of the DUO-CAPTURE EX refuses any change while it runs. (It was first in a helper process, which needed the interface to be released before.)
+  - The sample rate can be changed as soon as the dialog opens, with the song stopped or paused. An interface with a physical switch only has the rate it is set to.
+  - Every installed ASIO driver is listed, also while one is in use, and going to another one is choosing it and pressing OK.
   - On Windows, the buffer is set only in the driver, so the screen just shows the one in use. On macOS there is a field for it, never tried on a real machine.
 
 - [x] **2.7b Trim the Start and the End of a Song:** (Requested on 2027-01-01. It may be done while 2.7 waits for the interface.)
@@ -257,7 +258,7 @@ Postponed on 2026-12-29: it is rare, has a manual way out and does not hold back
   - Markers, stops and sections stay on the same place of the recording. The ones in what was cut are kept, without effect, and come back with it.
   - Everything follows the new start and end: length in the list, remaining time, Play, Stop, gap, overlap and the next song. A very short fade at each cut, without pops.
   - Saved in the show file. An older app would play what was cut, so its version goes up.
-  - Done on 2027-01-01, except for the tests by ear and on a real interface: steps 13 to 15 of the song timeline in `docs/manual-tests.md` and the stability test, since the audio callback changed.
+  - Done on 2027-01-01. The stability test passed on that day, with songs without cuts, and the cuts passed by ear on the DUO-CAPTURE EX on 2027-01-02.
   - **The stage plays and the editor edits** (decided and done on 2027-01-01, in place of what was decided in 2.5): with the edges, the same things could be dragged in two places, and only the first beat was missing from the stage. Now the timeline of the stage only shows what was prepared, and everything that changes a song is in the editor, which opens with the pencil, a double click on the waveform or the settings of the song.
   - Uncommitted idea: trim the ends of each track in the editor, which would show the tracks with a button. The stage goes on showing the sum. A track would only be silent outside its ends, never moved against the others. The editor chooses what plays and when, but never touches the sound: cuts in the middle, effects and equalization stay out. First, use the cuts of the whole song in real ones. (Requested on 2027-01-01.)
 

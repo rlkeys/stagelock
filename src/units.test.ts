@@ -16,6 +16,7 @@ import {
   type PendingRescue,
   parseRoute,
   pendingOf,
+  rateToOpen,
   rescueTime,
   routeExists,
   routeKey,
@@ -284,4 +285,14 @@ test("finds the outputs in use in any song and by the click", () => {
   expect(
     outputsInUse([song({ pair: 2 }), song({ mono: 7 })], { ...click, output: { mono: 4 } }),
   ).toEqual([4, 2, 3, 7]);
+});
+
+test("does not insist on a sample rate that the interface no longer takes", () => {
+  expect(rateToOpen(48_000, 44_100, [44_100])).toBe(44_100);
+  expect(rateToOpen(48_000, 44_100, [44_100, 48_000])).toBe(48_000);
+  expect(rateToOpen(null, 48_000, [44_100, 48_000])).toBe(48_000);
+  expect(rateToOpen(48_000, null, [44_100])).toBe(44_100);
+  // Before the list is ready.
+  expect(rateToOpen(48_000, null, [])).toBe(48_000);
+  expect(rateToOpen(null, null, [])).toBeNull();
 });

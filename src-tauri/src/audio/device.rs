@@ -32,7 +32,9 @@ pub struct OutputDevice {
     pub id: String,
     pub name: String,
     pub host: &'static str,
+    /// Zero if only the name is known, as of an ASIO driver that was not queried.
     pub max_output_channels: u16,
+    /// Empty if only the name is known.
     pub sample_rates: Vec<u32>,
     pub default_sample_rate: Option<u32>,
     /// Limits at the default rate. On WASAPI they vary with the rate.

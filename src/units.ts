@@ -38,6 +38,20 @@ export function defaultRoute(channels: number, lifeTone: number | null): OutputR
   return channels === 1 ? { mono: 0 } : { pair: 0 };
 }
 
+/**
+ * The wanted sample rate, if the interface takes it. Some have a physical switch and only take the
+ * rate it is set to, so the last one used may no longer be possible. Without `rates`, nothing is
+ * known about the interface yet.
+ */
+export function rateToOpen(
+  wanted: number | null,
+  current: number | null,
+  rates: number[],
+): number | null {
+  const possible = [wanted, current].filter((rate) => rate !== null);
+  return possible.find((rate) => rates.length === 0 || rates.includes(rate)) ?? rates[0] ?? null;
+}
+
 /** Whether the open interface has it. Without one, there is nothing to warn about yet. */
 export function routeExists(route: OutputRoute, channels: number): boolean {
   const last = "pair" in route ? route.pair + 1 : route.mono;
